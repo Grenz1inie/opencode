@@ -79,6 +79,14 @@ export function ActionResult(
     }
   })
 
+  const interaction = createMemo(() => {
+    const resource = result()?.view?.id
+    const sessionID = props.sessionID ?? data.sessionID
+    const host = data.widgetActions
+
+    if (resource && sessionID && host) return { resource, sessionID, host }
+  })
+
   const widget = createMemo(() => {
     const item = result()
 
@@ -162,6 +170,7 @@ export function ActionResult(
                   tree={tree()}
                   label={widgetLabel()}
                   actions={actions()}
+                  interaction={interaction()}
                   showInactiveActions={result()?.view !== undefined}
                 />
               )}

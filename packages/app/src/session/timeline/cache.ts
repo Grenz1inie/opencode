@@ -84,6 +84,7 @@ export function createTimelineCache(
         const sessionTitle = select(() => markdown?.sessionTitle)
         const sessionMenu = select(() => markdown?.sessionMenu)
         const turnDiff = select(() => data.turnDiff)
+        const widgetActions = select(() => data.widgetActions)
 
         const view = () =>
           render(
@@ -131,6 +132,9 @@ export function createTimelineCache(
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,
                 flightReschedule: data.flightReschedule,
+                get widgetActions() {
+                  return widgetActions()
+                },
                 shellRunning: data.shellRunning,
                 // A hidden running shell stops polling its output and resumes from its cursor once selected.
                 get shellOutput() {

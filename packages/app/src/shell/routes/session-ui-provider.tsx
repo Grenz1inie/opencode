@@ -1,4 +1,10 @@
-import { DataProvider, type FlightRescheduleHost, type ToolFileSource, type TurnDiffInput } from "@opencode/session-ui/context"
+import {
+  DataProvider,
+  type FlightRescheduleHost,
+  type ToolFileSource,
+  type TurnDiffInput,
+  type WidgetActionHost,
+} from "@opencode/session-ui/context"
 import { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
@@ -9,6 +15,7 @@ import { LocalProvider } from "@/providers/models/selection"
 import type { ServerConnection } from "@/runtime/server/registry"
 import { sessionHref } from "@/shell/routes/session"
 import { useData } from "@/runtime/server/current"
+import { usePlatform } from "@/runtime/platform/platform"
 import { useServerSDK } from "@/runtime/server/client"
 import { formatServerError, isSessionNotFoundError } from "@/runtime/server/errors"
 import { findSessionTab, useTabs } from "@/shell/tabs/tabs"
@@ -44,6 +51,7 @@ export function SessionUIProvider(
   const navigate = useNavigate()
   const params = useParams()
   const data = useData()
+  const platform = usePlatform()
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const language = useLanguage()
@@ -266,6 +274,14 @@ export function SessionUIProvider(
       }),
   }
 
+  const widgetActions: WidgetActionHost = {
+    async sendMessage(sessionID, text) {
+      await data.session.prompt({ sessionID, text, delivery: "queue" })
+      data.session.acceptSend(sessionID)
+    },
+    openLink: (url) => platform.openExternal(url),
+  }
+
   const sessionUIData = createMemo(() => ({
     provider: providers.ready()
       ? { all: providers.all(), default: providers.default(), connected: providers.connected().map((item) => item.id) }
@@ -297,6 +313,7 @@ export function SessionUIProvider(
         toolFile={toolFile}
         turnDiff={turnDiff()}
         flightReschedule={flightReschedule}
+        widgetActions={widgetActions}
         onNavigateToSession={navigateToSession}
         onSessionHref={href}
       >

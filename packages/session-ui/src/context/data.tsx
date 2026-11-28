@@ -76,6 +76,11 @@ export type FlightRescheduleHost = {
   listen: (receive: (event: FlightReschedule.Changed) => void, reconnect: () => void) => VoidFunction
 }
 
+export type WidgetActionHost = {
+  sendMessage: (sessionID: string, text: string) => Promise<void>
+  openLink: (url: string) => void
+}
+
 export const {
   use: useData,
   provider: DataProvider,
@@ -92,6 +97,7 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     flightReschedule?: FlightRescheduleHost
+    widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
     toolFile?: ToolFileSource
@@ -126,6 +132,9 @@ export const {
       shellOutput: props.shellOutput,
       get flightReschedule() {
         return props.flightReschedule
+      },
+      get widgetActions() {
+        return props.widgetActions
       },
       get turnDiff() {
         return props.turnDiff

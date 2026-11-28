@@ -1,8 +1,17 @@
 import { ActionOutput, CustomerReviews, FlightAction, Widget } from "@opencode/flight-action"
 import { Badge } from "@opencode/ui/badge"
+import { useI18n } from "@opencode/ui/context/i18n"
 import { Icon } from "@opencode/ui/icon"
 import { Schema } from "effect"
-import { For, Match, Show, Switch } from "solid-js"
+import { createEffect, createMemo, createSignal, For, Match, on, onCleanup, Show, Switch } from "solid-js"
+import type { WidgetActionHost } from "../context"
+import {
+  initialWidgetAction,
+  transitionWidgetAction,
+  widgetActionView,
+  type WidgetActionEvent,
+  type WidgetActionState,
+} from "./widget-action-machine"
 import "./flight-widget.css"
 
 const resource = {
@@ -154,10 +163,17 @@ export type WidgetActions = {
   run: (operation: Widget.Operation | undefined) => void
 }
 
-export function ActionWidget(props: { tree: Widget.Rendered; label: string; actions?: WidgetActions; showInactiveActions?: boolean }) {
+type WidgetInteraction = { resource: string; sessionID: string; host: WidgetActionHost }
+type WidgetControls = {
+  actions?: WidgetActions
+  interaction?: WidgetInteraction
+  showInactiveActions?: boolean
+}
+
+export function ActionWidget(props: WidgetControls & { tree: Widget.Rendered; label: string }) {
   return (
     <section aria-label={props.label} class="flight-widget">
-      <WidgetElement node={props.tree} actions={props.actions} showInactiveActions={props.showInactiveActions} />
+      <WidgetElement node={props.tree} controls={props} />
     </section>
   )
 }
@@ -168,7 +184,7 @@ function widgetIcon(name: string | undefined) {
   if (name === "building") return "workspace"
 }
 
-function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; showInactiveActions?: boolean }) {
+function WidgetElement(props: { node: Widget.Rendered; controls: WidgetControls }) {
   const attributes = () => props.node.attributes
 
   const gap = () => {
@@ -179,7 +195,7 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; 
 
   const children = () => (
     <For each={props.node.children}>
-      {(node) => <WidgetElement node={node} actions={props.actions} showInactiveActions={props.showInactiveActions} />}
+      {(node) => <WidgetElement node={node} controls={props.controls} />}
     </For>
   )
 
@@ -211,23 +227,8 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; 
       <Match when={props.node.renderer === "separator"}>
         <hr class="action-widget-separator" />
       </Match>
-      <Match when={props.node.renderer === "button" && (props.actions || props.showInactiveActions)}>
-        <button
-          type="button"
-          class="action-widget-button"
-          data-widget-variant={attributes()?.variant}
-          disabled={!props.actions || props.actions.disabled}
-          onClick={() => {
-            const actions = props.actions
-
-            if (actions) actions.run(Widget.operation(actions.widget, props.node))
-          }}
-        >
-          <Show when={widgetIcon(attributes()?.iconName)}>
-            {(name) => <Icon name={name()} size="small" aria-hidden="true" />}
-          </Show>
-          {props.actions?.buttonLabel ?? attributes()?.label}
-        </button>
+      <Match when={props.node.renderer === "button" && (props.controls.actions || props.controls.showInactiveActions)}>
+        <WidgetButton node={props.node} controls={props.controls} />
       </Match>
       <Match when={props.node.renderer === "badge"}>
         <Badge
@@ -253,5 +254,78 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; 
         >{props.node.text}</span>
       </Match>
     </Switch>
+  )
+}
+
+function WidgetButton(props: { node: Widget.Rendered; controls: WidgetControls }) {
+  const i18n = useI18n()
+  const [state, setState] = createSignal<WidgetActionState>(initialWidgetAction)
+  const dispatch = (event: WidgetActionEvent) => setState((current) => transitionWidgetAction(current, event))
+  const view = createMemo(() => widgetActionView(state()))
+  const disabled = () => props.controls.actions
+    ? props.controls.actions.disabled
+    : !props.controls.interaction || !props.node.clicks?.length || view().busy
+
+  createEffect(on(
+    [() => props.node, () => props.controls.interaction],
+    () => dispatch({ type: "reset" }),
+    { defer: true },
+  ))
+  onCleanup(() => dispatch({ type: "reset" }))
+
+  const run = () => {
+    const actions = props.controls.actions
+    if (actions) {
+      if (!actions.disabled) actions.run(Widget.operation(actions.widget, props.node))
+      return
+    }
+    const interaction = props.controls.interaction
+    if (!interaction) return
+
+    const attempt = Symbol()
+    const requested = dispatch({ type: "click", attempt, clicks: props.node.clicks })
+    if (requested.status !== "running" || requested.attempt !== attempt) return
+
+    const settle = (type: "succeeded" | "failed") => dispatch({ type, attempt })
+    const action = requested.action
+    if (action.type === "link") {
+      try {
+        // The browser needs the original click gesture to open a new tab.
+        interaction.host.openLink(action.url)
+        settle("succeeded")
+      } catch {
+        settle("failed")
+      }
+      return
+    }
+    void Promise.try(() => interaction.host.sendMessage(interaction.sessionID, action.text))
+      .then(() => settle("succeeded"), () => settle("failed"))
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        class="action-widget-button"
+        data-widget-variant={props.node.attributes.variant}
+        disabled={disabled()}
+        onClick={run}
+      >
+        <Show when={widgetIcon(props.node.attributes.iconName)}>
+          {(name) => <Icon name={name()} size="small" aria-hidden="true" />}
+        </Show>
+        {props.controls.actions?.buttonLabel ?? props.node.attributes.label}
+      </button>
+      <Show when={view().diagnostic}>
+        {(diagnostic) => (
+          <p role="alert">
+            {i18n.t(`ui.actionOutput.interaction.${diagnostic().reason}`, {
+              widget: props.controls.interaction?.resource ?? "",
+              action: diagnostic().action,
+            })}
+          </p>
+        )}
+      </Show>
+    </>
   )
 }
