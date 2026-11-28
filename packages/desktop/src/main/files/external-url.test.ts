@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { resolveExternalURL } from "./external-url"
+import { resolveExternalURL } from "@opencode/util/external-url"
 
 describe("external URLs", () => {
   test("opens only web and mail URLs externally", () => {
