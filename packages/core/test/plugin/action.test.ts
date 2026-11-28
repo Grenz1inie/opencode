@@ -544,7 +544,8 @@ it.live("keeps the four named output combinations independent of the renderer an
     const values = { both: "BOTH", user: "USER", model: "MODEL", neither: "NEITHER" }
     const user = { both: values.both, user: values.user }
     const model = { both: values.both, model: values.model }
-    const namedView = { ...view, body: { definition: "tile/text", attributes: { text: "{!$attrs.both}" } } }
+    const namedView = { ...view, body: { definition: "sample/label", attributes: { text: "{!$attrs.both}" } } }
+    const component = { renderer: "text", attributes: { text: { required: true } } } as const
     yield* plugins.activate([
       extension("output-contract", {
         types,
@@ -557,16 +558,19 @@ it.live("keeps the four named output combinations independent of the renderer an
           },
         },
         widgets: { [widget]: namedView, "sample/invalid": { ...namedView, label: "" } },
+        components: { "sample/label": component, "sample/unused": component },
         renderers: {
           [named.renderer]: { type: "sampleId", widget },
           "sample/bad-widget": { type: "sampleId", widget: "sample/absent" },
           "sample/bad-type": { type: "receipt", widget },
+          "sample/private-output": { type: "sampleId", widget, output: "model" },
         },
         actions: [
           named,
           { ...named, name: "unknown_renderer", renderer: "sample/absent" },
           { ...named, name: "unknown_widget", renderer: "sample/bad-widget" },
           { ...named, name: "wrong_renderer_type", renderer: "sample/bad-type" },
+          { ...named, name: "private_renderer_output", renderer: "sample/private-output" },
           { ...base, name: "invalid_widget", widget: "sample/invalid", outputs: named.outputs },
         ],
       }),
@@ -577,12 +581,16 @@ it.live("keeps the four named output combinations independent of the renderer an
     const result = yield* execute(snapshot, input)
     expect(result.content).toEqual([{ type: "text", text: JSON.stringify(model) }])
     expect(result.output).toEqual(model)
-    expect(result.metadata?.actionOutput).toEqual({ outputs: user, view: { ...namedView, id: widget } })
+    expect(result.metadata?.actionOutput).toEqual({
+      outputs: user,
+      view: { ...namedView, id: widget, components: { "sample/label": component } },
+    })
 
     for (const [name, stage, path] of [
       ["unknown_renderer", "renderer", "renderers.sample/absent"],
       ["unknown_widget", "widget", "widgets.sample/absent"],
       ["wrong_renderer_type", "renderer", "renderers.sample/bad-type.type"],
+      ["private_renderer_output", "renderer", "renderers.sample/private-output.output"],
       ["invalid_widget", "widget", "widgets.sample/invalid.label"],
     ] as const) {
       const fallback = yield* execute(snapshot, input, name)

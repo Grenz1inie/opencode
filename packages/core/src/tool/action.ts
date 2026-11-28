@@ -1,10 +1,11 @@
 export * as ActionTool from "./action.js"
 
-import { ActionOutput } from "@opencode/flight-action"
+import { ActionOutput, Widget } from "@opencode/flight-action"
 import type { Catalog, Definition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
+import { WidgetResource } from "@opencode/schema/widget-resource"
 import { Effect, Exit, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
 import { Form } from "../form.js"
@@ -22,6 +23,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
 const Confirmation = Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
+const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
 
 export const register = Effect.fn("ActionTool.register")(function* (catalog: Catalog, host: Host) {
   const tools = yield* Effect.forEach(catalog.actions, (definition) =>
@@ -190,13 +192,22 @@ function resolveView(catalog: Catalog, definition: Definition): {
   diagnostic?: ActionOutput.Diagnostic
 } {
   let widget = definition.widget
+  let output: string | undefined
   if (definition.renderer !== undefined) {
     const id = definition.renderer
     const path = `renderers.${id}`
     const renderer = catalog.renderers && Object.hasOwn(catalog.renderers, id) ? catalog.renderers[id] : undefined
     if (!renderer) return { diagnostic: { stage: "renderer", path } }
-    if (!Object.values(definition.outputs).some((output) => output.type === renderer.type && output.is_displayable === true))
-      return { diagnostic: { stage: "renderer", path: path + ".type" } }
+    if (renderer.output === undefined) {
+      if (!Object.values(definition.outputs).some((field) => field.type === renderer.type && field.is_displayable === true))
+        return { diagnostic: { stage: "renderer", path: path + ".type" } }
+    } else {
+      const name = renderer.output
+      const field = typeof name === "string" && Object.hasOwn(definition.outputs, name) ? definition.outputs[name] : undefined
+      if (!field || field.type !== renderer.type || field.is_displayable !== true)
+        return { diagnostic: { stage: "renderer", path: path + ".output" } }
+      output = name
+    }
     if (typeof renderer.widget !== "string" || !renderer.widget)
       return { diagnostic: { stage: "renderer", path: path + ".widget" } }
     widget = renderer.widget
@@ -205,10 +216,19 @@ function resolveView(catalog: Catalog, definition: Definition): {
   const resource = catalog.widgets && Object.hasOwn(catalog.widgets, widget) ? catalog.widgets[widget] : undefined
   const path = `widgets.${widget}`
   if (!resource) return { diagnostic: { stage: "widget", path } }
-  const decoded = decodeView({ ...resource, id: widget })
-  return Result.isSuccess(decoded)
-    ? { view: decoded.success }
-    : { diagnostic: { stage: "widget", path: [path, ...firstIssuePath(decoded.failure.issue)].map(String).join(".") } }
+  const decoded = decodeView({ id: widget, label: resource.label, body: resource.body, ...(output !== undefined && { output }) })
+  if (Result.isFailure(decoded))
+    return { diagnostic: { stage: "widget", path: [path, ...firstIssuePath(decoded.failure.issue)].map(String).join(".") } }
+  if (!catalog.components) return { view: decoded.success }
+
+  const selected = Widget.selectComponents(decoded.success.body, catalog.components)
+  if (Object.keys(selected).length === 0) return { view: decoded.success }
+
+  // A saved result must be renderable after its producing plugin is unloaded.
+  const components = decodeComponents(selected)
+  return Result.isSuccess(components)
+    ? { view: { ...decoded.success, components: components.success } }
+    : { diagnostic: { stage: "widget", path: [path, "components", ...firstIssuePath(components.failure.issue)].map(String).join(".") } }
 }
 
 const outputFields = Effect.fnUntraced(function* (catalog: Catalog, entries: Definition["outputs"]) {

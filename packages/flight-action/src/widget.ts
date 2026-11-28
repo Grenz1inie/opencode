@@ -7,7 +7,7 @@ export type Node = WidgetResource.Node
 
 export type Rendered = {
   definition: Node["definition"]
-  renderer: WidgetResource.Renderer
+  renderer: WidgetResource.ComponentRenderer
   id?: string
   attributes: Readonly<Record<string, string>>
   text?: string
@@ -95,6 +95,20 @@ function isScalar(value: unknown) {
 export function render(resource: string, node: Node, attributes: Scope, components: WidgetResource.Components = {}): Rendered {
   const elements = expand(resource, prepare(resource, node, "$", components), { $attrs: attributes })
   return elements[0] ?? { definition: "tile/widget", renderer: "widget", attributes: {}, repeated: false, children: [] }
+}
+
+export function selectComponents(node: Node, components: WidgetResource.Components): WidgetResource.Components {
+  const selected = new Map<string, WidgetResource.Component>()
+  function visit(node: Node) {
+    const name = node.definition
+    if (!Object.hasOwn(builtIns, name) && Object.hasOwn(components, name)) {
+      const component = components[name]
+      if (component) selected.set(name, component)
+    }
+    node.children?.forEach(visit)
+  }
+  visit(node)
+  return Object.fromEntries(selected)
 }
 
 type Prepared = {
