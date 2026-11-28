@@ -29,6 +29,7 @@ test("renders flight cards from the tool's user projection at 390 pixels", async
   await expect(cards.first()).toContainText("2h 50m")
   await expect(cards.first()).toContainText("¥560")
   await expect(cards.last()).toContainText("¥620")
+  await expect(group.getByRole("button", { name: "Change date", exact: true })).toHaveCount(0)
   await expect(page.getByText("model-only marker")).toHaveCount(0)
   await expect.poll(() => group.evaluate((node) => node.getBoundingClientRect().right)).toBeLessThanOrEqual(390)
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)

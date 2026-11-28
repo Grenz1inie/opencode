@@ -3,6 +3,8 @@ import type { WidgetResource } from "@opencode/schema/widget-resource"
 import type { Effect, Schema, Scope } from "effect"
 import type { Registration } from "./effect/registration.js"
 
+export { WidgetResource } from "@opencode/schema/widget-resource"
+
 type Field = { readonly type: string }
 
 export type ActionContext = Tool.RequestContext
@@ -38,6 +40,8 @@ export interface Editor {
 export interface Renderer {
   readonly type: string
   readonly widget: string
+  /** Binds the Widget to one displayable object output. Omit to bind the full user projection. */
+  readonly output?: string
 }
 
 export interface Definition {
@@ -67,6 +71,8 @@ export interface Catalog {
   readonly editors?: Readonly<Record<string, Readonly<Record<string, Editor>>>>
   readonly renderers?: Readonly<Record<string, Renderer>>
   readonly widgets?: Readonly<Record<string, WidgetResource.Definition>>
+  /** Component definitions shared by Widgets in this catalog. Built-in nodes keep their definitions. */
+  readonly components?: WidgetResource.Components
 }
 
 export interface ExperimentalActionDomain {

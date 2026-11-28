@@ -19,6 +19,72 @@ test("preserves exact binding values and scopes repeated rows", () => {
   expect(tree.children.map((node) => node.text)).toEqual(["Ada: 5/5", "Lin: 4/5"])
 })
 
+test("binds registered components and button content in each loop item", () => {
+  const components = {
+    "tile/badge": {
+      renderer: "badge",
+      attributes: { label: { required: true }, variant: { values: ["info", "warning"] } },
+    },
+    "inventory/details": {
+      renderer: "button",
+      attributes: { label: {} },
+      click: ["action/sendMessage", "action/openLink"],
+    },
+  } as const
+  const badge = { definition: "tile/badge", attributes: { label: "{!$item.label}", variant: "{!$item.variant}" } }
+  const node: Widget.Node = {
+    definition: "tile/widget",
+    children: [{
+      definition: "tile/row",
+      meta: { forEach: "{!$attrs.items}", forItem: "$item" },
+      children: [badge, {
+        definition: "inventory/details",
+        attributes: {
+          label: "Details",
+          actions: { click: [{
+            definition: "action/sendMessage",
+            attributes: { content: "{!'Show R&D for ' & $item.label & '?'}" },
+          }, {
+            definition: "action/openLink",
+            attributes: { url: "{!'https://example.test/' & $item.label}", target: "_blank" },
+          }] },
+        },
+      }],
+    }],
+  }
+  const items = [{ label: "A-101", variant: "info" }, { label: "B-202", variant: "warning" }]
+  const tree = Widget.render("inventory/view", node, { items }, components)
+  const badges = tree.children.map((row) => row.children[0])
+  expect(badges.map((badge) => [badge?.renderer, badge?.attributes])).toEqual([
+    ["badge", { label: "A-101", variant: "info" }],
+    ["badge", { label: "B-202", variant: "warning" }],
+  ])
+  expect(tree.children.map((row) => row.children[1]?.clicks?.[0]?.attributes.content))
+    .toEqual(["Show R&D for A-101?", "Show R&D for B-202?"])
+  expect(tree.children.map((row) => row.children[1]?.clicks?.[1]?.attributes)).toEqual([
+    { url: "https://example.test/A-101", target: "_blank" },
+    { url: "https://example.test/B-202", target: "_blank" },
+  ])
+  expect(() => Widget.render("inventory/view", node, { items }))
+    .toThrow("inventory/view · $.children[0].children[0].definition")
+  expect(() => Widget.render("inventory/view", node, { items: [{ ...items[0], variant: "bad" }] }, components))
+    .toThrow("inventory/view · $.children[0].children[0].attributes.variant")
+})
+
+test("keeps a single click on existing button definitions", () => {
+  const tree = Widget.render("legacy/button", {
+    definition: "tile/button",
+    id: "details",
+    attributes: {
+      label: "Details",
+      actions: { click: [{ definition: "action/details", attributes: { content: "Open details" } }] },
+    },
+  }, {})
+  expect(Widget.operation("legacy/button", tree)).toEqual({
+    widget: "legacy/button", node: "details", definition: "action/details",
+  })
+})
+
 test("only true shows a conditional and errors identify resource and node", () => {
   const node = {
     definition: "tile/widget",

@@ -41,6 +41,7 @@
   gap: 8px;
 }
 
+.flight-widget [data-gap="xs"] { gap: 2px; }
 .flight-widget [data-gap="sm"] { gap: 4px; }
 .flight-widget [data-gap="md"] { gap: 8px; }
 .flight-widget [data-gap="lg"] { gap: 16px; }
@@ -49,6 +50,9 @@
 .flight-widget-row[data-gap] > :last-child { margin-inline-start: 0; font-weight: inherit; }
 
 .action-widget-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   justify-self: start;
   padding: 6px 12px;
   border: 1px solid var(--v2-border-border-base, ButtonBorder);
@@ -59,6 +63,11 @@
   cursor: pointer;
 }
 
+.action-widget-button[data-widget-variant="primary"] {
+  background: var(--v2-background-bg-accent);
+  color: var(--v2-text-text-contrast);
+}
+
 .action-widget-button:focus-visible {
   outline: 2px solid var(--v2-border-border-focus, Highlight);
   outline-offset: 2px;
@@ -67,6 +76,24 @@
 .action-widget-button:disabled {
   opacity: 0.6;
   cursor: default;
+}
+
+.flight-widget .action-widget-badge[data-widget-variant="info"] {
+  background: var(--v2-state-bg-info);
+  color: var(--v2-state-fg-info);
+  border-color: var(--v2-state-border-info);
+}
+
+.flight-widget .action-widget-badge[data-widget-variant="success"] {
+  background: var(--v2-state-bg-success);
+  color: var(--v2-state-fg-success);
+  border-color: var(--v2-state-border-success);
+}
+
+.flight-widget .action-widget-badge[data-widget-variant="warning"] {
+  background: var(--v2-state-bg-warning);
+  color: var(--v2-state-fg-warning);
+  border-color: var(--v2-state-border-warning);
 }
 
 .action-widget-heading { margin: 0; font-size: 1.25em; font-weight: 600; }

@@ -1,6 +1,8 @@
 import { ActionOutput, CustomerReviews, FlightAction, Widget } from "@opencode/flight-action"
-import type { Schema } from "effect"
-import { For, Match, Switch } from "solid-js"
+import { Badge } from "@opencode/ui/badge"
+import { Icon } from "@opencode/ui/icon"
+import { Schema } from "effect"
+import { For, Match, Show, Switch } from "solid-js"
 import "./flight-widget.css"
 
 const resource = {
@@ -86,6 +88,8 @@ const registry: readonly Registration[] = [
   },
 ]
 
+const isWidgetAttributes = Schema.is(Schema.JsonObject)
+
 type WidgetResult = {
   tree?: Widget.Rendered
   label?: Registration["label"]
@@ -101,7 +105,14 @@ export function renderActionWidget(
   emptyFlightLabel = "",
   view?: ActionOutput.View,
 ): WidgetResult {
-  if (view) return { ...renderTree(() => Widget.render(view.id, view.body, outputs)), title: view.label }
+  if (view) {
+    const selected = view.output && Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
+    const attributes = view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined
+
+    return attributes
+      ? { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
+      : { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
+  }
 
   const entry = registry.find((registration) => registration.widget === widget)
   const known = registry.find((registration) => registration.tool === tool && Object.hasOwn(outputs, registration.output))
@@ -143,35 +154,45 @@ export type WidgetActions = {
   run: (operation: Widget.Operation | undefined) => void
 }
 
-export function ActionWidget(props: { tree: Widget.Rendered; label: string; actions?: WidgetActions }) {
+export function ActionWidget(props: { tree: Widget.Rendered; label: string; actions?: WidgetActions; showInactiveActions?: boolean }) {
   return (
     <section aria-label={props.label} class="flight-widget">
-      <WidgetElement node={props.tree} actions={props.actions} />
+      <WidgetElement node={props.tree} actions={props.actions} showInactiveActions={props.showInactiveActions} />
     </section>
   )
 }
 
-function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }) {
+function widgetIcon(name: string | undefined) {
+  if (name === "list") return "checklist"
+
+  if (name === "building") return "workspace"
+}
+
+function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; showInactiveActions?: boolean }) {
   const attributes = () => props.node.attributes
 
   const gap = () => {
     const value = attributes()?.gap
 
-    return value === "sm" || value === "md" || value === "lg" ? value : undefined
+    return value === "xs" || value === "sm" || value === "md" || value === "lg" ? value : undefined
   }
 
-  const children = () => <For each={props.node.children}>{(node) => <WidgetElement node={node} actions={props.actions} />}</For>
+  const children = () => (
+    <For each={props.node.children}>
+      {(node) => <WidgetElement node={node} actions={props.actions} showInactiveActions={props.showInactiveActions} />}
+    </For>
+  )
 
   return (
     <Switch>
-      <Match when={props.node.definition === "tile/widget"}>{children()}</Match>
-      <Match when={props.node.definition === "tile/column" && props.node.repeated}>
+      <Match when={props.node.renderer === "widget"}>{children()}</Match>
+      <Match when={props.node.renderer === "column" && props.node.repeated}>
         <article class="flight-widget-card" data-gap={gap()}>{children()}</article>
       </Match>
-      <Match when={props.node.definition === "tile/column"}>
+      <Match when={props.node.renderer === "column"}>
         <div class="action-widget-column" data-gap={gap()}>{children()}</div>
       </Match>
-      <Match when={props.node.definition === "tile/row"}>
+      <Match when={props.node.renderer === "row"}>
         <div
           class="flight-widget-row"
           data-gap={gap()}
@@ -181,31 +202,50 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }
           {children()}
         </div>
       </Match>
-      <Match when={props.node.definition === "tile/icon" && attributes()?.name === "star"}>
+      <Match when={props.node.renderer === "icon" && attributes()?.name === "star"}>
         <span class="action-widget-star" role="img" aria-label={String(attributes()?.alt ?? "")}>★</span>
       </Match>
-      <Match when={props.node.definition === "tile/separator"}>
+      <Match when={props.node.renderer === "icon" && widgetIcon(attributes()?.name)}>
+        {(name) => <span role="img" aria-label={attributes()?.alt}><Icon name={name()} /></span>}
+      </Match>
+      <Match when={props.node.renderer === "separator"}>
         <hr class="action-widget-separator" />
       </Match>
-      <Match when={props.node.definition === "tile/button" && props.actions}>
-        {(actions) => (
-          <button
-            type="button"
-            class="action-widget-button"
-            disabled={actions().disabled}
-            onClick={() => actions().run(Widget.operation(actions().widget, props.node))}
-          >
-            {actions().buttonLabel ?? String(attributes()?.label ?? "")}
-          </button>
-        )}
+      <Match when={props.node.renderer === "button" && (props.actions || props.showInactiveActions)}>
+        <button
+          type="button"
+          class="action-widget-button"
+          data-widget-variant={attributes()?.variant}
+          disabled={!props.actions || props.actions.disabled}
+          onClick={() => {
+            const actions = props.actions
+
+            if (actions) actions.run(Widget.operation(actions.widget, props.node))
+          }}
+        >
+          <Show when={widgetIcon(attributes()?.iconName)}>
+            {(name) => <Icon name={name()} size="small" aria-hidden="true" />}
+          </Show>
+          {props.actions?.buttonLabel ?? attributes()?.label}
+        </button>
       </Match>
-      <Match when={props.node.definition === "tile/text" && attributes()?.variant === "h2"}>
+      <Match when={props.node.renderer === "badge"}>
+        <Badge
+          class="action-widget-badge"
+          appearance="standard"
+          variant={attributes()?.variant === "error" ? "danger" : undefined}
+          data-widget-variant={attributes()?.variant}
+        >
+          {attributes()?.label}
+        </Badge>
+      </Match>
+      <Match when={props.node.renderer === "text" && attributes()?.variant === "h2"}>
         <h2 class="action-widget-heading">{props.node.text}</h2>
       </Match>
-      <Match when={props.node.definition === "tile/text" && attributes()?.variant === "h4"}>
+      <Match when={props.node.renderer === "text" && attributes()?.variant === "h4"}>
         <h4>{props.node.text}</h4>
       </Match>
-      <Match when={props.node.definition === "tile/text"}>
+      <Match when={props.node.renderer === "text"}>
         <span
           data-muted={attributes()?.color === "muted" ? "" : undefined}
           data-caption={attributes()?.variant === "caption" ? "" : undefined}

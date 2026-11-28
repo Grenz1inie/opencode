@@ -157,7 +157,14 @@ export function ActionResult(
             </Show>
           }>
             <Match when={widget()?.tree}>
-              {(tree) => <ActionWidget tree={tree()} label={widgetLabel()} actions={actions()} />}
+              {(tree) => (
+                <ActionWidget
+                  tree={tree()}
+                  label={widgetLabel()}
+                  actions={actions()}
+                  showInactiveActions={result()?.view !== undefined}
+                />
+              )}
             </Match>
             <Match when={legacy()}>
               {(flight) => <FlightWidget view={flight()} label={i18n.t("ui.flightAction.results")} actions={actions()} />}
