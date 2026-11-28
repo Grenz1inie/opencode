@@ -2,7 +2,7 @@ import { ActionOutput, CustomerReviews, FlightAction, Widget } from "@opencode/f
 import { Badge } from "@opencode/ui/badge"
 import { Icon } from "@opencode/ui/icon"
 import { Schema } from "effect"
-import { For, Match, Switch } from "solid-js"
+import { For, Match, Show, Switch } from "solid-js"
 import "./flight-widget.css"
 
 const resource = {
@@ -106,9 +106,10 @@ export function renderActionWidget(
   view?: ActionOutput.View,
 ): WidgetResult {
   if (view) {
-    const attributes = view.output === undefined ? outputs : Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
+    const selected = view.output && Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
+    const attributes = view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined
 
-    return isWidgetAttributes(attributes)
+    return attributes
       ? { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
       : { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
   }
@@ -153,15 +154,21 @@ export type WidgetActions = {
   run: (operation: Widget.Operation | undefined) => void
 }
 
-export function ActionWidget(props: { tree: Widget.Rendered; label: string; actions?: WidgetActions }) {
+export function ActionWidget(props: { tree: Widget.Rendered; label: string; actions?: WidgetActions; showInactiveActions?: boolean }) {
   return (
     <section aria-label={props.label} class="flight-widget">
-      <WidgetElement node={props.tree} actions={props.actions} />
+      <WidgetElement node={props.tree} actions={props.actions} showInactiveActions={props.showInactiveActions} />
     </section>
   )
 }
 
-function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }) {
+function widgetIcon(name: string | undefined) {
+  if (name === "list") return "checklist"
+
+  if (name === "building") return "workspace"
+}
+
+function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions; showInactiveActions?: boolean }) {
   const attributes = () => props.node.attributes
 
   const gap = () => {
@@ -170,7 +177,11 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }
     return value === "xs" || value === "sm" || value === "md" || value === "lg" ? value : undefined
   }
 
-  const children = () => <For each={props.node.children}>{(node) => <WidgetElement node={node} actions={props.actions} />}</For>
+  const children = () => (
+    <For each={props.node.children}>
+      {(node) => <WidgetElement node={node} actions={props.actions} showInactiveActions={props.showInactiveActions} />}
+    </For>
+  )
 
   return (
     <Switch>
@@ -194,16 +205,17 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }
       <Match when={props.node.renderer === "icon" && attributes()?.name === "star"}>
         <span class="action-widget-star" role="img" aria-label={String(attributes()?.alt ?? "")}>★</span>
       </Match>
-      <Match when={props.node.renderer === "icon" && attributes()?.name === "list"}>
-        <span role="img" aria-label={attributes()?.alt}><Icon name="checklist" /></span>
+      <Match when={props.node.renderer === "icon" && widgetIcon(attributes()?.name)}>
+        {(name) => <span role="img" aria-label={attributes()?.alt}><Icon name={name()} /></span>}
       </Match>
       <Match when={props.node.renderer === "separator"}>
         <hr class="action-widget-separator" />
       </Match>
-      <Match when={props.node.renderer === "button"}>
+      <Match when={props.node.renderer === "button" && (props.actions || props.showInactiveActions)}>
         <button
           type="button"
           class="action-widget-button"
+          data-widget-variant={attributes()?.variant}
           disabled={!props.actions || props.actions.disabled}
           onClick={() => {
             const actions = props.actions
@@ -211,6 +223,9 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }
             if (actions) actions.run(Widget.operation(actions.widget, props.node))
           }}
         >
+          <Show when={widgetIcon(attributes()?.iconName)}>
+            {(name) => <Icon name={name()} size="small" aria-hidden="true" />}
+          </Show>
           {props.actions?.buttonLabel ?? attributes()?.label}
         </button>
       </Match>

@@ -50,6 +50,9 @@
 .flight-widget-row[data-gap] > :last-child { margin-inline-start: 0; font-weight: inherit; }
 
 .action-widget-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   justify-self: start;
   padding: 6px 12px;
   border: 1px solid var(--v2-border-border-base, ButtonBorder);
@@ -58,6 +61,11 @@
   color: var(--v2-text-text-base, ButtonText);
   font: inherit;
   cursor: pointer;
+}
+
+.action-widget-button[data-widget-variant="primary"] {
+  background: var(--v2-background-bg-accent);
+  color: var(--v2-text-text-contrast);
 }
 
 .action-widget-button:focus-visible {

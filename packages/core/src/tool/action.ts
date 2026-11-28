@@ -187,31 +187,37 @@ function outputIssuePath(ast: SchemaAST.AST, segments: readonly PropertyKey[]) {
   return path
 }
 
+function resolveRenderer(catalog: Catalog, definition: Definition): Result.Result<{
+  widget: string | undefined
+  output?: string
+}, ActionOutput.Diagnostic> {
+  const id = definition.renderer
+  if (id === undefined) return Result.succeed({ widget: definition.widget })
+
+  const path = `renderers.${id}`
+  const renderer = catalog.renderers && Object.hasOwn(catalog.renderers, id) ? catalog.renderers[id] : undefined
+  if (!renderer) return Result.fail({ stage: "renderer", path })
+
+  const output = renderer.output
+  const fields = output === undefined ? Object.values(definition.outputs)
+    : typeof output === "string" && Object.hasOwn(definition.outputs, output) ? [definition.outputs[output]]
+    : []
+  if (!fields.some((field) => field?.is_displayable === true && field.type === renderer.type))
+    return Result.fail({ stage: "renderer", path: path + (output === undefined ? ".type" : ".output") })
+  if (typeof renderer.widget !== "string" || !renderer.widget)
+    return Result.fail({ stage: "renderer", path: path + ".widget" })
+
+  return Result.succeed({ widget: renderer.widget, ...(output !== undefined && { output }) })
+}
+
 function resolveView(catalog: Catalog, definition: Definition): {
   view?: ActionOutput.View
   diagnostic?: ActionOutput.Diagnostic
 } {
-  let widget = definition.widget
-  let output: string | undefined
-  if (definition.renderer !== undefined) {
-    const id = definition.renderer
-    const path = `renderers.${id}`
-    const renderer = catalog.renderers && Object.hasOwn(catalog.renderers, id) ? catalog.renderers[id] : undefined
-    if (!renderer) return { diagnostic: { stage: "renderer", path } }
-    if (renderer.output === undefined) {
-      if (!Object.values(definition.outputs).some((field) => field.type === renderer.type && field.is_displayable === true))
-        return { diagnostic: { stage: "renderer", path: path + ".type" } }
-    } else {
-      const name = renderer.output
-      const field = typeof name === "string" && Object.hasOwn(definition.outputs, name) ? definition.outputs[name] : undefined
-      if (!field || field.type !== renderer.type || field.is_displayable !== true)
-        return { diagnostic: { stage: "renderer", path: path + ".output" } }
-      output = name
-    }
-    if (typeof renderer.widget !== "string" || !renderer.widget)
-      return { diagnostic: { stage: "renderer", path: path + ".widget" } }
-    widget = renderer.widget
-  }
+  const reference = resolveRenderer(catalog, definition)
+  if (Result.isFailure(reference)) return { diagnostic: reference.failure }
+
+  const { widget, output } = reference.success
   if (widget === undefined) return {}
   const resource = catalog.widgets && Object.hasOwn(catalog.widgets, widget) ? catalog.widgets[widget] : undefined
   const path = `widgets.${widget}`

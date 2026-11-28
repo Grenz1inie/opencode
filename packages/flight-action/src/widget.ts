@@ -11,7 +11,7 @@ export type Rendered = {
   id?: string
   attributes: Readonly<Record<string, string>>
   text?: string
-  click?: Click
+  clicks?: readonly Click[]
   repeated: boolean
   children: readonly Rendered[]
 }
@@ -37,14 +37,15 @@ export type Operation = { widget: string; node: string; definition: string }
 
 const Click = Schema.Struct({
   definition: Schema.String,
-  attributes: Schema.Struct({ content: Schema.String }),
+  attributes: Schema.JsonObject,
 })
 type Click = typeof Click.Type
 const decodeActions = Schema.decodeUnknownOption(Schema.Struct({ click: Schema.Array(Click) }))
 
 export function operation(widget: string, node: Rendered): Operation | undefined {
-  if (node.renderer !== "button" || !node.id || !node.click) return
-  return { widget, node: node.id, definition: node.click.definition }
+  const click = node.clicks?.length === 1 ? node.clicks[0] : undefined
+  if (node.renderer !== "button" || !node.id || !click) return
+  return { widget, node: node.id, definition: click.definition }
 }
 
 export class BindingError extends Error {
@@ -101,14 +102,16 @@ export function selectComponents(node: Node, components: WidgetResource.Componen
   const selected = new Map<string, WidgetResource.Component>()
   function visit(node: Node) {
     const name = node.definition
-    if (!Object.hasOwn(builtIns, name) && Object.hasOwn(components, name)) {
-      const component = components[name]
-      if (component) selected.set(name, component)
-    }
+    const component = customComponent(name, components)
+    if (component) selected.set(name, component)
     node.children?.forEach(visit)
   }
   visit(node)
   return Object.fromEntries(selected)
+}
+
+function customComponent(name: string, components: WidgetResource.Components) {
+  if (!Object.hasOwn(builtIns, name) && Object.hasOwn(components, name)) return components[name]
 }
 
 type Prepared = {
@@ -116,14 +119,14 @@ type Prepared = {
   path: string
   component: WidgetResource.Component
   attributes: Rendered["attributes"]
-  click: Click | undefined
+  clicks: readonly Click[] | undefined
   children: readonly Prepared[]
 }
 
 function prepare(resource: string, node: Node, path: string, components: WidgetResource.Components): Prepared {
-  const component = Object.hasOwn(builtIns, node.definition) ? builtIns[node.definition]
-    : Object.hasOwn(components, node.definition) ? components[node.definition]
-    : undefined
+  const component = Object.hasOwn(builtIns, node.definition)
+    ? builtIns[node.definition]
+    : customComponent(node.definition, components)
   if (!component) throw new BindingError(resource, path + ".definition", "Unregistered component")
 
   const attributes = Object.fromEntries(Object.entries(node.attributes ?? {}).flatMap(([key, value]) => {
@@ -139,12 +142,12 @@ function prepare(resource: string, node: Node, path: string, components: WidgetR
       throw new BindingError(resource, path + ".attributes." + key, "Missing required attribute")
   }
 
-  const click = prepareClick(resource, path, node.attributes?.actions, component.click)
+  const clicks = prepareClicks(resource, path, node.attributes?.actions, component.click)
   const children = (node.children ?? []).map((child, index) => prepare(resource, child, `${path}.children[${index}]`, components))
-  return { node, path, component, attributes, click, children }
+  return { node, path, component, attributes, clicks, children }
 }
 
-function prepareClick(resource: string, path: string, value: unknown, allowed: WidgetResource.Component["click"]) {
+function prepareClicks(resource: string, path: string, value: unknown, allowed: WidgetResource.Component["click"]) {
   if (value === undefined) return
   const attribute = path + ".attributes.actions"
   if (!allowed) throw new BindingError(resource, attribute, "Unsupported interaction")
@@ -152,10 +155,10 @@ function prepareClick(resource: string, path: string, value: unknown, allowed: W
   if (!clicks) throw new BindingError(resource, attribute, "Invalid click interaction")
   const unsupported = allowed === true ? -1 : clicks.findIndex((click) => !allowed.includes(click.definition))
   if (unsupported >= 0) throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction")
-  if (clicks.length === 1) return clicks[0]
+  return clicks
 }
 
-function expand(resource: string, { node, path, component, attributes, click, children }: Prepared, scope: Scope): Rendered[] {
+function expand(resource: string, { node, path, component, attributes, clicks, children }: Prepared, scope: Scope): Rendered[] {
   const scopes = node.meta?.forEach === undefined
     ? [scope]
     : (() => {
@@ -182,10 +185,15 @@ function expand(resource: string, { node, path, component, attributes, click, ch
       ...(node.id ? { id: node.id } : {}),
       attributes: bound,
       text: bound.text,
-      ...(click && { click: {
+      ...(clicks && { clicks: clicks.map((click, index) => ({
         definition: click.definition,
-        attributes: { content: interpolate(resource, path + ".attributes.actions.click[0].attributes.content", click.attributes.content, current) },
-      } }),
+        attributes: Object.fromEntries(Object.entries(click.attributes).map(([key, value]) => [
+          key,
+          typeof value === "string"
+            ? interpolate(resource, `${path}.attributes.actions.click[${index}].attributes.${key}`, value, current)
+            : value,
+        ])),
+      })) }),
       repeated: node.meta?.forEach !== undefined,
       children: children.flatMap((child) => expand(resource, child, current)),
     }]

@@ -21,6 +21,7 @@ import { Money } from "../src/money.js"
 import { Skill } from "../src/skill.js"
 import { Shell } from "../src/shell.js"
 import { Vcs } from "../src/vcs.js"
+import { WidgetResource } from "../src/widget-resource.js"
 import { Worktree } from "../src/worktree.js"
 import { PersistedRevert } from "../src/session-revert.js"
 import { AbsolutePath, optional } from "../src/schema.js"
@@ -220,6 +221,9 @@ describe("contract hygiene", () => {
       SessionInbox.Info,
       Vcs.Branch,
       Vcs.Info,
+      WidgetResource.ComponentRenderer,
+      WidgetResource.Component,
+      WidgetResource.Components,
     ].map((schema) => schema.ast.annotations?.identifier)
 
     expect(identifiers.every((identifier) => typeof identifier === "string")).toBe(true)

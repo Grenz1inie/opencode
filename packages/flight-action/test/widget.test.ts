@@ -28,11 +28,11 @@ test("binds registered components and button content in each loop item", () => {
     "inventory/details": {
       renderer: "button",
       attributes: { label: {} },
-      click: ["action/sendMessage"],
+      click: ["action/sendMessage", "action/openLink"],
     },
   } as const
   const badge = { definition: "tile/badge", attributes: { label: "{!$item.label}", variant: "{!$item.variant}" } }
-  const node = {
+  const node: Widget.Node = {
     definition: "tile/widget",
     children: [{
       definition: "tile/row",
@@ -44,6 +44,9 @@ test("binds registered components and button content in each loop item", () => {
           actions: { click: [{
             definition: "action/sendMessage",
             attributes: { content: "{!'Show R&D for ' & $item.label & '?'}" },
+          }, {
+            definition: "action/openLink",
+            attributes: { url: "{!'https://example.test/' & $item.label}", target: "_blank" },
           }] },
         },
       }],
@@ -56,8 +59,12 @@ test("binds registered components and button content in each loop item", () => {
     ["badge", { label: "A-101", variant: "info" }],
     ["badge", { label: "B-202", variant: "warning" }],
   ])
-  expect(tree.children.map((row) => row.children[1]?.click?.attributes.content))
+  expect(tree.children.map((row) => row.children[1]?.clicks?.[0]?.attributes.content))
     .toEqual(["Show R&D for A-101?", "Show R&D for B-202?"])
+  expect(tree.children.map((row) => row.children[1]?.clicks?.[1]?.attributes)).toEqual([
+    { url: "https://example.test/A-101", target: "_blank" },
+    { url: "https://example.test/B-202", target: "_blank" },
+  ])
   expect(() => Widget.render("inventory/view", node, { items }))
     .toThrow("inventory/view · $.children[0].children[0].definition")
   expect(() => Widget.render("inventory/view", node, { items: [{ ...items[0], variant: "bad" }] }, components))

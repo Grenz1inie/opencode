@@ -3,6 +3,8 @@ import type { WidgetResource } from "@opencode/schema/widget-resource"
 import type { Effect, Schema, Scope } from "effect"
 import type { Registration } from "./effect/registration.js"
 
+export { WidgetResource } from "@opencode/schema/widget-resource"
+
 type Field = { readonly type: string }
 
 export type ActionContext = Tool.RequestContext
