@@ -2,6 +2,24 @@ export * as WidgetResource from "./widget-resource.js"
 
 import { Schema } from "effect"
 
+export const Renderer = Schema.Literals(["widget", "column", "row", "text", "icon", "separator", "button", "badge"])
+export type Renderer = typeof Renderer.Type
+
+const Attribute = Schema.Struct({
+  required: Schema.optionalKey(Schema.Boolean),
+  values: Schema.optionalKey(Schema.Array(Schema.String)),
+})
+
+export const Component = Schema.Struct({
+  renderer: Renderer,
+  attributes: Schema.Record(Schema.String, Attribute),
+  click: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+})
+export type Component = typeof Component.Type
+
+export const Components = Schema.Record(Schema.String, Component)
+export type Components = typeof Components.Type
+
 export type Node = {
   readonly definition: string
   readonly id?: string

@@ -7,40 +7,44 @@ export type Node = WidgetResource.Node
 
 export type Rendered = {
   definition: Node["definition"]
+  renderer: WidgetResource.Renderer
   id?: string
-  attributes: Node["attributes"]
+  attributes: Readonly<Record<string, string>>
   text?: string
-  clickDefinition?: string
+  click?: Click
   repeated: boolean
   children: readonly Rendered[]
 }
 
 type Scope = Readonly<Record<string, unknown>>
-const pathToken = /^\{!(\$\w+(?:\.\w+)+)\}$/
-const textAttributes: Readonly<Record<string, readonly string[]>> = {
-  "tile/widget": [],
-  "tile/column": ["gap"],
-  "tile/row": ["gap", "justify", "align"],
-  "tile/text": ["text", "variant", "color", "weight"],
-  "tile/icon": ["name", "alt", "size", "color"],
-  "tile/separator": ["orientation"],
-  "tile/button": ["label"],
+const pathToken = /^\$\w+(?:\.\w+)+$/
+const operand = /^('(?:[^']|'')*'|\$\w+(?:\.\w+)+)\s*/
+const builtIns: WidgetResource.Components = {
+  "tile/widget": { renderer: "widget", attributes: {} },
+  "tile/column": { renderer: "column", attributes: { gap: {} } },
+  "tile/row": { renderer: "row", attributes: { gap: {}, justify: {}, align: {} } },
+  "tile/text": { renderer: "text", attributes: { text: {}, variant: {}, color: {}, weight: {} } },
+  "tile/icon": { renderer: "icon", attributes: { name: {}, alt: {}, size: {}, color: {} } },
+  "tile/separator": { renderer: "separator", attributes: { orientation: {} } },
+  "tile/button": {
+    renderer: "button",
+    attributes: { label: {}, variant: {}, iconName: {} },
+    click: ["action/sendMessage"],
+  },
 }
 
 export type Operation = { widget: string; node: string; definition: string }
 
-const click = Schema.decodeUnknownOption(
-  Schema.Struct({
-    click: Schema.Array(Schema.Struct({
-      definition: Schema.String,
-      attributes: Schema.Struct({ content: Schema.String }),
-    })),
-  }),
-)
+const Click = Schema.Struct({
+  definition: Schema.String,
+  attributes: Schema.Struct({ content: Schema.String }),
+})
+type Click = typeof Click.Type
+const decodeActions = Schema.decodeUnknownOption(Schema.Struct({ click: Schema.Array(Click) }))
 
 export function operation(widget: string, node: Rendered): Operation | undefined {
-  if (node.definition !== "tile/button" || !node.id || node.clickDefinition === undefined) return
-  return { widget, node: node.id, definition: node.clickDefinition }
+  if (node.renderer !== "button" || !node.id || !node.click) return
+  return { widget, node: node.id, definition: node.click.definition }
 }
 
 export class BindingError extends Error {
@@ -49,10 +53,32 @@ export class BindingError extends Error {
   }
 }
 
-// The supported expression language only reads own properties of the JSON payload.
 export function bind(expression: string, scope: Scope) {
-  const path = pathToken.exec(expression)?.[1]?.split(".")
-  if (!path) throw new Error("Unsupported binding expression")
+  const source = /^\{!([\s\S]+)\}$/.exec(expression)?.[1]?.trim()
+  if (!source) throw new Error("Unsupported binding expression")
+  if (pathToken.test(source)) return readPath(source, scope)
+
+  // HXL string concatenation accepts literals and paths. Values are never reparsed as expressions.
+  const parts: string[] = []
+  let remaining = source
+  while (remaining) {
+    const match = operand.exec(remaining)
+    const token = match?.[1]
+    if (!match || !token) break
+
+    const value = token.startsWith("'") ? token.slice(1, -1).replaceAll("''", "'") : readPath(token, scope)
+    if (!isScalar(value)) throw new Error("Expected a scalar value")
+    parts.push(String(value))
+    remaining = remaining.slice(match[0].length)
+    if (!remaining) return parts.join("")
+    if (!remaining.startsWith("&")) break
+    remaining = remaining.slice(1).trimStart()
+  }
+  throw new Error("Unsupported binding expression")
+}
+
+function readPath(source: string, scope: Scope) {
+  const path = source.split(".")
   const root = path[0]!
   if (!Object.hasOwn(scope, root)) throw new Error("Unknown binding scope")
   return path.slice(1).reduce<unknown>((value, key) => {
@@ -62,40 +88,60 @@ export function bind(expression: string, scope: Scope) {
   }, scope[root])
 }
 
-export function render(resource: string, node: Node, attributes: Scope): Rendered {
-  const elements = expand(resource, prepare(resource, node, "$"), { $attrs: attributes })
-  return elements[0] ?? { definition: "tile/widget", attributes: undefined, repeated: false, children: [] }
+function isScalar(value: unknown) {
+  return typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+}
+
+export function render(resource: string, node: Node, attributes: Scope, components: WidgetResource.Components = {}): Rendered {
+  const elements = expand(resource, prepare(resource, node, "$", components), { $attrs: attributes })
+  return elements[0] ?? { definition: "tile/widget", renderer: "widget", attributes: {}, repeated: false, children: [] }
 }
 
 type Prepared = {
   node: Node
   path: string
-  clickDefinition: string | undefined
+  component: WidgetResource.Component
+  attributes: Rendered["attributes"]
+  click: Click | undefined
   children: readonly Prepared[]
 }
 
-function prepare(resource: string, node: Node, path: string): Prepared {
-  const keys = Object.hasOwn(textAttributes, node.definition) ? textAttributes[node.definition] : undefined
-  if (!keys) throw new BindingError(resource, path + ".definition", "Unsupported tile")
+function prepare(resource: string, node: Node, path: string, components: WidgetResource.Components): Prepared {
+  const component = Object.hasOwn(builtIns, node.definition) ? builtIns[node.definition]
+    : Object.hasOwn(components, node.definition) ? components[node.definition]
+    : undefined
+  if (!component) throw new BindingError(resource, path + ".definition", "Unregistered component")
 
-  let clickDefinition: string | undefined
-  for (const [key, value] of Object.entries(node.attributes ?? {})) {
+  const attributes = Object.fromEntries(Object.entries(node.attributes ?? {}).flatMap(([key, value]) => {
+    if (key === "actions") return []
     const attribute = path + ".attributes." + key
-    if (node.definition === "tile/button" && key === "actions") {
-      const actions = Option.getOrUndefined(click(value))?.click
-      if (!actions) throw new BindingError(resource, attribute, "Invalid button actions")
-      if (actions.length === 1) clickDefinition = actions[0]?.definition
-    } else {
-      if (!keys.includes(key)) throw new BindingError(resource, attribute, "Unsupported attribute")
-      if (value !== undefined && typeof value !== "string") throw new BindingError(resource, attribute, "Expected a string")
-    }
+    if (!Object.hasOwn(component.attributes, key)) throw new BindingError(resource, attribute, "Unsupported attribute")
+    if (value === undefined) return []
+    if (typeof value !== "string") throw new BindingError(resource, attribute, "Expected a string")
+    return [[key, value]]
+  }))
+  for (const [key, rule] of Object.entries(component.attributes)) {
+    if (rule.required && !Object.hasOwn(attributes, key))
+      throw new BindingError(resource, path + ".attributes." + key, "Missing required attribute")
   }
 
-  const children = (node.children ?? []).map((child, index) => prepare(resource, child, `${path}.children[${index}]`))
-  return { node, path, clickDefinition, children }
+  const click = prepareClick(resource, path, node.attributes?.actions, component.click)
+  const children = (node.children ?? []).map((child, index) => prepare(resource, child, `${path}.children[${index}]`, components))
+  return { node, path, component, attributes, click, children }
 }
 
-function expand(resource: string, { node, path, clickDefinition, children }: Prepared, scope: Scope): Rendered[] {
+function prepareClick(resource: string, path: string, value: unknown, allowed: readonly string[] | undefined) {
+  if (value === undefined) return
+  const attribute = path + ".attributes.actions"
+  if (!allowed) throw new BindingError(resource, attribute, "Unsupported interaction")
+  const clicks = Option.getOrUndefined(decodeActions(value))?.click
+  if (!clicks) throw new BindingError(resource, attribute, "Invalid click interaction")
+  const unsupported = clicks.findIndex((click) => !allowed.includes(click.definition))
+  if (unsupported >= 0) throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction")
+  if (clicks.length === 1) return clicks[0]
+}
+
+function expand(resource: string, { node, path, component, attributes, click, children }: Prepared, scope: Scope): Rendered[] {
   const scopes = node.meta?.forEach === undefined
     ? [scope]
     : (() => {
@@ -109,13 +155,23 @@ function expand(resource: string, { node, path, clickDefinition, children }: Pre
       if (test === false || test == null) return []
       if (test !== true) throw new BindingError(resource, path + ".meta.if", "Expected a boolean")
     }
-    const text = node.attributes?.text
+    const bound = Object.fromEntries(Object.entries(attributes).map(([key, source]) => {
+      const attribute = path + ".attributes." + key
+      const value = interpolate(resource, attribute, source, current)
+      const values = component.attributes[key]?.values
+      if (values && !values.includes(value)) throw new BindingError(resource, attribute, "Unsupported attribute value")
+      return [key, value]
+    }))
     return [{
       definition: node.definition,
+      renderer: component.renderer,
       ...(node.id ? { id: node.id } : {}),
-      attributes: node.attributes,
-      text: typeof text === "string" ? interpolate(resource, path + ".attributes.text", text, current) : undefined,
-      ...(clickDefinition === undefined ? {} : { clickDefinition }),
+      attributes: bound,
+      text: bound.text,
+      ...(click && { click: {
+        definition: click.definition,
+        attributes: { content: interpolate(resource, path + ".attributes.actions.click[0].attributes.content", click.attributes.content, current) },
+      } }),
       repeated: node.meta?.forEach !== undefined,
       children: children.flatMap((child) => expand(resource, child, current)),
     }]
@@ -133,7 +189,7 @@ function resolve(resource: string, path: string, expression: string, scope: Scop
 function interpolate(resource: string, path: string, input: string, scope: Scope) {
   const replaced = input.replace(/\{![^}]+\}/g, (token) => {
     const value = resolve(resource, path, token, scope)
-    if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
+    if (!isScalar(value)) {
       throw new BindingError(resource, path, "Expected a scalar value")
     }
     return String(value)

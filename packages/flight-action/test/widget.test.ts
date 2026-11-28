@@ -19,6 +19,46 @@ test("preserves exact binding values and scopes repeated rows", () => {
   expect(tree.children.map((node) => node.text)).toEqual(["Ada: 5/5", "Lin: 4/5"])
 })
 
+test("binds registered components and button content in each loop item", () => {
+  const components = {
+    "tile/badge": {
+      renderer: "badge",
+      attributes: { label: { required: true }, variant: { values: ["info", "warning"] } },
+    },
+  } as const
+  const badge = { definition: "tile/badge", attributes: { label: "{!$item.label}", variant: "{!$item.variant}" } }
+  const node = {
+    definition: "tile/widget",
+    children: [{
+      definition: "tile/row",
+      meta: { forEach: "{!$attrs.items}", forItem: "$item" },
+      children: [badge, {
+        definition: "tile/button",
+        attributes: {
+          label: "Details",
+          actions: { click: [{
+            definition: "action/sendMessage",
+            attributes: { content: "{!'Show R&D for ' & $item.label & '?'}" },
+          }] },
+        },
+      }],
+    }],
+  }
+  const items = [{ label: "A-101", variant: "info" }, { label: "B-202", variant: "warning" }]
+  const tree = Widget.render("inventory/view", node, { items }, components)
+  const badges = tree.children.map((row) => row.children[0])
+  expect(badges.map((badge) => [badge?.renderer, badge?.attributes])).toEqual([
+    ["badge", { label: "A-101", variant: "info" }],
+    ["badge", { label: "B-202", variant: "warning" }],
+  ])
+  expect(tree.children.map((row) => row.children[1]?.click?.attributes.content))
+    .toEqual(["Show R&D for A-101?", "Show R&D for B-202?"])
+  expect(() => Widget.render("inventory/view", node, { items }))
+    .toThrow("inventory/view · $.children[0].children[0].definition")
+  expect(() => Widget.render("inventory/view", node, { items: [{ ...items[0], variant: "bad" }] }, components))
+    .toThrow("inventory/view · $.children[0].children[0].attributes.variant")
+})
+
 test("only true shows a conditional and errors identify resource and node", () => {
   const node = {
     definition: "tile/widget",
