@@ -78,14 +78,20 @@ export default Plugin.define({
       marker: Schema.String,
     },
     targets: {
-      [menu.target]: (input) => Effect.succeed({
-        menu: {
-          storefrontName: input.marker,
-          summaryLabel: "1 dish",
-          items: [{ name: "Fixture dish", description: "Storefront fixture.", priceLabel: "$8.40" }],
-        },
-      }),
-      [link.target]: (input) => Effect.succeed({ reference: { marker: input.marker, url: input.url } }),
+      [menu.target]: (input, context) =>
+        Effect.logInfo("Widget menu fixture ran", { marker: input.marker, callID: context.id }).pipe(
+          Effect.as({
+            menu: {
+              storefrontName: input.marker,
+              summaryLabel: "1 dish",
+              items: [{ name: "Fixture dish", description: "Storefront fixture.", priceLabel: "$8.40" }],
+            },
+          }),
+        ),
+      [link.target]: (input, context) =>
+        Effect.logInfo("Widget reference fixture ran", { marker: input.marker, callID: context.id }).pipe(
+          Effect.as({ reference: { marker: input.marker, url: input.url } }),
+        ),
       [followup.target]: (input, context) =>
         Effect.logInfo("Widget follow-up fixture ran", { marker: input.marker, callID: context.id })
           .pipe(Effect.as({ receipt: input.marker })),

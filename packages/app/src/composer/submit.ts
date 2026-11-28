@@ -642,15 +642,19 @@ function handoffMessage(
 
 function currentSelection(input: ComposerSubmitInput): ComposerSelection | undefined {
   const controls = input.adapter.controls()
-  const model = controls.model.selection.current()
-  const agent = controls.agents.current
+
+  return composerSelection(controls.model.selection, controls.agents.current)
+}
+
+export function composerSelection(selection: Pick<ModelSelection, "current" | "variant">, agent: string | undefined) {
+  const model = selection.current()
 
   if (!model || !agent) return
 
   return {
     agent,
     model: { modelID: model.id, providerID: model.provider.id },
-    variant: controls.model.selection.variant.current(),
+    variant: selection.variant.current(),
   }
 }
 
@@ -893,7 +897,7 @@ function sendCommand(
 }
 
 async function applySelection(
-  session: ComposerSession,
+  session: Pick<ComposerSession, "id" | "api" | "current">,
   selection: ComposerSelection,
   track?: ModelSelection["trackSessionCommit"],
   beforeModel?: () => Promise<void>,
@@ -950,6 +954,39 @@ async function admitPrompt(
 ) {
   const request = await buildSubmissionRequest(session, value)
 
+  return admitPreparedPrompt(session, value, request, track, gate, turn)
+}
+
+type PromptSession = Pick<ComposerSession, "id" | "api" | "current" | "data">
+
+export function sendSessionText(
+  session: PromptSession,
+  input: { text: string; delivery: ComposerDelivery; selection?: ComposerSelection },
+  track?: ModelSelection["trackSessionCommit"],
+) {
+  const request = {
+    text: input.text,
+    displayText: input.text,
+    files: [],
+    agents: [],
+    skills: [],
+    comments: [],
+    attachments: [],
+  }
+
+  const value = { ...input, id: SessionMessage.ID.create() }
+
+  return inTurn(session.id, (turn) => admitPreparedPrompt(session, value, request, track, undefined, turn))
+}
+
+async function admitPreparedPrompt(
+  session: PromptSession,
+  value: Pick<ComposerSubmission, "id" | "delivery"> & { selection?: ComposerSelection },
+  request: Awaited<ReturnType<typeof buildSubmissionRequest>>,
+  track: ModelSelection["trackSessionCommit"] | undefined,
+  gate: Gate | undefined,
+  turn: Turn,
+) {
   // Switching agent or model reconfigures the session immediately, and with it
   // the remainder of a running turn. A steer targets that turn, so its
   // selection applies now; a queued follow-up must not reconfigure the turn it
@@ -961,7 +998,9 @@ async function admitPrompt(
     if (session.current()?.revert) await session.api.revert.commit({ sessionID: session.id })
   }
 
-  const commit = () => (value.delivery === "steer" ? applySelection(session, value.selection, track, settle) : settle())
+  const commit = () =>
+    value.delivery === "steer" && value.selection ? applySelection(session, value.selection, track, settle) : settle()
+
   // The data layer admits the prompt locally before it commits the selection, so a steer shows as pending while the
   // selection commits. A staged revert settles before admission instead: its committed echo removes every local row
   // from its boundary on. Only an idle session stages one, and a prompt into it starts work rather than showing as
@@ -995,8 +1034,7 @@ async function admitPrompt(
       displayText: request.displayText,
       comments: request.comments,
       attachments: request.attachments,
-      agent: value.selection.agent,
-      model: selectionModel(value.selection),
+      ...(value.selection && { agent: value.selection.agent, model: selectionModel(value.selection) }),
     },
     // The data layer runs this in the prompt's turn of the send chain. The selection's commit follows what the
     // plugins prepare, so a send cancelled meanwhile stops here and nothing of it reaches the server.

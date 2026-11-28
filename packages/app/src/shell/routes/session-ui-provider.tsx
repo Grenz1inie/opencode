@@ -1,9 +1,9 @@
 import {
+  createWidgetActionHost,
   DataProvider,
   type FlightRescheduleHost,
   type ToolFileSource,
   type TurnDiffInput,
-  type WidgetActionHost,
 } from "@opencode/session-ui/context"
 import { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { Option, Schema } from "effect"
@@ -11,7 +11,8 @@ import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/c
 import { useNavigate, useParams } from "@solidjs/router"
 import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type ParentProps } from "solid-js"
 import { useProviders } from "@/providers/catalog/providers"
-import { LocalProvider } from "@/providers/models/selection"
+import { LocalProvider, useLocal } from "@/providers/models/selection"
+import { composerSelection, sendSessionText } from "@/composer/submit"
 import type { ServerConnection } from "@/runtime/server/registry"
 import { sessionHref } from "@/shell/routes/session"
 import { useData } from "@/runtime/server/current"
@@ -42,16 +43,24 @@ import {
 
 const decodeFlightChange = Schema.decodeUnknownOption(FlightReschedule.Changed)
 
-export function SessionUIProvider(
-  props: ParentProps<{
-    directory: string
-    server: ServerConnection.Key
-  }>,
-) {
+type SessionUIProviderProps = ParentProps<{ directory: string; server: ServerConnection.Key }>
+
+export function SessionUIProvider(props: SessionUIProviderProps) {
+  return (
+    <LocalProvider>
+      <SessionUIContent directory={props.directory} server={props.server}>
+        {props.children}
+      </SessionUIContent>
+    </LocalProvider>
+  )
+}
+
+function SessionUIContent(props: SessionUIProviderProps) {
   const navigate = useNavigate()
   const params = useParams()
   const data = useData()
   const platform = usePlatform()
+  const local = useLocal()
   const serverSDK = useServerSDK()
   const tabs = useTabs()
   const language = useLanguage()
@@ -274,13 +283,19 @@ export function SessionUIProvider(
       }),
   }
 
-  const widgetActions: WidgetActionHost = {
-    async sendMessage(sessionID, text) {
-      await data.session.prompt({ sessionID, text, delivery: "queue" })
-      data.session.acceptSend(sessionID)
+  const widgetActions = createWidgetActionHost({
+    sendMessage(sessionID, text) {
+      const selection = params.id === sessionID ? composerSelection(local.model, local.agent.current()?.name) : undefined
+      const delivery = selection && data.session.status(sessionID) !== "running" ? "steer" : "queue"
+
+      return sendSessionText(
+        { id: sessionID, api: serverSDK.api.session, current: () => data.session.get(sessionID), data },
+        { text, delivery, selection },
+        local.model.trackSessionCommit,
+      )
     },
     openLink: (url) => platform.openExternal(url),
-  }
+  })
 
   const sessionUIData = createMemo(() => ({
     provider: providers.ready()
@@ -299,40 +314,38 @@ export function SessionUIProvider(
   }))
 
   return (
-    <LocalProvider>
-      <DataProvider
-        data={sessionUIData()}
-        directory={directory()}
-        sessionID={params.id}
-        agents={settings.visibility.customAgents()}
-        flags={data.location.flags.list({ directory: directory() })}
-        shellRunning={(id) => !!data.shell.get(id)}
-        shellOutput={(input) => serverSDK.api.shell.output(input)}
-        readMedia={(uri, mime, signal) => serverSDK.media.load(uri, mime, signal)}
-        peekMedia={(uri, mime) => serverSDK.media.peek(uri, mime)}
-        toolFile={toolFile}
-        turnDiff={turnDiff()}
-        flightReschedule={flightReschedule}
-        widgetActions={widgetActions}
-        onNavigateToSession={navigateToSession}
-        onSessionHref={href}
+    <DataProvider
+      data={sessionUIData()}
+      directory={directory()}
+      sessionID={params.id}
+      agents={settings.visibility.customAgents()}
+      flags={data.location.flags.list({ directory: directory() })}
+      shellRunning={(id) => !!data.shell.get(id)}
+      shellOutput={(input) => serverSDK.api.shell.output(input)}
+      readMedia={(uri, mime, signal) => serverSDK.media.load(uri, mime, signal)}
+      peekMedia={(uri, mime) => serverSDK.media.peek(uri, mime)}
+      toolFile={toolFile}
+      turnDiff={turnDiff()}
+      flightReschedule={flightReschedule}
+      widgetActions={widgetActions}
+      onNavigateToSession={navigateToSession}
+      onSessionHref={href}
+    >
+      <MarkdownProvider
+        readImage={readImage()}
+        openSession={openReferencedSession}
+        sessionTitle={sessionTitle}
+        sessionMenu={(target) => setReferenceMenu({ ...target })}
+        codeWrap={settings.general.wrapCodeBlocks()}
       >
-        <MarkdownProvider
-          readImage={readImage()}
-          openSession={openReferencedSession}
-          sessionTitle={sessionTitle}
-          sessionMenu={(target) => setReferenceMenu({ ...target })}
-          codeWrap={settings.general.wrapCodeBlocks()}
-        >
-          <SessionExportProvider>{props.children}</SessionExportProvider>
-          <SessionReferenceMenu
-            target={referenceMenu()}
-            currentSessionID={params.id}
-            onOpenSession={openReferencedSession}
-            onClose={() => setReferenceMenu(undefined)}
-          />
-        </MarkdownProvider>
-      </DataProvider>
-    </LocalProvider>
+        <SessionExportProvider>{props.children}</SessionExportProvider>
+        <SessionReferenceMenu
+          target={referenceMenu()}
+          currentSessionID={params.id}
+          onOpenSession={openReferencedSession}
+          onClose={() => setReferenceMenu(undefined)}
+        />
+      </MarkdownProvider>
+    </DataProvider>
   )
 }

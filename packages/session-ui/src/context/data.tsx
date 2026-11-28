@@ -8,6 +8,7 @@ import type {
 import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
+import type { WidgetActionHost } from "../tools/widget-action-host"
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
 
@@ -74,11 +75,6 @@ export type FlightRescheduleHost = {
   get: (input: FlightReschedule.Card, signal: AbortSignal) => Promise<FlightReschedule.Result | null>
   change: (input: FlightReschedule.Change, signal: AbortSignal) => Promise<FlightReschedule.Result | null>
   listen: (receive: (event: FlightReschedule.Changed) => void, reconnect: () => void) => VoidFunction
-}
-
-export type WidgetActionHost = {
-  sendMessage: (sessionID: string, text: string) => Promise<void>
-  openLink: (url: string) => void
 }
 
 export const {

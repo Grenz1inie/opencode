@@ -10,6 +10,7 @@ export function createWebPlatform(version: string) {
     version,
     openExternal(value) {
       const url = resolveExternalURL(value)
+
       if (url) window.open(url, "_blank", "noopener,noreferrer")
     },
     restart: async () => window.location.reload(),

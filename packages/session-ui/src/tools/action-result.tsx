@@ -84,7 +84,8 @@ export function ActionResult(
     const sessionID = props.sessionID ?? data.sessionID
     const host = data.widgetActions
 
-    if (resource && sessionID && host) return { resource, sessionID, host }
+    if (data.flag("action_ui") && resource && sessionID && props.messageID && props.callID && host)
+      return { resource, sessionID, host, cardKey: JSON.stringify([sessionID, props.messageID, props.callID, resource]) }
   })
 
   const widget = createMemo(() => {
