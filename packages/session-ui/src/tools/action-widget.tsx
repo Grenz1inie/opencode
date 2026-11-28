@@ -107,6 +107,7 @@ export function renderActionWidget(
 ): WidgetResult {
   if (view) {
     const attributes = view.output === undefined ? outputs : Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
+
     return isWidgetAttributes(attributes)
       ? { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
       : { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
@@ -206,6 +207,7 @@ function WidgetElement(props: { node: Widget.Rendered; actions?: WidgetActions }
           disabled={!props.actions || props.actions.disabled}
           onClick={() => {
             const actions = props.actions
+
             if (actions) actions.run(Widget.operation(actions.widget, props.node))
           }}
         >

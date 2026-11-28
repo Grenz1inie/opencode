@@ -25,6 +25,11 @@ test("binds registered components and button content in each loop item", () => {
       renderer: "badge",
       attributes: { label: { required: true }, variant: { values: ["info", "warning"] } },
     },
+    "inventory/details": {
+      renderer: "button",
+      attributes: { label: {} },
+      click: ["action/sendMessage"],
+    },
   } as const
   const badge = { definition: "tile/badge", attributes: { label: "{!$item.label}", variant: "{!$item.variant}" } }
   const node = {
@@ -33,7 +38,7 @@ test("binds registered components and button content in each loop item", () => {
       definition: "tile/row",
       meta: { forEach: "{!$attrs.items}", forItem: "$item" },
       children: [badge, {
-        definition: "tile/button",
+        definition: "inventory/details",
         attributes: {
           label: "Details",
           actions: { click: [{
@@ -57,6 +62,20 @@ test("binds registered components and button content in each loop item", () => {
     .toThrow("inventory/view · $.children[0].children[0].definition")
   expect(() => Widget.render("inventory/view", node, { items: [{ ...items[0], variant: "bad" }] }, components))
     .toThrow("inventory/view · $.children[0].children[0].attributes.variant")
+})
+
+test("keeps a single click on existing button definitions", () => {
+  const tree = Widget.render("legacy/button", {
+    definition: "tile/button",
+    id: "details",
+    attributes: {
+      label: "Details",
+      actions: { click: [{ definition: "action/details", attributes: { content: "Open details" } }] },
+    },
+  }, {})
+  expect(Widget.operation("legacy/button", tree)).toEqual({
+    widget: "legacy/button", node: "details", definition: "action/details",
+  })
 })
 
 test("only true shows a conditional and errors identify resource and node", () => {

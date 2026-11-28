@@ -13,9 +13,9 @@ const Attribute = Schema.Struct({
 export const Component = Schema.Struct({
   renderer: ComponentRenderer,
   attributes: Schema.Record(Schema.String, Attribute),
-  click: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  click: Schema.optionalKey(Schema.Union([Schema.Literal(true), Schema.Array(Schema.NonEmptyString)])),
 })
-export type Component = typeof Component.Type
+export interface Component extends Schema.Schema.Type<typeof Component> {}
 
 export const Components = Schema.Record(Schema.String, Component)
 export type Components = typeof Components.Type

@@ -29,7 +29,7 @@ const builtIns: WidgetResource.Components = {
   "tile/button": {
     renderer: "button",
     attributes: { label: {}, variant: {}, iconName: {} },
-    click: ["action/sendMessage"],
+    click: true,
   },
 }
 
@@ -144,13 +144,13 @@ function prepare(resource: string, node: Node, path: string, components: WidgetR
   return { node, path, component, attributes, click, children }
 }
 
-function prepareClick(resource: string, path: string, value: unknown, allowed: readonly string[] | undefined) {
+function prepareClick(resource: string, path: string, value: unknown, allowed: WidgetResource.Component["click"]) {
   if (value === undefined) return
   const attribute = path + ".attributes.actions"
   if (!allowed) throw new BindingError(resource, attribute, "Unsupported interaction")
   const clicks = Option.getOrUndefined(decodeActions(value))?.click
   if (!clicks) throw new BindingError(resource, attribute, "Invalid click interaction")
-  const unsupported = clicks.findIndex((click) => !allowed.includes(click.definition))
+  const unsupported = allowed === true ? -1 : clicks.findIndex((click) => !allowed.includes(click.definition))
   if (unsupported >= 0) throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction")
   if (clicks.length === 1) return clicks[0]
 }
