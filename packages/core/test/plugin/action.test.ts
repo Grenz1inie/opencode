@@ -15,7 +15,8 @@ import { bookingEditor, bookingType } from "../fixture/action-input"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
-const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui"))))
+const actionLayer = PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")))
+const it = testEffect(actionLayer)
 
 const view = {
   label: "Sample receipt",
@@ -592,7 +593,7 @@ it.live("registers Actions as ordinary scoped tools and restores a shadowed regi
   }),
 )
 
-it.live("resolves a Widget from a plugin loaded after its consumer", () =>
+it.live("resolves a late-registered Widget only in the producer's Location", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const tools = yield* Tool.Service
@@ -624,6 +625,14 @@ it.live("resolves a Widget from a plugin loaded after its consumer", () =>
       view: { ...view, id: definition.widget },
       outputs: { receipt: { ...input, marker: "consumer" }, note: "user-only" },
     })
+
+    yield* Effect.gen(function* () {
+      const otherPlugins = yield* Plugin.Service
+      const otherTools = yield* Tool.Service
+      yield* otherPlugins.activate([consumer])
+      const result = yield* execute(yield* otherTools.snapshot(), input)
+      expect(result.metadata?.actionDiagnostic).toEqual(missing)
+    }).pipe(Effect.provide(Layer.fresh(actionLayer)))
 
     yield* plugins.activate([consumer])
     expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
@@ -671,6 +680,48 @@ it.live("renders a local Widget with a component registered by another plugin", 
     const next = yield* execute(snapshot, { sampleID: "consumer-50" })
     expect(() => render(next.metadata?.actionOutput)).toThrow("Unregistered component")
     expect(render(JSON.parse(saved))).toMatchObject({ renderer: "badge", attributes: { label: "consumer-49" } })
+  }),
+)
+
+it.live("prefers the Action and Widget catalogs for their own resource names", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const component = "library/status"
+    const sharedWidget = "library/shared-receipt"
+    const body = { definition: component, attributes: { label: "{!$attrs.receipt.sampleID}" } }
+    const consumer = extension("local-resources", {
+      actions: [definition, { ...definition, name: "inspect_shared", widget: sharedWidget }],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+      widgets: { [definition.widget]: { label: "Consumer receipt", body } },
+      components: { [component]: { renderer: "text", attributes: { label: {} } } },
+    })
+    const producer = extension("shared-resources", {
+      actions: [],
+      types: {},
+      targets: {},
+      widgets: {
+        [definition.widget]: { label: "Other receipt", body },
+        [sharedWidget]: { label: "Library receipt", body },
+      },
+      components: { [component]: { renderer: "badge", attributes: { label: {} } } },
+    })
+
+    yield* plugins.activate([consumer, producer])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const local = yield* execute(snapshot, input)
+    expect(local.metadata?.actionOutput).toMatchObject({
+      view: { label: "Consumer receipt", components: { [component]: { renderer: "text" } } },
+    })
+    const shared = yield* execute(snapshot, input, "inspect_shared")
+    expect(shared.metadata?.actionOutput).toMatchObject({
+      view: { label: "Library receipt", components: { [component]: { renderer: "badge" } } },
+    })
   }),
 )
 
