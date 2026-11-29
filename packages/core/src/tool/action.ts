@@ -185,7 +185,7 @@ const compile = Effect.fnUntraced(function* (
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
-  const requiresMount = definition.scope === "subagent" || active !== undefined
+  const requiresMount = definition.scope === "subagent" || definition.invocation === "rule" || active !== undefined
   const inScope = (request: Tool.RequestContext) =>
     active && !active()
       ? Effect.succeed(false)
@@ -203,6 +203,8 @@ const compile = Effect.fnUntraced(function* (
 
   const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
+      if (definition.invocation === "rule" && context.actionSource !== "rule")
+        return yield* new Tool.Error({ message: `Action "${definition.name}" can only run from a host entry rule` })
       const request = {
         sessionID: context.sessionID,
         agent: context.agent,
@@ -211,6 +213,12 @@ const compile = Effect.fnUntraced(function* (
       const followup = ActionFollowupRuntime.attempt(context)
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+      const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
+      const requests = permissions.map((action) => ({ action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }))
+      const assertNotDenied = Effect.forEach(requests, host.assertNotDenied, { discard: true }).pipe(
+        Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
+      )
+      if (context.actionSource === "rule") yield* assertNotDenied
       const values = yield* Effect.gen(function* () {
         if (!followup) return yield* input.prepare(rawInput, context)
 
@@ -245,17 +253,13 @@ const compile = Effect.fnUntraced(function* (
           return yield* Effect.die(new Form.CancelledError({ action: `confirmation for "${definition.name}"` }))
       }
       if (available && confirmation) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
-      const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
-      const requests = permissions.map((action) => ({ action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }))
       yield* Effect.forEach(requests, host.permission.assert, { discard: true })
       if (followup) yield* followup.check
       const current = available || (input.bind && !followup) ? yield* currentRequest(request) : request
       yield* requireAvailable(current)
       const bound = input.bind && !followup ? yield* input.bind(current) : undefined
       // A decision made in an open permission prompt cannot override a subsequent deny rule.
-      yield* Effect.forEach(requests, host.assertNotDenied, { discard: true }).pipe(
-        Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
-      )
+      yield* assertNotDenied
       yield* requireScope(request)
 
       const targetContext: Tool.Context = {
@@ -299,6 +303,8 @@ const compile = Effect.fnUntraced(function* (
     options: {
       codemode: false,
       action: true as const,
+      actionInvocation: definition.invocation,
+      actionPermissions: permissions,
       actionInputs: Object.entries(definition.inputs).flatMap(([name, input]) => input.bind ? [] : [name]),
     },
     input: input.schema,

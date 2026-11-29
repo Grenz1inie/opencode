@@ -381,6 +381,18 @@ const layer = Layer.effect(
             catalogData = data
             catalogs.clear()
           }
+          if (options?.context?.subagent && options.actions) {
+            for (const action of options.actions) {
+              const tool = data.tools.get(normalizedName({ name: action }))
+              if (tool?.options?.action && tool.name === action) continue
+              yield* Effect.logWarning("Business subagent Action is not registered or unavailable", {
+                host: options.context.agent,
+                subagent: options.context.subagent.name,
+                version: options.context.subagent.version,
+                action,
+              })
+            }
+          }
           const hidden = options?.tools?.hidden
           const keepDirect = options?.tools?.direct
           const direct = new Map<string, Tool.Info>()
@@ -388,6 +400,10 @@ const layer = Layer.effect(
           for (const [name, tool] of data.tools) {
             if (hidden?.has(name)) continue
             if (tool.options?.action && options?.actions && !options.actions.has(tool.name)) continue
+            if (tool.options?.actionInvocation === "rule") continue
+            if (
+              tool.options?.actionPermissions?.some((action) => PermissionPolicy.evaluate(policy, action, "*").effect === "deny")
+            ) continue
             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
             if (tool.available && (!options?.context || !(yield* tool.available(options.context)))) continue
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {

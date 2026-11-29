@@ -5,10 +5,14 @@ import { Agent } from "@opencode/schema/agent"
 import type { ConfigAgent } from "@opencode/schema/config/agent"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TextBoundary } from "@opencode/util/text-boundary"
-import { Effect, Option, Schema } from "effect"
+import { Effect, Option, Result, Schema } from "effect"
 import { Bus } from "../bus.js"
+import { Form } from "../form.js"
 import { KV } from "../kv.js"
 import { ModelRetry } from "../model-retry.js"
+import { Permission } from "../permission.js"
+import { Tool } from "../tool.js"
+import { normalizedName } from "../tool/runtime.js"
 import { SessionEvent } from "./event.js"
 import { SessionModelRequest } from "./model-request.js"
 import type { SessionRunnerModel } from "./runner/model.js"
@@ -18,7 +22,11 @@ import { SessionUsage } from "./usage.js"
 const Clarify = Schema.Struct({ kind: Schema.Literal("clarify") })
 const Chat = Schema.Struct({ kind: Schema.Literal("chat") })
 const Decision = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("selected"), selection: Agent.BusinessSubagentSelection }),
+  Schema.Struct({
+    kind: Schema.Literal("selected"),
+    selection: Agent.BusinessSubagentSelection,
+    stepError: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({ kind: Schema.Literal("unavailable"), target: Schema.String }),
   Clarify,
   Chat,
@@ -33,6 +41,7 @@ const Stored = Schema.Struct({
   decision: Decision,
 })
 const decodeStored = Schema.decodeUnknownOption(Stored)
+const decodeOutput = Schema.decodeUnknownOption(Schema.JsonObject)
 const decodeAnswer = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Union([Schema.Struct({ kind: Schema.Literal("route"), target: Schema.String }), Clarify, Chat]),
@@ -57,6 +66,7 @@ export const make = Effect.gen(function* () {
   const llm = yield* LLMClient.Service
   const bus = yield* Bus.Service
   const storage = yield* KV.Service
+  const tools = yield* Tool.Service
 
   return Effect.fn("SessionBusinessRouting.select")(function* (
     input: Routes & {
@@ -101,13 +111,56 @@ export const make = Effect.gen(function* () {
           })
           return { decision: { kind: "unavailable", target: rule.target } }
         }
-        const bindings = Object.fromEntries(
-          Object.entries(rule.bind ?? {}).flatMap(([name, field]) =>
-            Object.hasOwn(metadata, field) ? [[name, metadata[field]!]] : [],
-          ),
-        )
         yield* Effect.logDebug("Business subagent entry rule matched", { host: input.host, target: target.name })
-        return { decision: { kind: "selected", selection: { name: target.name, version: target.version, bindings } } }
+        const selection = { name: target.name, version: target.version, bindings: bindFields(rule.bind, metadata) }
+        const decision = { kind: "selected", selection } as const
+        const step = rule.run
+        if (!step) return { decision }
+
+        // Reserve this step for the current user message before it can call its target.
+        const stepError = `The host entry rule's Action "${step.action}" did not complete.`
+        yield* storage.set(address, { ...scope, decision: { ...decision, stepError } })
+        const result = yield* Effect.gen(function* () {
+          const invocation = {
+            sessionID: input.session.id,
+            agent: input.host,
+            subagent: selection,
+            messageID: input.userMessage,
+            id: Tool.CallID.make("rule_" + input.userMessage),
+            progress: () => Effect.void,
+            actionSource: "rule" as const,
+          }
+          const tool = target.actions.includes(step.action)
+            ? yield* tools.findAction(normalizedName({ name: step.action }), invocation)
+            : undefined
+          if (tool?.name !== step.action)
+            return yield* new Tool.Error({ message: "The Action is outside this scope or has no active registration." })
+          return yield* tools.executeRegistered(tool, bindFields(step.inputs, metadata), invocation)
+        }).pipe(
+          Effect.catchDefect((cause) =>
+            cause instanceof Permission.DeclinedError || cause instanceof Form.CancelledError
+              ? new Tool.Error({ message: cause.message })
+              : Effect.die(cause),
+          ),
+          Effect.result,
+        )
+        if (Result.isFailure(result)) {
+          yield* Effect.logWarning("Business subagent entry Action rejected", {
+            host: input.host,
+            subagent: target.name,
+            version: target.version,
+            action: step.action,
+            reason: result.failure.message,
+          })
+          return { decision: { ...decision, stepError } }
+        }
+        const output = Option.getOrUndefined(decodeOutput(result.success.output)) ?? {}
+        return {
+          decision: {
+            ...decision,
+            selection: { ...selection, bindings: { ...selection.bindings, ...bindFields(step.bind, output) } },
+          },
+        }
       }
       if (input.candidates.length === 0) return { decision: { kind: "chat" } }
       const prepared = yield* request.generate({
@@ -177,6 +230,7 @@ function resolve(decision: Decision, candidates: readonly Agent.BusinessSubagent
         instructions: [
           `Handle this request as the ${definition.name} business subagent.`,
           definition.instructions,
+          ...(decision.stepError ? [decision.stepError] : []),
           ...(selection.bindings && Object.keys(selection.bindings).length > 0
             ? ["Inputs supplied by the host: " + JSON.stringify(selection.bindings)]
             : []),
@@ -184,6 +238,12 @@ function resolve(decision: Decision, candidates: readonly Agent.BusinessSubagent
       }
     }
   }
+}
+
+function bindFields(mapping: Readonly<Record<string, string>> | undefined, values: Schema.JsonObject) {
+  return Object.fromEntries(
+    Object.entries(mapping ?? {}).flatMap(([name, field]) => Object.hasOwn(values, field) ? [[name, values[field]!]] : []),
+  )
 }
 
 function recentConversation(messages: readonly SessionMessage.Info[]) {
