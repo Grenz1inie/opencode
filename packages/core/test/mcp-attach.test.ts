@@ -1,6 +1,6 @@
 import { expect } from "bun:test"
-import { InMemoryTransport, type JSONRPCMessage, type Transport } from "@modelcontextprotocol/client"
-import { McpServer } from "@modelcontextprotocol/server"
+import { InMemoryTransport, isJSONRPCRequest, type JSONRPCMessage, type Transport } from "@modelcontextprotocol/client"
+import { McpServer, Server } from "@modelcontextprotocol/server"
 import { ConfigMCP } from "@opencode/schema/config/mcp"
 import { McpEvent } from "@opencode/schema/mcp-event"
 import { Bus } from "@opencode/core/bus"
@@ -392,6 +392,9 @@ it.live("hides attached entries from server status and keeps them across config 
       ["other", "disabled"],
       ["tui", "disabled"],
     ])
+    const configured = yield* mcp.callTool({ server: "tui", name: "open_terminal", configuredOnly: true }).pipe(Effect.flip)
+    expect(configured).toBeInstanceOf(Mcp.ToolCallError)
+    expect(client.sessions).toEqual([])
     yield* mcp.remove("tui")
     yield* mcp.reload()
     expect((yield* mcp.servers()).map((server) => server.name)).toEqual(["other"])
@@ -399,5 +402,38 @@ it.live("hides attached entries from server status and keeps them across config 
     expect((yield* mcp.tools()).map((tool) => [tool.server, tool.name])).toEqual([["tui", "open_terminal"]])
     const result = yield* mcp.callTool({ server: "tui", name: "open_terminal" })
     expect(result.content).toEqual([{ type: "text", text: "tui:open_terminal" }])
+  }),
+)
+
+it.live("passes the legacy Pronto array through the Invocable result schema", () =>
+  Effect.gen(function* () {
+    const mcp = yield* Mcp.Service
+    const server = new Server({ name: "pronto", version: "1.0.0" }, { capabilities: { tools: {} } })
+    const payload = [{ isSuccess: true, outputValues: { isSuccess: true, reviews: [] } }]
+    const calls: string[] = []
+    server.setRequestHandler("tools/list", async () => ({
+      tools: [{ name: "reviews", inputSchema: { type: "object" } }],
+    }))
+    const [client, transport] = InMemoryTransport.createLinkedPair()
+    yield* Effect.acquireRelease(
+      Effect.promise(async () => {
+        await server.connect(transport)
+        const receive = transport.onmessage
+        transport.onmessage = (message, extra) => {
+          if (isJSONRPCRequest(message) && message.method === "tools/call") {
+            calls.push(String(message.params?.name))
+            void transport.send({ jsonrpc: "2.0", id: message.id, result: { content: [], structuredContent: payload } })
+          } else {
+            receive?.(message, extra)
+          }
+        }
+      }),
+      () => Effect.promise(() => server.close()),
+    )
+    yield* mcp.attach("pronto", client)
+
+    const result = yield* mcp.callTool({ server: "pronto", name: "reviews", prontoInvocable: true })
+    expect(result.structured).toEqual(payload)
+    expect(calls).toEqual(["reviews"])
   }),
 )

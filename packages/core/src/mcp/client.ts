@@ -222,6 +222,7 @@ export interface CallToolResult {
   readonly isError: boolean
   readonly structured?: unknown
   readonly content: ReadonlyArray<CallToolContent>
+  readonly outputSchema?: Tool["outputSchema"]
 }
 
 export type ElicitationFormParams = ElicitRequestFormParams
@@ -283,6 +284,7 @@ export interface Connection {
       readonly args?: Record<string, unknown>
       readonly sessionID?: Session.ID
       readonly prontoInvocable?: boolean
+      readonly listedOnly?: boolean
     } & PerRequest,
   ) => Effect.Effect<CallToolResult, Error>
   /** MCP Events, when the connection declared them and negotiated 2026-07-28 with a server that offers them. Experimental; see `Events`. */
@@ -938,7 +940,9 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
         ),
       callTool: (input) => {
         const call = Effect.tryPromise({
-          try: (signal) => {
+          try: async (signal) => {
+            const tool = listed.get(input.name)
+            if (input.listedOnly && !tool) throw new Error("The server does not list this tool")
             const params = {
               name: input.name,
               arguments: input.args ?? {},
@@ -950,18 +954,21 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
               // A progress token can keep proxies from closing the response stream. Execution is the hard wall.
               onprogress: () => {},
             }
-            if (input.prontoInvocable && !connection.modern)
-              return client.request({ method: "tools/call", params }, prontoToolResult, requestOptions)
-
-            return client.callTool(params, {
-              ...requestOptions,
-              // Always passed, so the SDK never lists tools itself. Leaving out outputSchema skips
-              // the SDK's output check. Registered Actions validate output at their own boundary.
-              toolDefinition: {
-                ...(listed.get(input.name) ?? { name: input.name, inputSchema: { type: "object" } }),
-                outputSchema: undefined,
-              } as CallToolRequestOptions["toolDefinition"],
-            })
+            const result = input.prontoInvocable && !connection.modern
+              ? await client.request({ method: "tools/call", params }, prontoToolResult, requestOptions)
+              : await client.callTool(params, {
+                  ...requestOptions,
+                  // Always passed, so the SDK never lists tools itself. Leaving out outputSchema skips
+                  // the SDK's output check. Registered Actions validate output at their own boundary.
+                  toolDefinition: {
+                    ...(tool ?? { name: input.name, inputSchema: { type: "object" } }),
+                    outputSchema: undefined,
+                  } as CallToolRequestOptions["toolDefinition"],
+                })
+            return {
+              ...toCallToolResult(result),
+              ...(input.listedOnly && tool?.outputSchema && { outputSchema: tool.outputSchema }),
+            }
           },
           catch: (error) => error,
         })
@@ -974,7 +981,6 @@ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
           ),
           Effect.mapError(failure),
           Effect.tapError((error) => Effect.logWarning("failed to call MCP tool", { server, error: error.message })),
-          Effect.map(toCallToolResult),
         )
       },
       onClose: (callback) => {

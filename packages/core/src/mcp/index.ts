@@ -201,6 +201,8 @@ export interface Interface extends State.Transformable<Editor> {
     readonly args?: Record<string, unknown>
     readonly sessionID?: Session.ID
     readonly prontoInvocable?: boolean
+    /** Resolve the listed tool on the configured server and return its declared output schema. */
+    readonly configuredOnly?: boolean
   }) => Effect.Effect<ToolResult, NotFoundError | ToolCallError>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly prompts: () => Effect.Effect<Prompt[]>
@@ -1108,6 +1110,7 @@ export const layer = (options?: Options) =>
               args: input.args,
               sessionID: input.sessionID,
               ...(input.prontoInvocable ? { prontoInvocable: true } : {}),
+              ...(input.configuredOnly ? { listedOnly: true } : {}),
             })
           const failed = (owner: string) =>
             Effect.mapError(
@@ -1121,7 +1124,7 @@ export const layer = (options?: Options) =>
           // An attached client owns the tools it lists, even when a configured server shares its name, and
           // owns its name outright when no configured server has it.
           const client = attached.get(server)?.at(-1)
-          if (client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
+          if (!input.configuredOnly && client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
             return yield* call(client.client).pipe(failed("client"))
           const target = yield* connected(server)
           if (!target.client)

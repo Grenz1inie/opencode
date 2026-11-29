@@ -99,6 +99,8 @@ test("validates the Pronto array when the MCP declaration specifies an array roo
     output: { reviews },
     metadata: { actionOutput: { widget: CustomerReviews.widget } },
   })
+  const union = { anyOf: [{ type: "object", required: ["differentKind"] }, schema] } as const
+  expect(await Effect.runPromise(projectMcpAction(pronto, union, wrapped))).toMatchObject({ output: { reviews } })
 
   const multiple = await Effect.runPromise(Effect.flip(projectMcpAction(pronto, schema, {
     ...wrapped,
@@ -127,7 +129,7 @@ test("uses the declared MCP schema's boundary when its contract rejects a Pronto
 test("preserves the Pronto failure stage and path without exposing its envelope or text copy", async () => {
   const failed = {
     ...prontoResponse,
-    structured: { ...envelope, outputValues: { ...envelope.outputValues, isSuccess: false, reviews: null } },
+    structured: { ...envelope, outputValues: { ...envelope.outputValues, isSuccess: false, message: 42 } },
   }
   const schema = {
     type: "object",

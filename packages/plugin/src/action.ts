@@ -1,7 +1,7 @@
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import type { Tool } from "@opencode/schema/tool"
 import type { WidgetResource } from "@opencode/schema/widget-resource"
-import type { Effect, Schema, Scope } from "effect"
+import { Schema, type Effect, type Scope } from "effect"
 import type { Registration } from "./effect/registration.js"
 
 export { WidgetResource } from "@opencode/schema/widget-resource"
@@ -70,9 +70,19 @@ export interface Definition {
 
 export type Target = (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<unknown, Tool.Error>
 
+export interface McpTarget extends Schema.Schema.Type<typeof McpTarget> {}
+/** Resolves the original tool name on a configured MCP server in the Action's Location. */
+export const McpTarget = Schema.Struct({
+  kind: Schema.Literal("mcp"),
+  server: Schema.NonEmptyString,
+  tool: Schema.NonEmptyString,
+  /** Extracts the named reviews value from the existing Pronto Invocable response. */
+  adapter: Schema.optionalKey(Schema.Literal("pronto-review-invocable")),
+})
+
 export interface Catalog {
   readonly actions: readonly Definition[]
-  readonly targets: Readonly<Record<string, Target>>
+  readonly targets: Readonly<Record<string, Target | McpTarget>>
   readonly types: Readonly<Record<string, Schema.Codec<Schema.Json, Schema.Json>>>
   /** Editors keyed by input type and then by channel, such as `lightningDesktopGenAi`. */
   readonly editors?: Readonly<Record<string, Readonly<Record<string, Editor>>>>

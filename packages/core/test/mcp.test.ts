@@ -38,6 +38,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Session } from "@opencode/core/session"
 import { State } from "@opencode/core/state"
 import { McpTool } from "@opencode/core/tool/mcp"
+import { runMcpTarget } from "@opencode/core/tool/mcp-action"
 import { Command } from "@opencode/core/command"
 import { CommandPlugin } from "@opencode/core/plugin/command"
 import { McpResourceTools } from "@opencode/core/tool/plugin/mcp-resource"
@@ -1300,11 +1301,13 @@ test("retries a modern MCP tool call whose listed header declaration went stale"
     Effect.scoped(
       Effect.gen(function* () {
         const region = { type: "string" as const, "x-mcp-header": "Region" }
+        const responseVersion = { const: "v1" }
+        const outputSchema = { type: "object", properties: { version: responseVersion } }
         const rejected: Array<string | null> = []
         const server = yield* resourceServer({
           modern: true,
           resources: false,
-          tools: [{ name: "regional", inputSchema: { type: "object", properties: { region } } }],
+          tools: [{ name: "regional", inputSchema: { type: "object", properties: { region } }, outputSchema }],
           // Stands in for the server-side check: the region must arrive in the currently declared header.
           respond: async (request) => {
             const body: unknown = request.method === "POST" ? await request.clone().json() : undefined
@@ -1324,8 +1327,13 @@ test("retries a modern MCP tool call whose listed header declaration went stale"
         )
         yield* connection.tools()
         region["x-mcp-header"] = "Zone"
+        responseVersion.const = "v2"
 
-        expect((yield* connection.callTool({ name: "regional", args: { region: "eu" } })).isError).toBe(false)
+        const result = yield* connection.callTool({ name: "regional", args: { region: "eu" }, listedOnly: true })
+        expect(result.isError).toBe(false)
+        expect(result.outputSchema?.properties).toEqual({ version: { const: "v2" } })
+        const missing = yield* connection.callTool({ name: "other", listedOnly: true }).pipe(Effect.flip)
+        expect(missing.message).toContain("does not list")
         expect(server.state.toolCalls.map((call) => call.arguments)).toEqual([{ region: "eu" }])
         // The stale Region header is rejected once; the relisted definition then sends Zone.
         expect(rejected).toEqual(["eu"])
@@ -1334,6 +1342,49 @@ test("retries a modern MCP tool call whose listed header declaration went stale"
     ),
   )
 })
+
+testEffect(Layer.empty).live("validates a listed configured MCP target against the returned tool declaration", () =>
+  Effect.gen(function* () {
+    const tool = {
+      name: "read_stock",
+      inputSchema: { type: "object" },
+      outputSchema: { type: "object", properties: { count: { type: "integer" } }, required: ["count"] },
+    } satisfies ListToolsResult["tools"][number]
+    const calls: Array<{ name: unknown; args: unknown }> = []
+    const server = yield* resourceServer({
+      tools: [tool],
+      respond: async (request) => {
+        const body: unknown = request.method === "POST" ? await request.clone().json() : undefined
+        if (!isJSONRPCRequest(body) || body.method !== "tools/call") return undefined
+        const args = body.params?.arguments
+        calls.push({ name: body.params?.name, args })
+        return Response.json({
+          jsonrpc: "2.0",
+          id: body.id,
+          result: { content: [], structuredContent: { count: isRecord(args) && args.code === "valid" ? 4 : "invalid" } },
+        })
+      },
+    })
+    yield* Effect.gen(function* () {
+      const service = yield* Mcp.Service
+      const target = { kind: "mcp", server: "resources", tool: tool.name } as const
+      const context = {
+        ...toolIdentity,
+        id: Tool.CallID.make("call_configured_mcp"),
+        sessionID: Session.ID.make("ses_configured_mcp"),
+        progress: () => Effect.void,
+      }
+      expect(yield* runMcpTarget(service, target, { code: "valid" }, context)).toEqual({ count: 4 })
+      const invalid = yield* runMcpTarget(service, target, { code: "invalid" }, context).pipe(Effect.flip)
+      expect(invalid.metadata?.actionDiagnostic).toEqual({
+        stage: "mcpSchema", path: "resources/read_stock · $.structuredContent",
+      })
+      const missing = yield* runMcpTarget(service, { ...target, tool: "unlisted" }, {}, context).pipe(Effect.flip)
+      expect(missing.metadata?.actionDiagnostic).toEqual({ stage: "call", path: "resources/unlisted" })
+      expect(calls).toEqual(["valid", "invalid"].map((code) => ({ name: "read_stock", args: { code } })))
+    }).pipe(Effect.provide(resourceMcpLayer(server.url)))
+  }),
+)
 
 test("does not reconnect an SSE stream after a JSON-RPC error response", async () => {
   let requests = 0
