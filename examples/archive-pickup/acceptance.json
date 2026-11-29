@@ -2,6 +2,43 @@
   "hostCommit": "a1d16fdbf0e172b4a1d4c6e27bdaeb07894a7b81",
   "entry": "OpenCode native chat",
   "isolatedHeadlessChromium": true,
+  "guide": {
+    "connection": "Use password",
+    "sessions": [
+      {
+        "key": "initial",
+        "sessionID": "ses_dd9e0c8a8ffeUYyi3eVHdjIV84",
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-16",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "targetDelta": {
+          "A": 1,
+          "B": 0
+        }
+      },
+      {
+        "key": "followup",
+        "sessionID": "ses_dd9e0c8a8ffeUYyi3eVHdjIV84",
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-21",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "targetDelta": 1,
+        "reloadTargetDelta": 0
+      }
+    ]
+  },
   "extension": {
     "sourceHashes": {
       "initial": "f0c5e8151d3da75061bce19f0ce6c77ee378849d6ce34d0013f7ea92a0b7a71b",
