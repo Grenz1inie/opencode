@@ -42,8 +42,16 @@ test("restores a flight card saved with legacy metadata after reload", async ({ 
     messages: [
       userMessage(),
       assistantMessage([
-        toolPart("prt_legacy_flight", FlightAction.definition.name, "completed", trip, {
-          metadata: { flightAction: { definition: FlightAction.widget, attributes: FlightAction.simulate(trip) } },
+        toolPart("prt_legacy_flight", "find_flights", "completed", trip, {
+          metadata: {
+            flightAction: {
+              definition: "@widget/c/flightResults",
+              attributes: {
+                ...trip,
+                flights: [{ number: "CA 1741", departure: "08:20", arrival: "11:10", duration: "2h 50m", fare: 570 }],
+              },
+            },
+          },
         }),
       ]),
     ],
@@ -52,8 +60,10 @@ test("restores a flight card saved with legacy metadata after reload", async ({ 
   const card = page.getByRole("region", { name: "Flight results", exact: true })
   await expect(card).toContainText("杭州 → 成都")
   await page.reload()
-  await expect(card.getByRole("article").filter({ hasText: "CA 1741" })).toContainText("¥570")
-  await expect(card).toContainText("2026-12-06")
+  const flight = card.getByRole("article").filter({ hasText: "CA 1741" })
+  await expect(flight).toContainText("杭州 → 成都")
+  await expect(flight).toContainText("2026-12-06")
+  await expect(flight).toContainText("¥570")
 })
 
 test("keeps an empty result and a failed query separate from an earlier success", async ({ page }) => {
