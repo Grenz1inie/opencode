@@ -4,6 +4,7 @@ import { Model } from "../model.js"
 import { Permission } from "../permission.js"
 import { Context, Effect, Layer } from "effect"
 import { Agent } from "../agent.js"
+import { Bus } from "../bus.js"
 import type { SessionRequestKind } from "@opencode/plugin/effect/session"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { CodeModeApi } from "../codemode/api.js"
@@ -15,6 +16,8 @@ import { FileAccess } from "../file-access.js"
 import { FileMutation } from "../file-mutation.js"
 import { FileWrite } from "../file-write.js"
 import { Flag } from "../flag.js"
+import { KV } from "../kv.js"
+import { llmClient } from "../effect/app-node-platform.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { InstructionDiscovery } from "../instruction-discovery.js"
 import { Instructions } from "../instructions/index.js"
@@ -31,8 +34,9 @@ import { Tool } from "../tool.js"
 import { modelTools } from "../tool/model-policy.js"
 import { WebSearch } from "../websearch.js"
 import { SessionCwd } from "./cwd.js"
+import { SessionBusinessRouting } from "./business-routing.js"
 import { SessionCwdInstructions } from "./cwd-instructions.js"
-import { AgentNotFoundError } from "./error.js"
+import { AgentNotFoundError, StepFailedError } from "./error.js"
 import { SessionHistory } from "./history.js"
 import { InstructionEntry } from "./instruction-entry.js"
 import { SessionMessage } from "./message.js"
@@ -40,12 +44,19 @@ import { SessionModelRequest } from "./model-request.js"
 import { SessionRunnerModel } from "./runner/model.js"
 import { SessionSchema } from "./schema.js"
 import { SessionStore } from "./store.js"
+import { toSessionError } from "./to-session-error.js"
 
 export interface Selection {
   readonly session: SessionSchema.Info
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
+  readonly routing?: SessionBusinessRouting.Routes & {
+    readonly snapshot: (
+      allowed: readonly string[],
+      subagent?: Agent.BusinessSubagentSelection,
+    ) => Effect.Effect<Tool.Snapshot>
+  }
 }
 
 export interface Loaded {
@@ -55,6 +66,7 @@ export interface Loaded {
   readonly initial: ReadonlyArray<Instructions.Rendered>
   readonly messages: ReadonlyArray<SessionMessage.Info>
   readonly tools: Tool.Snapshot
+  readonly businessInstructions?: string
 }
 
 /**
@@ -67,7 +79,7 @@ export interface Interface {
   /** Selects the Session, agent, instructions, and tools used by subsequent work. */
   readonly select: (sessionID: SessionSchema.ID) => Effect.Effect<Selection, AgentNotFoundError>
   /** Resolves the model and active history for that selection. */
-  readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error>
+  readonly load: (selection: Selection) => Effect.Effect<Loaded, SessionRunnerModel.Error | StepFailedError>
   readonly resolveModel: (
     session: SessionSchema.Info,
     request: { readonly kind: SessionRequestKind; readonly agent: Agent.ID },
@@ -106,6 +118,7 @@ const layer = Layer.effect(
     const mcpTools = yield* McpTool.Service
     const models = yield* SessionRunnerModel.Service
     const request = yield* SessionModelRequest.Service
+    const route = yield* SessionBusinessRouting.make
     const referenceInstructions = yield* ReferenceInstructions.Service
     const skillInstructions = yield* SkillInstructions.Service
     const store = yield* SessionStore.Service
@@ -166,8 +179,7 @@ const layer = Layer.effect(
       yield* mcpTools.flush
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
-      // A single mounted specialist supplies instructions and Actions without changing the session's host identity.
-      const subagent = (yield* flags.enabled("action_subagents")) ? yield* agents.businessSubagent(agent.id) : undefined
+      const routing = (yield* flags.enabled("action_subagents")) ? yield* agents.businessRouting(agent.id) : undefined
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
@@ -182,9 +194,7 @@ const layer = Layer.effect(
       )
       const fallbackRef = session.model ?? agent.info.model
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
-      const tools = yield* registry.snapshot(policy, {
-        context: { sessionID: session.id, agent: agent.id, sessionMetadata: session.metadata },
-        ...(subagent && { actions: new Set(subagent.actions) }),
+      const snapshotOptions = {
         services,
         api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
           Context.add(Location.Service, location),
@@ -196,7 +206,19 @@ const layer = Layer.effect(
           websearch: hasWebSearch,
           fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
         }),
-      })
+      }
+      const snapshot = (allowed?: readonly string[], subagent?: Agent.BusinessSubagentSelection) =>
+        registry.snapshot(policy, {
+          ...snapshotOptions,
+          context: {
+            sessionID: session.id,
+            agent: agent.id,
+            sessionMetadata: session.metadata,
+            ...(subagent && { subagent }),
+          },
+          ...(allowed && { actions: new Set(allowed) }),
+        })
+      const tools = yield* snapshot(routing ? [] : undefined)
       const cwd = yield* sessionCwd.current(session.id)
       const loaded = yield* Effect.all(
         {
@@ -229,11 +251,10 @@ const layer = Layer.effect(
           loaded.cwd,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
-          AgentInstructions.make(
-            subagent ? { ...agent.info, name: Agent.Name.make(subagent.name), instructions: subagent.instructions } : agent.info,
-          ),
+          AgentInstructions.make(agent.info),
         ]),
         tools,
+        ...(routing && { routing: { ...routing, snapshot } }),
       }
     })
 
@@ -245,13 +266,31 @@ const layer = Layer.effect(
         selection.instructions,
         model.ref,
       )
+      const messages = history.entries.map((entry) => entry.message)
+      const userMessage = selection.routing
+        ? yield* SessionHistory.latestUserMessageID(db, selection.session.id)
+        : undefined
+      const routed = selection.routing && userMessage
+        ? yield* route({
+            ...selection.routing,
+            session: selection.session,
+            host: selection.agent.id,
+            model,
+            userMessage,
+            messages,
+          }).pipe(Effect.mapError((error) => new StepFailedError({ error: toSessionError(error) })))
+        : undefined
+      const tools = selection.routing && routed?.definition
+        ? yield* selection.routing.snapshot(routed.definition.actions, routed.selection)
+        : selection.tools
       return {
         session: selection.session,
         agent: selection.agent,
         model,
         initial: history.initial,
-        messages: history.entries.map((entry) => entry.message),
-        tools: selection.tools,
+        messages,
+        tools,
+        ...(routed?.instructions && { businessInstructions: routed.instructions }),
       }
     })
 
@@ -279,6 +318,9 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Agent.node,
+    Bus.node,
+    KV.node,
+    llmClient,
     CodeModeAgents.node,
     CodeModeApi.node,
     Model.node,

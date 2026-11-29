@@ -400,6 +400,7 @@ const layer = Layer.effect(
               const context: Tool.Context = {
                 sessionID: input.sessionID,
                 agent: input.agent,
+                ...(options?.context?.subagent && { subagent: options.context.subagent }),
                 messageID: input.messageID,
                 id: Tool.CallID.make(input.call.id),
                 progress: input.progress ?? (() => Effect.void),

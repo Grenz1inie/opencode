@@ -28,7 +28,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
-  readonly subagentActions: (agent: Tool.Context["agent"]) => Effect.Effect<readonly string[] | undefined>
+  readonly subagentActions: (context: Tool.RequestContext) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
   readonly readSession: Context["session"]["get"]
@@ -155,7 +155,7 @@ const compile = Effect.fnUntraced(function* (
   )
   const requiresMount = definition.scope === "subagent"
   const inScope = (request: Tool.RequestContext) =>
-    host.subagentActions(request.agent).pipe(
+    host.subagentActions(request).pipe(
       Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount),
     )
   const discover = requiresMount
@@ -171,7 +171,11 @@ const compile = Effect.fnUntraced(function* (
 
   const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
-      const request = { sessionID: context.sessionID, agent: context.agent }
+      const request = {
+        sessionID: context.sessionID,
+        agent: context.agent,
+        ...(context.subagent && { subagent: context.subagent }),
+      }
       const followup = ActionFollowupRuntime.attempt(context)
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))

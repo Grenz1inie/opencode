@@ -8,6 +8,7 @@ import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Option, Result, Schema } from "effect"
 import { Form } from "../form.js"
+import { Agent } from "@opencode/schema/agent"
 import { KV } from "../kv.js"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
@@ -18,6 +19,7 @@ const Saved = Schema.Struct({
   source: Schema.String,
   input: Schema.JsonObject,
   operations: Schema.Record(Schema.String, Schema.String),
+  subagent: Schema.optionalKey(Agent.BusinessSubagentSelection),
 })
 type Saved = typeof Saved.Type
 const readSaved = Schema.decodeUnknownOption(Saved)
@@ -88,6 +90,7 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
     source: registration.source,
     input: structuredClone(input),
     operations: Object.fromEntries(Object.entries(registration.operations).map(([id, op]) => [id, semantics(op)])),
+    ...(context.subagent && { subagent: context.subagent }),
   }
 
   return yield* Effect.uninterruptibleMask((restore) =>
@@ -164,7 +167,12 @@ export const Plugin = {
         saved,
         name: part.name,
         messageID,
-        request: { sessionID, agent: session.agent ?? message.agent, sessionMetadata: session.metadata },
+        request: {
+          sessionID,
+          agent: session.agent ?? message.agent,
+          sessionMetadata: session.metadata,
+          ...(saved.subagent && { subagent: saved.subagent }),
+        },
       }
     })
 
@@ -292,6 +300,7 @@ export const Plugin = {
               const context: Tool.Context = {
                 sessionID: source.request.sessionID,
                 agent: source.request.agent,
+                ...(source.request.subagent && { subagent: source.request.subagent }),
                 messageID: source.messageID,
                 id: Tool.CallID.make(crypto.randomUUID()),
                 progress: () => Effect.void,

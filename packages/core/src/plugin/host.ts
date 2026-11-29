@@ -307,11 +307,13 @@ export const make = Effect.fn("PluginHost.make")(function* (
               event: context.event,
               permission: context.permission,
               owner: pluginID,
-              subagentActions: (agent) =>
-                subagentsEnabled.pipe(
-                  Effect.flatMap((enabled) => (enabled ? agents.businessSubagent(agent) : Effect.undefined)),
-                  Effect.map((subagent) => subagent?.actions),
-                ),
+              subagentActions: Effect.fnUntraced(function* (request) {
+                const selected = request.subagent
+                if (!(yield* subagentsEnabled)) return selected ? [] : undefined
+                if (!selected) return (yield* agents.businessSubagent(request.agent))?.actions
+                const candidates = yield* agents.businessSubagents(request.agent)
+                return candidates.find(({ name, version }) => name === selected.name && version === selected.version)?.actions ?? []
+              }),
               storage: kv,
               assertNotDenied: permission.assertNotDenied,
               readSession: context.session.get,

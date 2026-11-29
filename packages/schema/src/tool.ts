@@ -34,6 +34,8 @@ export type CallID = typeof CallID.Type
 export interface Context {
   readonly sessionID: Session.ID
   readonly agent: Agent.ID
+  /** The business subagent handling this request and the inputs bound by its host's entry rule. */
+  readonly subagent?: Agent.BusinessSubagentSelection
   readonly messageID: SessionMessage.ID
   readonly id: CallID
   readonly progress: (update: Metadata) => Effect.Effect<void>
@@ -51,7 +53,7 @@ export interface Context {
   readonly automation?: { readonly id: Automation.ID }
 }
 
-export type RequestContext = Pick<Context, "sessionID" | "agent"> & {
+export type RequestContext = Pick<Context, "sessionID" | "agent" | "subagent"> & {
   /** The session metadata observed for discovery or the current execution check. */
   readonly sessionMetadata?: Session.Metadata
 }

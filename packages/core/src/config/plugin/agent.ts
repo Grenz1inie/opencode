@@ -4,7 +4,7 @@ import { define } from "@opencode/plugin/effect/plugin"
 import { Document, Info, type Entry } from "@opencode/schema/config"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import path from "path"
-import { Effect, Result, SchemaIssue, SchemaParser } from "effect"
+import { Effect, Result, Schema, SchemaIssue, SchemaParser } from "effect"
 import { Agent } from "../../agent.js"
 import { Config } from "../../config.js"
 import { ConfigMarkdown } from "../markdown.js"
@@ -27,7 +27,12 @@ const legacySources = [
 const sourceDirectories = ["agent", "agents", "mode", "modes"] as const
 const decodeAgent = SchemaParser.decodeUnknownResult(ConfigAgent.Info)
 const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
-const decodeSubagentPins = SchemaParser.decodeUnknownResult(ConfigAgent.Info.fields.subagents)
+const decodeRouting = SchemaParser.decodeUnknownResult(
+  Schema.Struct({
+    subagents: ConfigAgent.Info.fields.subagents,
+    subagent_routes: ConfigAgent.Info.fields.subagent_routes,
+  }),
+)
 const formatIssue = SchemaIssue.makeFormatterDefault()
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
@@ -83,6 +88,7 @@ export const Plugin = define({
 
           const exists = editor.get(agentID) !== undefined
           if (item.subagents !== undefined) editor.mountSubagents(agentID, item.subagents)
+          if (item.subagent_routes !== undefined) editor.setSubagentRoutes(agentID, item.subagent_routes)
           editor.update(agentID, (agent) => {
             if (!exists) agent.permissions.push(...permissions)
             if (item.model !== undefined)
@@ -173,10 +179,7 @@ const decode = Effect.fnUntraced(function* (
         decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
         (value) => {
           const agent = ConfigMigrateV1.migrateAgent(value)
-          if (!Object.hasOwn(markdown.data, "subagents")) return Result.succeed(agent)
-          return Result.map(decodeSubagentPins(markdown.data.subagents), (subagents) =>
-            ConfigAgent.Info.make({ ...agent, subagents }),
-          )
+          return Result.map(decodeRouting(markdown.data), (routing) => ConfigAgent.Info.make({ ...agent, ...routing }))
         },
       )
     : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
