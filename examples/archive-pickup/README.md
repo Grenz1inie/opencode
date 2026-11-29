@@ -59,8 +59,8 @@ $demoTrace.output | ConvertTo-Json -Depth 8
 | 引用和提供类型 | 日期和编号引用标准类型。`types` 提供自定义对象 `archiveCollectionDesk` 和输出 `archivePickupReceipt`。 |
 | 采集复合输入 | `editors.archiveCollectionDesk.lightningDesktopGenAi` 声明字段路径和控件，宿主提交对象时按命名类型校验。 |
 | 展示输出 | `archive/pickup-renderer` 把可展示的 `receipt` 交给 `archive/pickup-receipt` Widget。节点从 `$attrs` 绑定回执字段。 |
-| 后续操作 | `change-pickup-date` 声明操作 ID、编辑字段和当前条件。宿主复用已保存的其余参数，执行仍由已登记目标完成。 |
+| 后续操作 | `change-pickup-date` 声明操作 ID 和编辑字段。宿主复用已保存的其余参数，执行仍由已登记目标完成。 |
 
-在插件源码把 `actionName` 改为 `book_archive_collection`，Action 和调用记录都引用这个常量。在项目配置同步改写 `permissions` 中的动作名称，重新加载服务后用新会话复测。随后把 `activeTarget` 从 `archive-local-a` 改为 `archive-local-b`。发送「预约档案 ARC-3503，2026 年 12 月 19 日，馆区 East Archive，取阅台 Desk B」，回执显示 `ARCHIVE-B`，该会话的调用记录应只有一条 `archive-local-b`。
+在插件源码把 `actionName` 改为 `book_archive_collection`，Action 和调用记录都引用这个常量。在项目配置同步改写 `permissions` 中的动作名称，重新加载服务后用新会话复测。随后将 Action 声明中的 `target: targetA` 改为 `target: targetB`。发送「预约档案 ARC-3503，2026 年 12 月 19 日，馆区 East Archive，取阅台 Desk B」，回执显示 `ARCHIVE-B`，该会话的调用记录应只有一条 `archive-local-b`。
 
 把 `experimental.action_ui` 设为 `false` 并重新加载服务，新会话的模型工具列表不再提供该 Action。移除该项目的 `plugins` 条目可以卸载示例。恢复配置后用新会话再次发送提示词。

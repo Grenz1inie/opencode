@@ -7,7 +7,7 @@
     "sessions": [
       {
         "key": "initial",
-        "sessionID": "ses_dd9e0c8a8ffeUYyi3eVHdjIV84",
+        "sessionID": "ses_dd9db1179ffeSl3VWFxdWWCu96",
         "card": {
           "reference": "ARC-3501",
           "pickupDate": "2026-12-16",
@@ -24,7 +24,7 @@
       },
       {
         "key": "followup",
-        "sessionID": "ses_dd9e0c8a8ffeUYyi3eVHdjIV84",
+        "sessionID": "ses_dd9db1179ffeSl3VWFxdWWCu96",
         "card": {
           "reference": "ARC-3501",
           "pickupDate": "2026-12-21",
@@ -41,16 +41,16 @@
   },
   "extension": {
     "sourceHashes": {
-      "initial": "f0c5e8151d3da75061bce19f0ce6c77ee378849d6ce34d0013f7ea92a0b7a71b",
-      "renamed": "8399aa97009a235fe58a7edce9fcfd27cb50656fa2a8d5480c9ea1e0d13d648d",
-      "retargeted": "08bd96fcc737645c30864d320b9cf37f752238f322cc478c25fd6f523fb9654a",
-      "disabled": "f0c5e8151d3da75061bce19f0ce6c77ee378849d6ce34d0013f7ea92a0b7a71b"
+      "initial": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2",
+      "renamed": "42dc22c389e16698b6b6353fc2e3ee45bbc5d467d516e02dbfd5f55755ab83cb",
+      "retargeted": "e10f80d8271208b9fb8bab3554c3a3bdb25c5688df2aec42858117b7e53b6ab2",
+      "disabled": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2"
     },
     "cases": [
       {
         "key": "initial",
-        "sessionID": "ses_dd9ea0ce6ffe51vkwtjEXbo7Mf",
-        "messageID": "msg_226161f6b001urDOVaMF93p2XU",
+        "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+        "messageID": "msg_22624baf20010imxAcLziIJI5I",
         "prompt": "Reserve an archive pickup for reference ARC-3501 at Central Archive, Desk A. I'll enter the date afterward.",
         "model": {
           "id": "archive-fixture",
@@ -75,7 +75,7 @@
           {
             "action": "schedule_archive_pickup",
             "target": "archive-local-a",
-            "sessionID": "ses_dd9ea0ce6ffe51vkwtjEXbo7Mf",
+            "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
             "callID": "call_archive-1",
             "input": {
               "reference": "ARC-3501",
@@ -115,19 +115,18 @@
             "format": "date",
             "placeholder": "YYYY-MM-DD"
           }
-        ],
-        "screenshot": "archive-initial.png"
+        ]
       },
       {
         "key": "followup",
-        "sessionID": "ses_dd9ea0ce6ffe51vkwtjEXbo7Mf",
+        "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
         "operation": "change-pickup-date",
         "originalCallID": "call_archive-1",
         "revisedCall": {
           "action": "schedule_archive_pickup",
           "target": "archive-local-a",
-          "sessionID": "ses_dd9ea0ce6ffe51vkwtjEXbo7Mf",
-          "callID": "e3430eb5-a7b4-4009-a4c2-2c82b72210e2",
+          "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+          "callID": "c2d76846-5bff-4148-85b7-edb05cb270ff",
           "input": {
             "reference": "ARC-3501",
             "pickupDate": "2026-12-21",
@@ -152,8 +151,8 @@
       },
       {
         "key": "renamed",
-        "sessionID": "ses_dd9e9cbc9ffeIg60kNp4gZBo9S",
-        "messageID": "msg_226163efd001JH3oJkapSwUQMV",
+        "sessionID": "ses_dd9db344fffel6WhPeggo2V751",
+        "messageID": "msg_22624d5bc001kmNhCHhazm1G1z",
         "prompt": "Book the archive collection for ARC-3502 on December 18, 2026 at South Archive. I will provide the desk.",
         "model": {
           "id": "archive-fixture",
@@ -178,7 +177,7 @@
           {
             "action": "book_archive_collection",
             "target": "archive-local-a",
-            "sessionID": "ses_dd9e9cbc9ffeIg60kNp4gZBo9S",
+            "sessionID": "ses_dd9db344fffel6WhPeggo2V751",
             "callID": "call_archive-3",
             "input": {
               "reference": "ARC-3502",
@@ -225,13 +224,12 @@
             "type": "string",
             "pattern": "^\\s*\\S.*"
           }
-        ],
-        "screenshot": "archive-renamed.png"
+        ]
       },
       {
         "key": "retargeted",
-        "sessionID": "ses_dd9e9b676ffeqDy28sB9v1VHGR",
-        "messageID": "msg_2261653e5001sWOlZCieXxAzfo",
+        "sessionID": "ses_dd9db21daffefVHNdHz5IQVO60",
+        "messageID": "msg_22624e755001lrJGI5D4TqpaLe",
         "prompt": "Reserve archive pickup ARC-3503 on December 19, 2026 at East Archive, Desk B.",
         "model": {
           "id": "archive-fixture",
@@ -257,7 +255,7 @@
           {
             "action": "book_archive_collection",
             "target": "archive-local-b",
-            "sessionID": "ses_dd9e9b676ffeqDy28sB9v1VHGR",
+            "sessionID": "ses_dd9db21daffefVHNdHz5IQVO60",
             "callID": "call_archive-5",
             "input": {
               "reference": "ARC-3503",
@@ -287,12 +285,11 @@
             "desk": "Desk B"
           },
           "marker": "ARCHIVE-B"
-        },
-        "screenshot": "archive-retargeted.png"
+        }
       },
       {
         "key": "disabled",
-        "sessionID": "ses_dd9e9a3b9ffeQiL30YLZan10aM",
+        "sessionID": "ses_dd9db0fa5ffeUNgXvJXMp2ifLC",
         "prompt": "Reserve archive pickup ARC-3504 on December 20, 2026 at West Archive, Desk D.",
         "advertised": [],
         "targetCalls": [],
@@ -304,7 +301,7 @@
     "forms": [
       {
         "case": "partial",
-        "sessionID": "ses_dd9f388f7ffe4KoeBPtx7pyogX",
+        "sessionID": "ses_dd9d9bb9dffe4OBENqPz3Iw2ct",
         "action": "schedule_calibration",
         "fields": [
           {
@@ -312,6 +309,20 @@
           }
         ],
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "required date missing",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
         "targetInput": {
           "instrument": "CAL-417",
           "site": "North Campus",
@@ -323,9 +334,15 @@
       },
       {
         "case": "complete",
-        "sessionID": "ses_dd9f33a2fffecw57uTOWpC1elf",
+        "sessionID": "ses_dd9d97417ffeIBp0LJ1TktOtTa",
         "action": "schedule_calibration",
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
         "targetInput": {
           "instrument": "CAL-417",
           "visitDate": "2027-06-03",
@@ -338,7 +355,7 @@
       },
       {
         "case": "invalid",
-        "sessionID": "ses_dd9f31f36ffeaopuTTaW961pAl",
+        "sessionID": "ses_dd9d96646ffe2RHOJipPv55nQr",
         "action": "schedule_calibration",
         "fields": [
           {
@@ -346,6 +363,20 @@
           }
         ],
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "required date missing",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
         "targetInput": {
           "instrument": "CAL-417",
           "site": "North Campus",
@@ -357,7 +388,7 @@
       },
       {
         "case": "record",
-        "sessionID": "ses_dd9f308dcffed37I1249GGW4U0",
+        "sessionID": "ses_dd9d959a2ffe9tQkgT2QIeCdZg",
         "action": "record_calibration",
         "fields": [
           {
@@ -381,6 +412,20 @@
           "definition": "fixture/calibration-booking-editor"
         },
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "named editor open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "invalid code rejected",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
         "targetInput": {
           "booking": {
             "facility": " North Lab ",
@@ -398,7 +443,7 @@
       },
       {
         "case": "review",
-        "sessionID": "ses_dd9f2f3a4ffeVbwt7z2rnWXcKu",
+        "sessionID": "ses_dd9d947a1ffeUndaKPoI7XuMoz",
         "action": "review_calibration",
         "fields": [
           {
@@ -422,6 +467,20 @@
           "definition": "fixture/calibration-booking-editor"
         },
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "named editor open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "invalid code rejected",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
         "targetInput": {
           "booking": {
             "facility": "South Lab",
@@ -439,7 +498,7 @@
       },
       {
         "case": "cancel",
-        "sessionID": "ses_dd9f2d5d8ffe9RPz7zIBlemDAd",
+        "sessionID": "ses_dd9d939fbffe85vnXnJPPFr3DV",
         "action": "schedule_calibration",
         "fields": [
           {
@@ -447,13 +506,20 @@
           }
         ],
         "targetCalls": 0,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          }
+        ],
         "modelToolReplies": []
       },
       {
         "case": "forbidden",
-        "sessionID": "ses_dd9f2c12bffev0yiWTxWuiXrlX",
+        "sessionID": "ses_dd9d92d86ffe062YNDPIZJRVbt",
         "action": "schedule_calibration",
         "targetCalls": 0,
+        "checkpoints": [],
         "modelToolReplies": [
           "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Invalid Action input: site\"},\"content\":[]}"
         ]
@@ -462,8 +528,9 @@
     "confirmations": [
       {
         "case": "availability",
-        "sessionID": "ses_dd9efaa22ffe175TndqY9yL15C",
+        "sessionID": "ses_dd9d9bb94ffe2WHKv1CHH1cOni",
         "targetCalls": 2,
+        "checkpoints": [],
         "result": {
           "north": {
             "operation": "inspected",
@@ -489,10 +556,7 @@
           },
           {
             "case": "inspect",
-            "offered": [
-              "inspect_calibration_report",
-              "publish_calibration_report"
-            ],
+            "offered": [],
             "replies": [
               "{\"receipt\":{\"operation\":\"inspected\",\"reportID\":\"CAL-28\",\"lab\":\"North Lab\"}}"
             ]
@@ -510,23 +574,23 @@
             ],
             "selected": "inspect_calibration_report",
             "replies": []
-          },
-          {
-            "case": "reenabled",
-            "offered": [
-              "inspect_calibration_report",
-              "publish_calibration_report"
-            ],
-            "replies": [
-              "{\"receipt\":{\"operation\":\"inspected\",\"reportID\":\"CAL-30\",\"lab\":\"South Lab\"}}"
-            ]
           }
         ]
       },
       {
         "case": "approve",
-        "sessionID": "ses_dd9ef04a7ffeWrYu11q7jEhX5U",
+        "sessionID": "ses_dd9d96b71ffed94loulnO720IJ",
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "confirmation open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "keyboard shortcut left confirmation pending",
+            "targetCalls": 0
+          }
+        ],
         "result": {
           "form": {
             "kind": "action",
@@ -534,7 +598,7 @@
             "message": "Publish the reviewed calibration report for the lab linked to this session?",
             "action": "publish_calibration_report",
             "tool": {
-              "messageID": "msg_22611127f001hS6kBiTLIR9Pkx",
+              "messageID": "msg_226269be4001F2eh0x3jxZZqq2",
               "id": "call_confirmation-check-6"
             }
           },
@@ -558,8 +622,9 @@
       },
       {
         "case": "cancel",
-        "sessionID": "ses_dd9eee3cdffe8NcWIvh716T3pm",
+        "sessionID": "ses_dd9d95e2bffeP7JzKzv3rAPFrd",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "aborted",
           "message": "The user cancelled the confirmation for \"publish_calibration_report\""
@@ -578,8 +643,9 @@
       },
       {
         "case": "expire",
-        "sessionID": "ses_dd9eecc99ffeC5acgzVy8Pe3md",
+        "sessionID": "ses_dd9d94e09ffeMXpTW6gE7auehE",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "tool.execution",
           "message": "Action \"publish_calibration_report\" is not currently available"
@@ -605,8 +671,9 @@
       },
       {
         "case": "policy",
-        "sessionID": "ses_dd9eeb9d9ffeFR4X7DLa7Xujt0",
+        "sessionID": "ses_dd9d93de9ffeAzgjVJ2c3gU3p6",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "permission.rejected",
           "message": "Permission denied: publish_calibration_report"
@@ -634,8 +701,9 @@
       },
       {
         "case": "deny",
-        "sessionID": "ses_dd9eea645ffeuLw1MAD5ilTx56",
+        "sessionID": "ses_dd9d92eb3ffehvNtvHqfV5nDYt",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "aborted",
           "message": "The user declined this tool call"
@@ -654,8 +722,22 @@
       },
       {
         "case": "three-gates",
-        "sessionID": "ses_dd9ee8bd6ffeQNQhvBdx7IEEpu",
+        "sessionID": "ses_dd9d91bffffe7O62WMkAeRhZo7",
         "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "required input open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "confirmation open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "host permission open",
+            "targetCalls": 0
+          }
+        ],
         "result": {
           "operation": "published",
           "reportID": "CAL-36",
@@ -675,8 +757,9 @@
       },
       {
         "case": "late-policy",
-        "sessionID": "ses_dd9ee7566ffe5YJV4W5VLgseLY",
+        "sessionID": "ses_dd9d9098affeqDVBRHZoiCjenx",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "permission.rejected",
           "message": "Permission denied: publish_calibration_report"
@@ -704,8 +787,9 @@
       },
       {
         "case": "expire-input",
-        "sessionID": "ses_dd9ee5f22ffef3Ey9RmFsvkIJM",
+        "sessionID": "ses_dd9d8fa20ffe0hgaGJA5pSfrpx",
         "targetCalls": 0,
+        "checkpoints": [],
         "result": {
           "type": "tool.execution",
           "message": "Action \"publish_calibration_report\" is not currently available"
@@ -1361,7 +1445,7 @@
       }
     },
     "case": {
-      "sessionID": "ses_dd9f28d7dffelQO2arph2CJbUZ",
+      "sessionID": "ses_dd9d914acffe5WoA2R3BFEzLR2",
       "action": "submit_case",
       "editor": {
         "channel": "lightningDesktopGenAi",
@@ -1395,89 +1479,234 @@
       ]
     },
     "reviews": {
-      "calls": [
+      "cases": [
         {
           "case": "direct",
           "action": "show_branch_reviews",
-          "server": "branch-reviews",
-          "tool": "read_reviews",
-          "args": {
-            "branch": "NORTH-33",
-            "report": "latest"
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-1",
+          "prompt": "Read the latest pickup reviews for branch NORTH-33.",
+          "calls": [
+            {
+              "server": "branch-reviews",
+              "tool": "read_reviews",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
           },
-          "sessionID": "ses_dd9f38776ffe4znFgu07Yccct7"
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          }
         },
         {
           "case": "wrapped",
           "action": "show_invocable_reviews",
-          "server": "branch-reviews",
-          "tool": "read_invocable",
-          "args": {
-            "branch": "NORTH-33",
-            "report": "latest"
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-3",
+          "prompt": "Read those pickup reviews through the Invocable for NORTH-33.",
+          "calls": [
+            {
+              "server": "branch-reviews",
+              "tool": "read_invocable",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
           },
-          "sessionID": "ses_dd9f38776ffe4znFgu07Yccct7"
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          }
         },
         {
           "case": "legacy",
           "action": "legacy-reviews_read_invocable",
-          "server": "legacy-reviews",
-          "tool": "read_invocable",
-          "args": {
-            "branch": "NORTH-33",
-            "report": "latest"
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-5",
+          "prompt": "Use the existing Pronto integration for NORTH-33.",
+          "calls": [
+            {
+              "server": "legacy-reviews",
+              "tool": "read_invocable",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
           },
-          "sessionID": "ses_dd9f38776ffe4znFgu07Yccct7"
-        }
-      ],
-      "modelToolReply": {
-        "reviews": {
-          "reviewCount": 2,
-          "averageRating": 4.5,
-          "items": [
-            {
-              "customerName": "Rowan Lee",
-              "rating": 5,
-              "orderDate": "2026-11-17",
-              "comments": "Pickup was ready early"
-            },
-            {
-              "customerName": "Marin Wu",
-              "rating": 4,
-              "orderDate": "2026-11-19",
-              "comments": "Helpful counter staff"
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
             }
-          ]
+          }
         }
-      },
-      "userProjection": {
-        "reviews": {
-          "reviewCount": 2,
-          "averageRating": 4.5,
-          "items": [
-            {
-              "customerName": "Rowan Lee",
-              "rating": 5,
-              "orderDate": "2026-11-17",
-              "comments": "Pickup was ready early"
-            },
-            {
-              "customerName": "Marin Wu",
-              "rating": 4,
-              "orderDate": "2026-11-19",
-              "comments": "Helpful counter staff"
-            }
-          ]
-        }
-      }
+      ]
     }
   },
   "replay": {
     "historic": {
       "archive": "PR #23 acceptance database",
-      "oldDate": "2026-12-05",
-      "savedDate": "2026-12-06",
-      "savedFare": "¥570",
+      "card": {
+        "sessionID": "ses_ddeab96dfffe4aybrSlhFHI9l6",
+        "messageID": "msg_221547beb001BiBqVqaDk7WtBM",
+        "callID": "call_flight-replay-1"
+      },
+      "sourceProjection": {
+        "originCity": "杭州",
+        "destinationCity": "成都",
+        "dateOfTravel": "2026-12-05",
+        "flights": [
+          {
+            "number": "CA 1741",
+            "departure": "08:20",
+            "arrival": "11:10",
+            "duration": "2h 50m",
+            "fare": 560
+          },
+          {
+            "number": "MU 5495",
+            "departure": "14:10",
+            "arrival": "17:05",
+            "duration": "2h 55m",
+            "fare": 620
+          }
+        ]
+      },
+      "savedProjection": {
+        "originCity": "杭州",
+        "destinationCity": "成都",
+        "dateOfTravel": "2026-12-06",
+        "flights": [
+          {
+            "number": "CA 1741",
+            "departure": "08:20",
+            "arrival": "11:10",
+            "duration": "2h 50m",
+            "fare": 570
+          },
+          {
+            "number": "MU 5495",
+            "departure": "14:10",
+            "arrival": "17:05",
+            "duration": "2h 55m",
+            "fare": 620
+          }
+        ]
+      },
       "revision": "03fcf327-fd26-41e9-9a1c-68fb2e587a84",
       "refresh": true,
       "reconnect": true,
@@ -1487,7 +1716,7 @@
     },
     "generic": {
       "original": "call_replay-check-1",
-      "current": "cbca74a6-8a2b-457f-aca3-0f2e70869586",
+      "current": "6097bbae-3c63-466c-951b-1e71db8b2dd7",
       "oldDate": "2026-12-09",
       "savedDate": "2026-12-10",
       "duplicate": {
@@ -1530,9 +1759,10 @@
     }
   },
   "realModel": {
+    "sourceHash": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2",
     "key": "live",
-    "sessionID": "ses_dd9efb628ffeE1kWE3wSt0yvmK",
-    "messageID": "msg_22610ba83001SIWoSkm9SoH3Ue",
+    "sessionID": "ses_dd9d9bad6ffe5hSJlVeCayqy96",
+    "messageID": "msg_226266e27001r1mFe5NFIfUoXO",
     "prompt": "我想预约一次档案取阅，档案编号 ARC-3527。请安排在 2026 年 12 月 17 日，馆区 River Archive，取阅台 Desk C。资料已经齐了，帮我直接预约一次。",
     "model": {
       "id": "chat-latest",
@@ -1547,8 +1777,8 @@
       {
         "action": "schedule_archive_pickup",
         "target": "archive-local-a",
-        "sessionID": "ses_dd9efb628ffeE1kWE3wSt0yvmK",
-        "callID": "call_280a6e84684041beb4e6bdd902dff7e4",
+        "sessionID": "ses_dd9d9bad6ffe5hSJlVeCayqy96",
+        "callID": "call_113128e366a74ffba68b40a9ad20d9cd",
         "input": {
           "reference": "ARC-3527",
           "pickupDate": "2026-12-17",
@@ -1577,7 +1807,6 @@
         "desk": "Desk C"
       },
       "marker": "ARCHIVE-A"
-    },
-    "screenshot": "archive-live.png"
+    }
   }
 }

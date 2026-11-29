@@ -1,10 +1,10 @@
 import type { Catalog, Editor, Target } from "@opencode/plugin/action"
-import { Plugin } from "@opencode/plugin/effect"
-import { Rpc } from "@opencode/schema/rpc"
+import { Plugin, Rpc } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 
 const actionName = "schedule_archive_pickup"
-const activeTarget = "archive-local-a"
+const targetA = "archive-local-a"
+const targetB = "archive-local-b"
 const widgetName = "archive/pickup-receipt"
 
 const collectionDesk = Schema.Struct({
@@ -65,7 +65,7 @@ export default Plugin.define({
         name: actionName,
         description:
           "Schedule a simulated archive pickup. Use the archive reference, pickup date, archive branch and collection desk supplied by the user. Omit unknown details so OpenCode can ask in a form.",
-        target: activeTarget,
+        target: targetA,
         renderer: "archive/pickup-renderer",
         inputs: {
           reference: { type: "lightning__textType", is_required: true },
@@ -83,14 +83,12 @@ export default Plugin.define({
             kind: "edit",
             field: "pickupDate",
             label: "Change pickup date",
-            available: (input, { sessionMetadata }) =>
-              Effect.succeed(sessionMetadata?.closedPickup !== input.reference),
           },
         },
       }],
       targets: {
-        "archive-local-a": reserve("archive-local-a", "ARCHIVE-A"),
-        "archive-local-b": reserve("archive-local-b", "ARCHIVE-B"),
+        [targetA]: reserve(targetA, "ARCHIVE-A"),
+        [targetB]: reserve(targetB, "ARCHIVE-B"),
       },
       types: { archiveCollectionDesk: collectionDesk, archivePickupReceipt: receipt },
       editors: { archiveCollectionDesk: { lightningDesktopGenAi: deskEditor } },
