@@ -28,6 +28,13 @@ export const BusinessSubagent = Schema.Struct({
   actions: Schema.Array(Schema.NonEmptyString),
 }).annotate({ identifier: "Agent.BusinessSubagent" })
 
+export interface BusinessSubagentSelection extends Schema.Schema.Type<typeof BusinessSubagentSelection> {}
+export const BusinessSubagentSelection = Schema.Struct({
+  name: BusinessSubagent.fields.name,
+  version: BusinessSubagent.fields.version,
+  bindings: Schema.optionalKey(Schema.JsonObject),
+}).annotate({ identifier: "Agent.BusinessSubagentSelection" })
+
 export interface Info extends Schema.Schema.Type<typeof Info> {}
 export const Info = Schema.Struct({
   id: ID,

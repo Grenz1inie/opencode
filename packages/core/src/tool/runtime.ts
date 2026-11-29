@@ -37,10 +37,40 @@ export const definition = (tool: Tool.Info<any, any>, codemode = false): ToolDef
   }
 }
 
+function boundInputs(tool: Pick<Tool.Info, "options">, context?: Tool.RequestContext) {
+  const bindings = context?.subagent?.bindings
+  const names = tool.options?.actionInputs
+  if (!bindings || !names) return []
+  return names.flatMap((name) => Object.hasOwn(bindings, name) ? [[name, bindings[name]!] as const] : [])
+}
+
+export function omitBoundActionInputs(
+  definition: ToolDefinition,
+  tool: Pick<Tool.Info, "options">,
+  context?: Tool.RequestContext,
+): ToolDefinition {
+  const bindings = boundInputs(tool, context)
+  if (bindings.length === 0) return definition
+  const bound = new Set(bindings.map(([name]) => name))
+  const input = definition.inputSchema
+  return {
+    ...definition,
+    inputSchema: {
+      ...input,
+      properties: Object.fromEntries(Object.entries(input.properties ?? {}).filter(([name]) => !bound.has(name))),
+      ...(Array.isArray(input.required) && {
+        required: input.required.filter((name: unknown) => typeof name === "string" && !bound.has(name)),
+      }),
+    },
+  }
+}
+
 export const execute = (tool: Tool.Info<any, any>, input: unknown, context: Tool.Context) =>
   Effect.gen(function* () {
     const overrides = codemodeOverrides(tool, context.codemode === true)
-    const decoded = yield* decodeInput(tool, overrides?.input ?? tool.input, input)
+    const bindings = boundInputs(tool, context)
+    const values = bindings.length > 0 && isRecord(input) ? { ...input, ...Object.fromEntries(bindings) } : input
+    const decoded = yield* decodeInput(tool, overrides?.input ?? tool.input, values)
     // Tool implementations declare `Tool.Error` but plugins can fail with anything at
     // runtime. A foreign typed failure would slip past every `catchTag("Tool.Error")`
     // downstream and leave its call permanently unsettled, so the declared contract is

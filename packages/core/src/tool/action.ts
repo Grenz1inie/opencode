@@ -28,7 +28,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
-  readonly subagentActions: (agent: Tool.Context["agent"]) => Effect.Effect<readonly string[] | undefined>
+  readonly subagentActions: (context: Tool.RequestContext) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
   readonly readSession: Context["session"]["get"]
@@ -155,7 +155,7 @@ const compile = Effect.fnUntraced(function* (
   )
   const requiresMount = definition.scope === "subagent"
   const inScope = (request: Tool.RequestContext) =>
-    host.subagentActions(request.agent).pipe(
+    host.subagentActions(request).pipe(
       Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount),
     )
   const discover = requiresMount
@@ -171,7 +171,11 @@ const compile = Effect.fnUntraced(function* (
 
   const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
-      const request = { sessionID: context.sessionID, agent: context.agent }
+      const request = {
+        sessionID: context.sessionID,
+        agent: context.agent,
+        ...(context.subagent && { subagent: context.subagent }),
+      }
       const followup = ActionFollowupRuntime.attempt(context)
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
@@ -181,6 +185,9 @@ const compile = Effect.fnUntraced(function* (
         const original = yield* input.validate(followup.input)
 
         if (followup.operation.kind === "retry") return original
+        if (Object.hasOwn(context.subagent?.bindings ?? {}, followup.operation.field)) {
+          return yield* new Tool.Error({ message: `Action input "${followup.operation.field}" is bound by the host` })
+        }
 
         const edit = edits.get(followup.operation.field)
 
@@ -257,7 +264,11 @@ const compile = Effect.fnUntraced(function* (
     description: input.collects
       ? definition.description + "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form."
       : definition.description,
-    options: { codemode: false, action: true as const },
+    options: {
+      codemode: false,
+      action: true as const,
+      actionInputs: Object.entries(definition.inputs).flatMap(([name, input]) => input.bind ? [] : [name]),
+    },
     input: input.schema,
     output: modelOutput,
     execute,

@@ -27,6 +27,7 @@ import {
   execute,
   normalizedName,
   normalizeContent,
+  omitBoundActionInputs,
 } from "./tool/runtime.js"
 
 export class RegistrationError extends Schema.TaggedError<RegistrationError>()("Tool.RegistrationError", {
@@ -393,13 +394,14 @@ const layer = Layer.effect(
             definitions: [
               ...Array.from(direct)
                 .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-                .map(([name]) => data.definitions.get(name)!),
+                .map(([name, tool]) => omitBoundActionInputs(data.definitions.get(name)!, tool, options?.context)),
               ...(codemode ? [codemode.definition] : []),
             ],
             execute: Effect.fnUntraced(function* (input: Parameters<Snapshot["execute"]>[0]) {
               const context: Tool.Context = {
                 sessionID: input.sessionID,
                 agent: input.agent,
+                ...(options?.context?.subagent && { subagent: options.context.subagent }),
                 messageID: input.messageID,
                 id: Tool.CallID.make(input.call.id),
                 progress: input.progress ?? (() => Effect.void),

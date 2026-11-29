@@ -3,6 +3,7 @@ export * as Agent from "./agent.js"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
 import { Array, Context, Effect, Layer, Schema, type Scope, Types } from "effect"
 import { Agent } from "@opencode/schema/agent"
+import type { ConfigAgent } from "@opencode/schema/config/agent"
 import { Bus } from "./bus.js"
 import { State } from "./state.js"
 
@@ -16,6 +17,13 @@ export const Color = Agent.Color
 
 export const Info = Agent.Info
 export type Info = Agent.Info
+export type BusinessSubagent = Agent.BusinessSubagent
+export type BusinessSubagentSelection = Agent.BusinessSubagentSelection
+
+interface BusinessRouting {
+  readonly candidates: readonly Agent.BusinessSubagent[]
+  readonly rules: readonly ConfigAgent.SubagentRoute[]
+}
 
 export { Event } from "@opencode/schema/agent"
 
@@ -27,6 +35,7 @@ export interface Selection {
 type Data = {
   agents: Map<ID, Types.DeepMutable<Info>>
   mounts: Map<ID, Readonly<Record<string, string>>>
+  routes: Map<ID, readonly ConfigAgent.SubagentRoute[]>
   subagents: Map<string, Agent.BusinessSubagent>
   default?: ID
 }
@@ -38,6 +47,7 @@ export type Editor = {
   update: (id: ID, fn: (agent: Types.DeepMutable<Info>) => void) => void
   remove: (id: ID) => void
   mountSubagents: (id: ID, pins: Readonly<Record<string, string>>) => void
+  setSubagentRoutes: (id: ID, routes: readonly ConfigAgent.SubagentRoute[]) => void
   addSubagent: (definition: Agent.BusinessSubagent) => void
 }
 
@@ -48,6 +58,7 @@ export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<Info[]>
   readonly registerSubagent: (definition: Agent.BusinessSubagent) => Effect.Effect<State.Registration, never, Scope.Scope>
   readonly businessSubagents: (id: ID) => Effect.Effect<readonly Agent.BusinessSubagent[]>
+  readonly businessRouting: (id: ID) => Effect.Effect<BusinessRouting | undefined>
   readonly businessSubagent: (id: ID) => Effect.Effect<Agent.BusinessSubagent | undefined>
 }
 
@@ -77,7 +88,7 @@ const layer = Layer.effect(
     }
     const state = State.create<Data, Editor>({
       name: "agent",
-      initial: () => ({ agents: new Map(), mounts: new Map(), subagents: new Map() }),
+      initial: () => ({ agents: new Map(), mounts: new Map(), routes: new Map(), subagents: new Map() }),
       editor: (editor) => ({
         list: () => Array.fromIterable(editor.agents.values()),
         get: (id) => editor.agents.get(id),
@@ -93,8 +104,10 @@ const layer = Layer.effect(
         remove: (id) => {
           editor.agents.delete(id)
           editor.mounts.delete(id)
+          editor.routes.delete(id)
         },
         mountSubagents: (id, pins) => editor.mounts.set(id, pins),
+        setSubagentRoutes: (id, routes) => editor.routes.set(id, routes),
         addSubagent: (definition) => {
           const key = subagentKey(definition.name, definition.version)
           if (!editor.subagents.has(key)) editor.subagents.set(key, definition)
@@ -138,6 +151,12 @@ const layer = Layer.effect(
         return yield* state.transform((editor) => editor.addSubagent(definition))
       }),
       businessSubagents,
+      businessRouting: Effect.fnUntraced(function* (id) {
+        const data = state.get()
+        const rules = data.routes.get(id) ?? []
+        if (rules.length === 0 && Object.keys(data.mounts.get(id) ?? {}).length === 0) return
+        return { rules, candidates: yield* businessSubagents(id) }
+      }),
       businessSubagent: Effect.fn("Agent.businessSubagent")(function* (id) {
         const candidates = yield* businessSubagents(id)
         return candidates.length === 1 ? candidates[0] : undefined

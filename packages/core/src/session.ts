@@ -16,6 +16,7 @@ import { Instance } from "./instance/service.js"
 import { Plugin } from "./plugin/service.js"
 import { PluginHooks } from "./plugin/hooks.js"
 import { Database } from "./database/database.js"
+import { KV } from "./kv.js"
 import { SessionProjector } from "./session/projector.js"
 import { SessionMessageTable } from "./session/sql.js"
 import { SessionBlob } from "./session/blob.js"
@@ -46,6 +47,7 @@ import {
 import { Node } from "@opencode/util/effect/app-node"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { SessionEvent } from "./session/event.js"
+import { SessionBusinessRouting } from "./session/business-routing.js"
 import { SessionInbox } from "./session/inbox.js"
 import { InstructionState } from "./session/instruction-state.js"
 import { SessionGenerate } from "./session/generate.js"
@@ -284,6 +286,7 @@ const layer = Layer.effect(
     const database = yield* Database.Service
     const db = database.db
     const bus = yield* Bus.Service
+    const storage = yield* KV.Service
     const projects = yield* Project.Service
     const execution = yield* SessionExecution.Service
     const llm = yield* LLMClient.Service
@@ -427,6 +430,7 @@ const layer = Layer.effect(
         // path, and a report admitted just before the parent's deletion wakes an execution whose
         // lifecycle write then fails on the deleted row.
         yield* environments.clear(sessionID)
+        yield* storage.remove(SessionBusinessRouting.cacheKey(sessionID))
         yield* bus.publish(SessionEvent.Deleted, { sessionID })
         yield* bus.remove(sessionID)
         yield* Effect.forEach(children, (child) => result.remove(child.id), { concurrency: 1, discard: true })
@@ -586,6 +590,7 @@ export const node: LayerNode.Provider<Service, never, typeof Node.tags.values.gl
     Job.node,
     SessionEnvironment.node,
     Database.node,
+    KV.node,
     Bus.node,
     Project.node,
     SessionExecution.node,

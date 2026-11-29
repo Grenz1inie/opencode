@@ -402,4 +402,19 @@ export const firstUserMessage = Effect.fn("SessionHistory.firstUserMessage")(fun
   return row && Schema.is(Schema.String)(row.text) ? { id: row.id, text: row.text } : undefined
 })
 
+// The current request can already be covered by a compaction checkpoint.
+export const latestUserMessageID = Effect.fn("SessionHistory.latestUserMessageID")(function* (
+  db: DatabaseService,
+  sessionID: SessionSchema.ID,
+) {
+  const row = yield* db
+    .select({ id: SessionMessageTable.id })
+    .from(SessionMessageTable)
+    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
+    .orderBy(desc(SessionMessageTable.seq))
+    .get()
+    .pipe(Effect.orDie)
+  return row?.id
+})
+
 export * as SessionHistory from "./history.js"

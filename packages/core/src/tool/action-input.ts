@@ -325,7 +325,7 @@ export function compile(
         known.push([name, decoded.success])
         continue
       }
-      if (!collection) {
+      if (!collection || own(context.subagent?.bindings, name) !== undefined) {
         const path = decoded && Result.isFailure(decoded) ? paths(decoded.failure.issue)[0] : undefined
         return yield* diagnostic([name, ...(path ?? [])])
       }
