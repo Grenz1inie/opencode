@@ -163,3 +163,56 @@ it.live("runs a mounted specialist's Action once and keeps other hosts and stale
     expect(inputs).toHaveLength(1)
   }),
 )
+
+it.live("binds declared Action inputs before validation and ignores conflicting model arguments", () =>
+  Effect.gen(function* () {
+    const { plugins, host, configPlugin } = yield* setup()
+    const tools = yield* Tool.Service
+    const inputs: Schema.JsonObject[] = []
+    yield* host.session.create({ id: sessionID })
+    yield* plugins.activate([
+      configPlugin,
+      {
+        id: "instrument-binding",
+        revision: "1",
+        effect: Effect.fnUntraced(function* (ctx) {
+          yield* ctx.experimental.subagent.register(specialist)
+          yield* ctx.experimental.action.register({
+            actions: [{ ...action, scope: "subagent" }],
+            types: { text: Schema.NonEmptyString },
+            targets: {
+              [action.target]: (input) => Effect.sync(() => {
+                inputs.push(input)
+                return { marker: "verified" }
+              }),
+            },
+          })
+        }),
+      },
+    ])
+    yield* plugins.awaitActivation
+
+    const agent = Agent.ID.make("host-a")
+    const snapshot = (bindings: Schema.JsonObject) => tools.snapshot(undefined, {
+      context: { sessionID, agent, subagent: { name: specialist.name, version: specialist.version, bindings } },
+      actions: new Set(specialist.actions),
+    })
+    const invoke = (request: Tool.Snapshot, input: Schema.JsonObject) =>
+      request.execute({
+        sessionID,
+        agent,
+        messageID,
+        call: { type: "tool-call", id: "call_bound", name: action.name, input },
+      })
+    const bound = yield* snapshot({ instrument: "CAL-FROM-HOST", extraneous: "skip" })
+    const advertised = bound.definitions.find((tool) => tool.name === action.name)
+    expect(advertised?.inputSchema.properties).toEqual({})
+    expect(advertised?.inputSchema.required ?? []).toEqual([])
+
+    yield* invoke(bound, {})
+    yield* invoke(bound, { instrument: "CAL-FROM-MODEL" })
+    const invalid = yield* snapshot({ instrument: 42 })
+    expect((yield* invoke(invalid, { instrument: "CAL-FROM-MODEL" }).pipe(Effect.flip)).message).toContain("instrument")
+    expect(inputs).toEqual([{ instrument: "CAL-FROM-HOST" }, { instrument: "CAL-FROM-HOST" }])
+  }),
+)

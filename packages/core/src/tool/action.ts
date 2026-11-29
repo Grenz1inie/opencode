@@ -185,6 +185,9 @@ const compile = Effect.fnUntraced(function* (
         const original = yield* input.validate(followup.input)
 
         if (followup.operation.kind === "retry") return original
+        if (Object.hasOwn(context.subagent?.bindings ?? {}, followup.operation.field)) {
+          return yield* new Tool.Error({ message: `Action input "${followup.operation.field}" is bound by the host` })
+        }
 
         const edit = edits.get(followup.operation.field)
 
@@ -261,7 +264,11 @@ const compile = Effect.fnUntraced(function* (
     description: input.collects
       ? definition.description + "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form."
       : definition.description,
-    options: { codemode: false, action: true as const },
+    options: {
+      codemode: false,
+      action: true as const,
+      actionInputs: Object.entries(definition.inputs).flatMap(([name, input]) => input.bind ? [] : [name]),
+    },
     input: input.schema,
     output: modelOutput,
     execute,

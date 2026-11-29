@@ -71,6 +71,8 @@ export interface Options<
   readonly permission?: string
   /** Identifies tools compiled from declarative Actions. */
   readonly action?: true
+  /** Public Action input names that a host entry rule can supply. */
+  readonly actionInputs?: readonly string[]
   readonly codemode?:
     | boolean
     | {
