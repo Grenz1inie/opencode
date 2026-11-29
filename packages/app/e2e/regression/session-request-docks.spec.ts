@@ -644,6 +644,68 @@ test("requires an explicit confirmation instead of the input form shortcut", asy
   expect(replies).toEqual([{ answer: { confirmed: true } }])
 })
 
+test("shows a rejected Action choice beside its native field", async ({ page }) => {
+  const form = {
+    id: "frm_action_choices",
+    sessionID,
+    title: "Delivery choices",
+    metadata: { kind: "action" },
+    fields: [
+      {
+        key: "delivery.method",
+        type: "string",
+        title: "Delivery method",
+        required: true,
+        options: [{ value: "standard", label: "Standard delivery" }],
+      },
+      {
+        key: "delivery.channels",
+        type: "multiselect",
+        title: "Notifications",
+        required: true,
+        options: [{ value: "email", label: "Email notification" }],
+      },
+    ],
+  }
+
+  const replies: unknown[] = []
+  await mockServer(page, {
+    forms: () => (replies.length > 2 ? [] : [form]),
+    onFormReply: (reply) => {
+      replies.push(reply.body)
+      if (replies.length === 1) return "Missing required form field: delivery.method"
+      if (replies.length === 2) return "Missing required form field: delivery.channels"
+    },
+  })
+
+  await page.goto(sessionHref(sessionID))
+  await expectSessionTitle(page, title)
+  const dock = page.locator('[data-component="session-elicitation-dock"]')
+  const submit = dock.getByRole("button", { name: "Submit", exact: true })
+  const method = dock.locator('[data-component="select-v2"][aria-label="Delivery method"]')
+  const alert = dock.getByRole("alert")
+  await submit.click()
+  await expect(alert).toHaveText("Missing required form field: delivery.method")
+
+  await method.click()
+  await page.getByRole("option", { name: "Standard delivery", exact: true }).click()
+  await expect(alert).toHaveCount(0)
+  await submit.click()
+  await expect(alert).toHaveText("Missing required form field: delivery.channels")
+  await expect(method).toContainText("Standard delivery")
+
+  await dock.getByText("Email notification", { exact: true }).click()
+  await expect(dock.getByRole("checkbox", { name: "Email notification", exact: true })).toBeChecked()
+  await expect(alert).toHaveCount(0)
+  await submit.click()
+  await expect(dock).toHaveCount(0)
+  expect(replies).toEqual([
+    { answer: {} },
+    { answer: { "delivery.method": "standard" } },
+    { answer: { "delivery.method": "standard", "delivery.channels": ["email"] } },
+  ])
+})
+
 test("shows a rejected Action answer beside its field and preserves a valid city", async ({ page }) => {
   const form = {
     id: "frm_flight_repair",
