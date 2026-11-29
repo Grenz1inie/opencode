@@ -16,6 +16,7 @@ import type { Mcp } from "../mcp/index.js"
 import { Permission } from "../permission.js"
 import { captureAction, restoreAction, type ActionCopy, type ActionPublication } from "./action-copy.js"
 import { ActionFollowupRuntime } from "./action-followup.js"
+import { ActionResult } from "./action-result.js"
 import { ActionInput } from "./action-input.js"
 import { McpTool } from "./mcp.js"
 import { runMcpTarget } from "./mcp-action.js"
@@ -273,10 +274,11 @@ const compile = Effect.fnUntraced(function* (
       yield* assertNotDenied
       yield* requireScope(request)
 
+      const deferredResult = context.subagent && !followup && context.actionSource !== "rule"
       const targetContext: Tool.Context = {
         ...context,
         // Progress can survive in failed tool parts. Publish the running state without target data.
-        progress: () => context.progress({ actionOutput: { outputs: {} } }),
+        progress: () => context.progress(deferredResult ? {} : { actionOutput: { outputs: {} } }),
       }
       const targetInput = bound ? { ...values, ...bound } : values
       const perform = Effect.gen(function* () {
@@ -296,7 +298,22 @@ const compile = Effect.fnUntraced(function* (
           Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
         )
         const projections = ActionOutput.project(definition.outputs, value)
-        return { ...ActionOutput.result(projections, presentation.view, presentation.diagnostic), output: projections.model }
+        const result = ActionOutput.result(projections, presentation.view, presentation.diagnostic)
+        if (!deferredResult) return { ...result, output: projections.model }
+
+        const id = ActionResult.referenceID(context)
+        return {
+          content: JSON.stringify({ resultId: id, outputs: projections.model }),
+          output: projections.model,
+          metadata: {
+            ...result.metadata,
+            actionResult: {
+              id,
+              types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
+              ...(presentation.renderer && { renderer: presentation.renderer }),
+            },
+          },
+        }
       })
 
       if (!registration) return yield* perform
@@ -357,6 +374,7 @@ function outputIssuePath(ast: SchemaAST.AST, segments: readonly PropertyKey[]) {
 function resolveRenderer(catalog: Catalog, definition: Definition): Result.Result<{
   widget: string | undefined
   output?: string
+  type?: string
 }, ActionOutput.Diagnostic> {
   const id = definition.renderer
   if (id === undefined) return Result.succeed({ widget: definition.widget })
@@ -374,18 +392,20 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   if (typeof renderer.widget !== "string" || !renderer.widget)
     return Result.fail({ stage: "renderer", path: path + ".widget" })
 
-  return Result.succeed({ widget: renderer.widget, ...(output !== undefined && { output }) })
+  return Result.succeed({ widget: renderer.widget, type: renderer.type, ...(output !== undefined && { output }) })
 }
 
 function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): {
   view?: ActionOutput.View
   diagnostic?: ActionOutput.Diagnostic
+  renderer?: ActionOutput.RendererReference
 } {
   const reference = resolveRenderer(catalog, definition)
   if (Result.isFailure(reference)) return { diagnostic: reference.failure }
 
-  const { widget, output } = reference.success
+  const { widget, output, type } = reference.success
   if (widget === undefined) return {}
+  const renderer = type === undefined ? undefined : { widget, type, ...(output !== undefined && { output }) }
   const active = Array.from(resources)
   const owner = resources.has(local) && local.widgets && Object.hasOwn(local.widgets, widget)
     ? local
@@ -400,12 +420,12 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
     [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
   )
   const selected = Widget.selectComponents(decoded.success.body, componentsByName)
-  if (Object.keys(selected).length === 0) return { view: decoded.success }
+  if (Object.keys(selected).length === 0) return { view: decoded.success, ...(renderer && { renderer }) }
 
   // A saved result must be renderable after its producing plugin is unloaded.
   const components = decodeComponents(selected)
   return Result.isSuccess(components)
-    ? { view: { ...decoded.success, components: components.success } }
+    ? { view: { ...decoded.success, components: components.success }, ...(renderer && { renderer }) }
     : { diagnostic: { stage: "widget", path: [path, "components", ...firstIssuePath(components.failure.issue)].map(String).join(".") } }
 }
 

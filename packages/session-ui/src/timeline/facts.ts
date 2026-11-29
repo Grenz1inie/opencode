@@ -44,7 +44,7 @@ export type PlaceFact = {
   name: string
   tool: string
   mode: FactMode
-  actionResult?: boolean
+  actionResult?: "stored" | "visible"
   status: Tool["state"]["status"] | "user"
   failed: boolean
   /** The user stopped it, by stopping the turn or cancelling its command. */
@@ -206,6 +206,7 @@ function placeFact(tool: Tool, id: string, read: Reads, scriptDiffs = true): Pla
   const name = toolName(tool.name)
   const state = tool.state
   const stopped = toolStopped(tool)
+  const metadata = read.metadata()
 
   return {
     kind: "call",
@@ -213,7 +214,9 @@ function placeFact(tool: Tool, id: string, read: Reads, scriptDiffs = true): Pla
     name,
     tool: tool.name,
     mode: modes.get(name) ?? "tool",
-    actionResult: isActionResult(tool.name, read.metadata()),
+    actionResult: state.status === "completed" && Object.hasOwn(metadata, "actionResult")
+      ? "stored"
+      : isActionResult(tool.name, metadata) ? "visible" : undefined,
     status: state.status,
     failed: !stopped && currentToolFailed({ ...tool, name }),
     stopped,
