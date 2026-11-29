@@ -46,6 +46,23 @@ describe("place", () => {
     }
   })
 
+  test("hides a saved Action result until a separate selection places its card", () => {
+    const stored = storyTool("saved", "read_case", "completed", {}, {
+      metadata: {
+        actionResult: { id: "case-result", types: { receipt: "text" } },
+        actionOutput: { outputs: { receipt: "case" } },
+      },
+    })
+    const selected = storyTool("selected", "show_action_result", "completed", {}, {
+      metadata: { actionResultSelection: { id: "case-result" } },
+    })
+    const detail = custom({ tools: { placement: "grouped" } })
+    for (const timeline of ["current", "next"] as const) {
+      expect(placeContent(stored, detail, timeline).placement).toBe("hidden")
+      expect(placeContent(selected, detail, timeline)).toMatchObject({ placement: "separate", group: "part" })
+    }
+  })
+
   test("commentary follows the commentary setting", () => {
     const text = [{ kind: "text" as const }]
 
