@@ -35,6 +35,27 @@ test("renders flight cards from the tool's user projection at 390 pixels", async
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+test("restores a flight card saved with legacy metadata after reload", async ({ page }) => {
+  const trip = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-06" }
+
+  await setupTimeline(page, {
+    messages: [
+      userMessage(),
+      assistantMessage([
+        toolPart("prt_legacy_flight", FlightAction.definition.name, "completed", trip, {
+          metadata: { flightAction: { definition: FlightAction.widget, attributes: FlightAction.simulate(trip) } },
+        }),
+      ]),
+    ],
+  })
+
+  const card = page.getByRole("region", { name: "Flight results", exact: true })
+  await expect(card).toContainText("杭州 → 成都")
+  await page.reload()
+  await expect(card.getByRole("article").filter({ hasText: "CA 1741" })).toContainText("¥570")
+  await expect(card).toContainText("2026-12-06")
+})
+
 test("keeps an empty result and a failed query separate from an earlier success", async ({ page }) => {
   const earlier = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }
   const empty = { ...earlier, dateOfTravel: "2026-12-04" }
