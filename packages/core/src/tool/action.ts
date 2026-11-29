@@ -238,7 +238,16 @@ const compile = Effect.fnUntraced(function* (
 
         return yield* edit(original, context, followup.operation.label)
       })
-      if (available && (input.collects || followup)) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+      const bind = followup ? undefined : input.bind
+      let bound: Schema.JsonObject | undefined
+      if (input.collects || followup || confirmation) {
+        const current = available || (confirmation && bind) ? yield* currentRequest(request) : request
+        yield* requireAvailable(current)
+        yield* assertNotDenied
+        yield* requireScope(request)
+        // Keep the inputs that this confirmation authorizes, even if session metadata later changes.
+        if (confirmation && bind) bound = yield* bind(current)
+      }
       if (confirmation) {
         const state = yield* host.forms.ask({
           sessionID: context.sessionID,
@@ -252,13 +261,14 @@ const compile = Effect.fnUntraced(function* (
         }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
         if (state.status !== "answered" || state.answer[ActionConfirmation.field] !== true)
           return yield* Effect.die(new Form.CancelledError({ action: `confirmation for "${definition.name}"` }))
+        if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+        yield* requireScope(request)
       }
-      if (available && confirmation) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       yield* Effect.forEach(requests, host.permission.assert, { discard: true })
       if (followup) yield* followup.check
-      const current = available || (input.bind && !followup) ? yield* currentRequest(request) : request
+      const current = available || (bind && !confirmation) ? yield* currentRequest(request) : request
       yield* requireAvailable(current)
-      const bound = input.bind && !followup ? yield* input.bind(current) : undefined
+      if (bind && !confirmation) bound = yield* bind(current)
       // A decision made in an open permission prompt cannot override a subsequent deny rule.
       yield* assertNotDenied
       yield* requireScope(request)
