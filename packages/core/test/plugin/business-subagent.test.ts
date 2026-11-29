@@ -34,6 +34,16 @@ const action = {
   outputs: { marker: { type: "text" } },
 } as const
 
+const setHosts = (config: typeof Config.Test.Service, agents: unknown) =>
+  config.setEntries([new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({ agents }) })])
+
+const publish = (definition: Agent.BusinessSubagent, revision: string, id = "instrument-extension") =>
+  ({
+    id,
+    revision,
+    effect: (host) => host.experimental.subagent.register(definition).pipe(Effect.asVoid),
+  }) satisfies Plugin.Generation
+
 const setup = Effect.fnUntraced(function* () {
   const plugins = yield* Plugin.Service
   const config = yield* Config.Test
@@ -43,24 +53,17 @@ const setup = Effect.fnUntraced(function* () {
     revision: "1",
     effect: (host) => ConfigAgentPlugin.Plugin.effect(host).pipe(Effect.provide(services)),
   } satisfies Plugin.Generation
-  yield* config.setEntries([
-    new Document({
-      type: "document",
-      info: Schema.decodeUnknownSync(Info)({
-        agents: {
-          "host-a": { subagents: { [specialist.name]: "v1" } },
-          "host-b": { subagents: { [specialist.name]: "v1" } },
-          "host-none": {},
-          "host-missing": { subagents: { "missing.inspector": "v1" } },
-          "host-version": { subagents: { [specialist.name]: "v3" } },
-        },
-      }),
-    }),
-  ])
+  yield* setHosts(config, {
+    "host-a": { subagents: { [specialist.name]: "v1" } },
+    "host-b": { subagents: { [specialist.name]: "v1" } },
+    "host-none": {},
+    "host-missing": { subagents: { "missing.inspector": "v1" } },
+    "host-version": { subagents: { [specialist.name]: "v3" } },
+  })
   const host = yield* PluginHost.make(plugins, "observer")
   yield* plugins.activate([configPlugin])
   yield* plugins.awaitActivation
-  return { plugins, host, configPlugin }
+  return { plugins, host, config, configPlugin }
 })
 
 it.live("resolves an installed specialist only for hosts that pin the exact name and version", () =>
@@ -87,6 +90,65 @@ it.live("resolves an installed specialist only for hosts that pin the exact name
     expect(yield* subagents.list({ agentID: "host-none" })).toEqual([])
     expect(yield* subagents.list({ agentID: "host-missing" })).toEqual([])
     expect(yield* subagents.list({ agentID: "host-version" })).toEqual([])
+  }),
+)
+
+it.live("customizes one host's copy without changing the other host or the published definition", () =>
+  Effect.gen(function* () {
+    const { plugins, host, config, configPlugin } = yield* setup()
+    const local = {
+      description: "Inspect only rack instruments.",
+      instructions: "Ask for the inspection purpose before using an Action.",
+      actions: ["inspect_rack"],
+    }
+    yield* setHosts(config, {
+      "host-a": { subagents: { [specialist.name]: { version: "v1", ...local } } },
+      "host-b": { subagents: { [specialist.name]: "v1" } },
+    })
+    yield* plugins.activate([{ ...configPlugin, revision: "2" }, publish(specialist, "1")])
+    yield* plugins.awaitActivation
+
+    const subagents = host.experimental.subagent
+    expect(yield* subagents.list({ agentID: "host-a" })).toEqual([{ ...specialist, ...local }])
+    expect(yield* subagents.list({ agentID: "host-b" })).toEqual([specialist])
+    expect(specialist.actions).toEqual(["inspect_calibration"])
+  }),
+)
+
+it.live("adopts before the first request and revokes copies until their original publisher returns", () =>
+  Effect.gen(function* () {
+    const { plugins, host, config, configPlugin } = yield* setup()
+    const activate = (revision: string, ...providers: Plugin.Generation[]) =>
+      plugins.activate([{ ...configPlugin, revision }, ...providers]).pipe(Effect.andThen(plugins.awaitActivation))
+    const subagents = host.experimental.subagent
+    const v2 = { ...newer, actions: ["inspect_v2"] }
+    yield* activate("1", publish(specialist, "1"))
+    yield* activate("1", publish(v2, "2"))
+
+    const a = { agentID: "host-a" }
+    const b = { agentID: "host-b" }
+    expect(yield* subagents.list(a)).toEqual([specialist])
+    expect(yield* subagents.list(b)).toEqual([specialist])
+
+    yield* setHosts(config, {
+      "host-a": { subagents: { [specialist.name]: "v2" } },
+      "host-b": { subagents: { [specialist.name]: "v1" } },
+    })
+    yield* activate("2", publish(v2, "2"))
+    expect(yield* subagents.list(a)).toEqual([v2])
+    expect(yield* subagents.list(b)).toEqual([specialist])
+
+    yield* setHosts(config, { "host-a": {}, "host-b": { subagents: { [specialist.name]: "v1" } } })
+    yield* activate("3", publish(v2, "2"))
+    expect(yield* subagents.list(a)).toEqual([])
+    expect(yield* subagents.list(b)).toEqual([specialist])
+
+    yield* activate("3")
+    expect(yield* subagents.list(b)).toEqual([])
+    yield* activate("3", publish(specialist, "1", "different-extension"))
+    expect(yield* subagents.list(b)).toEqual([])
+    yield* activate("3", publish(v2, "2"))
+    expect(yield* subagents.list(b)).toEqual([specialist])
   }),
 )
 
