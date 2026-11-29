@@ -63,6 +63,7 @@ import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { Document, Info } from "@opencode/schema/config"
 import { ConfigCompaction } from "@opencode/schema/config/compaction"
+import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Tool } from "@opencode/core/tool"
 import type { Info as ToolInfo } from "@opencode/schema/tool"
 import {
@@ -438,6 +439,7 @@ const layer = Layer.unwrap(
       new Document({
         type: "document",
         info: new Info({
+          experimental: new ConfigExperimental.Info({ action_subagents: true }),
           compaction: new ConfigCompaction.Info({
             buffer: 3_000,
             keep: new ConfigCompaction.Keep({ tokens: 1_000 }),
@@ -1185,6 +1187,130 @@ describe("SessionRunnerLLM", () => {
         Expected.completedTool({ id: "call-location" }, { content: [Expected.text('{"answer":"HELLO"}')] }),
       ]),
     ])
+  })
+
+  scenario("routes each new business request and keeps private instructions out of the next role", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const calls: string[] = []
+    const lookup = {
+      name: "example.lookup",
+      version: "v1",
+      description: "Look up a record",
+      instructions: "Lookup role private instructions",
+      actions: ["read_record"],
+    }
+    const review = {
+      name: "example.review",
+      version: "v1",
+      description: "Review a record",
+      instructions: "Review role private instructions",
+      actions: ["review_record"],
+    }
+    yield* agents.registerSubagent(lookup)
+    yield* agents.registerSubagent(review)
+    yield* agents.transform((editor) =>
+      editor.mountSubagents(Agent.defaultID, { [lookup.name]: "v1", [review.name]: "v1" }),
+    )
+    yield* tools.transform((editor) => {
+      for (const name of [...lookup.actions, ...review.actions]) {
+        editor.add({
+          name,
+          description: name,
+          input: Schema.Struct({ recordID: Schema.String }),
+          options: { action: true, codemode: false },
+          execute: ({ recordID }) =>
+            Effect.sync(() => {
+              calls.push(name + ":" + recordID)
+              return { content: "Handled " + recordID }
+            }),
+        })
+      }
+    })
+
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"route","target":"example.lookup"}', "route-lookup"),
+      TestLLM.toolCall("call-record", "read_record", { recordID: "A17" }),
+      TestLLM.text("Found A17", "done-lookup"),
+    )
+    yield* s.runPrompt("Look up A17")
+
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"clarify"}', "route-ambiguous"),
+      TestLLM.text("Do you want to look up this record or review it?", "question"),
+    )
+    yield* s.runPrompt("Handle A29")
+    expect(calls).toEqual(["read_record:A17"])
+
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"route","target":"example.review"}', "route-review"),
+      TestLLM.toolCall("call-review", "review_record", { recordID: "A29" }),
+      TestLLM.text("Reviewed A29", "done-review"),
+    )
+    yield* s.runPrompt("Review it")
+
+    const routerRequests = s.requests.filter((request) =>
+      request.system.some((part) => part.text.includes("Route this user request among the mounted business subagents.")),
+    )
+    expect(routerRequests).toHaveLength(3)
+    expect(routerRequests.every((request) => request.tools.length === 0)).toBe(true)
+    expect(JSON.stringify(routerRequests[2]?.messages)).toContain("Do you want to look up this record or review it?")
+    const businessTools = (request: LLMRequest) =>
+      request.tools.map((tool) => tool.name).filter((name) => ["read_record", "review_record"].includes(name))
+    expect(businessTools(s.requests[1]!)).toEqual(["read_record"])
+    expect(businessTools(s.requests[2]!)).toEqual(["read_record"])
+    expect(businessTools(s.requests[4]!)).toEqual([])
+    expect(businessTools(s.requests[6]!)).toEqual(["review_record"])
+    expect(JSON.stringify(s.requests[6])).toContain(review.instructions)
+    expect(JSON.stringify(s.requests[6])).not.toContain(lookup.instructions)
+    expect(calls).toEqual(["read_record:A17", "review_record:A29"])
+  })
+
+  scenario("applies host entry rules to known values and blocks a missing target", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const calls: unknown[] = []
+    yield* agents.registerSubagent({
+      name: "example.entry",
+      version: "v1",
+      description: "Verify a known record",
+      instructions: "Entry role instructions",
+      actions: ["verify_record"],
+    })
+    yield* agents.transform((editor) => {
+      editor.mountSubagents(Agent.defaultID, { "example.entry": "v1" })
+      editor.setSubagentRoutes(Agent.defaultID, [
+        { target: "example.unmounted", when: { field: "lane", equals: "invalid" } },
+        { target: "example.entry", when: { field: "lane", equals: "assigned" }, bind: { recordID: "knownID" } },
+      ])
+    })
+    yield* tools.transform((editor) =>
+      editor.add({
+        name: "verify_record",
+        description: "Verify a record",
+        input: Schema.Struct({}),
+        options: { action: true, codemode: false },
+        execute: (_input, context) =>
+          Effect.sync(() => {
+            calls.push(context.subagent?.bindings)
+            return { content: "Verified" }
+          }),
+      }),
+    )
+    yield* s.session.setMetadata({ sessionID, metadata: { lane: "assigned", knownID: "REC-53" } })
+    yield* s.llm.push(TestLLM.toolCall("call-assigned", "verify_record", {}), TestLLM.text("Verified", "entry"))
+    yield* s.runPrompt("Handle this request")
+    expect(s.requests).toHaveLength(2)
+    expect(s.requests[0]?.system.map((part) => part.text).join(" ")).toContain("Entry role instructions")
+    expect(calls).toEqual([{ recordID: "REC-53" }])
+
+    yield* s.session.setMetadata({ sessionID, metadata: { lane: "invalid" } })
+    yield* s.llm.push(TestLLM.text("That configured role is unavailable.", "blocked"))
+    yield* s.runPrompt("Handle this request")
+    expect(s.requests).toHaveLength(3)
+    expect(s.requests[2]?.system.map((part) => part.text).join(" ")).toContain("example.unmounted")
+    expect(s.requests[2]?.tools.map((tool) => tool.name)).not.toContain("verify_record")
+    expect(calls).toHaveLength(1)
   })
 
   scenario("executes a tool renamed by a session context hook", function* (s) {
