@@ -17,6 +17,7 @@ import { PluginTestLayer } from "./fixture"
 
 const actionLayer = PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")))
 const it = testEffect(actionLayer)
+const scoped = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui,action_subagents"))))
 
 const view = {
   label: "Sample receipt",
@@ -96,6 +97,100 @@ const openForm = <A, E>(invocation: Effect.Effect<A, E>) =>
     const form = yield* Effect.raceFirst(Deferred.await(created), finished).pipe(Effect.ensuring(unsubscribe))
     return { form, fiber }
   })
+
+const scopedSession = Session.ID.make("ses_action")
+const reviewer = {
+  name: "sample.reviewer",
+  version: "v1",
+  description: "Review a calibration sample.",
+  instructions: "Review only the supplied sample.",
+  actions: [definition.name],
+}
+
+const prepareScopedReview = Effect.fnUntraced(function* () {
+  const plugins = yield* Plugin.Service
+  const tools = yield* Tool.Service
+  const agents = yield* Agent.Service
+  const forms = yield* Form.Service
+  const host = yield* PluginHost.make(plugins, "setup-scoped-review")
+  const received: Schema.JsonObject[] = []
+  yield* host.session.create({ id: scopedSession, metadata: { revision: "R-1" } })
+  yield* plugins.activate([{
+    id: "scoped-review",
+    revision: "1",
+    effect: Effect.fnUntraced(function* (ctx) {
+      yield* ctx.experimental.subagent.register(reviewer)
+      yield* ctx.experimental.action.register({
+        actions: [{
+          ...definition,
+          scope: "subagent",
+          confirmation: { title: "Confirm review", message: "Confirm this sample review." },
+          inputs: {
+            sampleID: definition.inputs.sampleID,
+            purpose: { type: "lightning__textType", is_required: true, is_user_input: true },
+            optionalNote: { type: "lightning__textType", is_user_input: true },
+            revision: { type: "sampleId", is_required: true, bind: ({ sessionMetadata }) => Effect.succeed(sessionMetadata?.revision) },
+          },
+        }],
+        types,
+        targets: {
+          [definition.target]: (input) => Effect.sync(() => {
+            received.push(input)
+            return { receipt: { sampleID: input.sampleID, marker: "reviewed" }, note: "ok" }
+          }),
+        },
+        widgets: { [definition.widget]: view },
+      })
+    }),
+  }])
+  yield* agents.transform((editor) => {
+    editor.update(Agent.defaultID, (agent) => { agent.mode = "primary" })
+    editor.mountSubagents(Agent.defaultID, { [reviewer.name]: reviewer.version })
+  })
+  const snapshot = yield* tools.snapshot(undefined, {
+    actions: new Set(reviewer.actions),
+    context: {
+      sessionID: scopedSession,
+      agent: Agent.defaultID,
+      subagent: { name: reviewer.name, version: reviewer.version, bindings: { extra: "private-from-host" } },
+    },
+  })
+  return { host, forms, agents, received, invoke: (input: Schema.JsonObject) => execute(snapshot, input) }
+})
+
+scoped.live("keeps input collection and confirmation on the same subagent call", () =>
+  Effect.gen(function* () {
+    const { forms, invoke, received } = yield* prepareScopedReview()
+    const original = { sampleID: "CAL-57" }
+    const selection = {
+      action: definition.name,
+      agent: Agent.defaultID,
+      subagent: { name: reviewer.name, version: reviewer.version },
+      tool: { messageID: "msg_action", id: "call_action" },
+    }
+    const collected = yield* openForm(invoke(original))
+    expect(collected.form.sessionID).toBe(scopedSession)
+    expect(collected.form.metadata).toMatchObject(selection)
+    expect(collected.form.metadata?.subagent).toEqual(selection.subagent)
+    expect(collected.form.fields.map((field) => field.key)).toEqual(["purpose"])
+    expect(received).toEqual([])
+    const invalid = yield* forms.reply({ id: collected.form.id, answer: { purpose: "" } }).pipe(Effect.flip)
+    expect(invalid.message).toContain("purpose")
+    expect(received).toEqual([])
+
+    const confirmation = yield* openForm(
+      forms.reply({ id: collected.form.id, answer: { purpose: "Quarterly review" } })
+        .pipe(Effect.andThen(Fiber.join(collected.fiber))),
+    )
+    expect(confirmation.form.sessionID).toBe(scopedSession)
+    expect(confirmation.form.metadata).toMatchObject({ ...selection, operation: "confirm" })
+    expect(confirmation.form.metadata?.subagent).toEqual(selection.subagent)
+    expect(received).toEqual([])
+    yield* forms.reply({ id: confirmation.form.id, answer: { confirmed: true } })
+    yield* Fiber.join(confirmation.fiber)
+    expect(received).toEqual([{ ...original, purpose: "Quarterly review", revision: "R-1" }])
+  }),
+)
 
 it.live("advertises an Action only for an eligible session and rechecks captured calls against current policy", () =>
   Effect.gen(function* () {
