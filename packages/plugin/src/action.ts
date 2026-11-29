@@ -75,6 +75,12 @@ export interface Definition {
 
 export type Target = (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<unknown, Tool.Error>
 
+export interface ActionHooks {
+  readonly available?: NonNullable<Definition["available"]>
+  readonly bind?: Readonly<Record<string, NonNullable<InputField["bind"]>>>
+  readonly followups?: Readonly<Record<string, FollowupCondition>>
+}
+
 export interface McpTarget extends Schema.Schema.Type<typeof McpTarget> {}
 /** Resolves the original tool name on a configured MCP server in the Action's Location. */
 export const McpTarget = Schema.Struct({
@@ -89,6 +95,8 @@ export interface Catalog {
   readonly actions: readonly Definition[]
   readonly targets: Readonly<Record<string, Target | McpTarget>>
   readonly types: Readonly<Record<string, Schema.Codec<Schema.Json, Schema.Json>>>
+  /** Runtime callbacks keyed by Action name for adopted declarations that are no longer published. */
+  readonly actionHooks?: Readonly<Record<string, ActionHooks>>
   /** Editors keyed by input type and then by channel, such as `lightningDesktopGenAi`. */
   readonly editors?: Readonly<Record<string, Readonly<Record<string, Editor>>>>
   readonly renderers?: Readonly<Record<string, Renderer>>

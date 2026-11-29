@@ -5,6 +5,7 @@ import { Effect, Fiber, Schema, Stream } from "effect"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
+import { Location } from "@opencode/core/location"
 import { Directory, Document, Event, Info } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
@@ -19,10 +20,15 @@ import { ConfigNormalize } from "@opencode/core/config/normalize"
 import { ConfigAgentV1 } from "@opencode/core/v1/config/agent"
 import { advance, drain } from "../lib/clock"
 import { tmpdir, tmpdirScoped } from "../fixture/tmpdir"
+import { tempLocationLayer } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { agentHost, host } from "../plugin/host"
 
-const it = testEffect(AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node])))
+const it = testEffect(
+  AppNodeBuilder.build(LayerNode.group([Agent.node, Bus.node, FSUtil.node, Global.node]), [
+    Location.node.replace(tempLocationLayer),
+  ]),
+)
 const decode = Schema.decodeUnknownSync(Info)
 
 function migrateV1(input: unknown) {
@@ -140,7 +146,7 @@ permissions:
         actions: ["inspect_calibration"],
       }
       const agents = yield* Agent.Service
-      yield* agents.registerSubagent(specialist)
+      yield* agents.registerSubagent("instrument-extension", specialist)
       const agent = yield* loadMarkdownAgent(
         'permission:\n  "*": allow\n  bash: ask\n  edit: deny\nsubagents:\n  calibration.inspector: v1',
       )

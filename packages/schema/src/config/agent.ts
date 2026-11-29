@@ -8,6 +8,17 @@ import { ConfigProvider } from "./provider.js"
 
 export const Color = Schema.String.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/u))
 
+export type SubagentMount = typeof SubagentMount.Type
+export const SubagentMount = Schema.Union([
+  Schema.NonEmptyString,
+  Schema.Struct({
+    version: Schema.NonEmptyString,
+    description: Schema.NonEmptyString.pipe(optional),
+    instructions: Schema.NonEmptyString.pipe(optional),
+    actions: Schema.Array(Schema.NonEmptyString).pipe(optional),
+  }),
+]).annotate({ identifier: "Config.Agent.SubagentMount" })
+
 export interface SubagentRoute extends Schema.Schema.Type<typeof SubagentRoute> {}
 export const SubagentRoute = Schema.Struct({
   target: Schema.NonEmptyString,
@@ -23,8 +34,8 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   request: ConfigProvider.Request.pipe(optional),
   system: Schema.String.pipe(optional),
   description: Schema.String.pipe(optional),
-  subagents: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional).annotate({
-    description: "Business subagent registrations pinned by name and exact version for this host agent",
+  subagents: Schema.Record(Schema.NonEmptyString, SubagentMount).pipe(optional).annotate({
+    description: "Business subagents pinned by name and version, with optional overrides local to this host",
   }),
   subagent_routes: Schema.Array(SubagentRoute).pipe(optional).annotate({
     description: "Ordered entry rules matching session metadata and binding inputs for mounted business subagents",

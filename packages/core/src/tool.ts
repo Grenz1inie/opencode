@@ -8,7 +8,7 @@ import { Tool } from "@opencode/schema/tool"
 import { isRecord } from "@opencode/util/record"
 import { Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Types } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import type { Agent } from "./agent.js"
+import { Agent } from "./agent.js"
 import { CodeModeCatalog } from "./codemode/catalog.js"
 import { CodeModeJob } from "./codemode/job.js"
 import { CodeModeTool } from "./codemode/tool.js"
@@ -20,6 +20,7 @@ import { PluginHooks } from "./plugin/hooks.js"
 import { SessionMessage } from "./session/message.js"
 import { SessionSchema } from "./session/schema.js"
 import { State } from "./state.js"
+import type { ActionPublication, AdoptedAction } from "./tool/action-copy.js"
 import {
   defaultCodeMode,
   definition,
@@ -36,6 +37,7 @@ export class RegistrationError extends Schema.TaggedError<RegistrationError>()("
 }) {}
 
 type RegisteredTool = Tool.Info & { readonly id: string }
+type ActionCopies = ReadonlyMap<string, AdoptedAction | undefined>
 
 export interface Editor {
   readonly list: () => readonly RegisteredTool[]
@@ -49,6 +51,7 @@ export interface Editor {
   >(
     tool: Tool.Info<Input, Output, CMInput, CMOutput>,
   ) => void
+  readonly addActions: (publication: ActionPublication, actions: readonly Tool.Info[]) => void
   readonly update: (id: string, update: (tool: Types.Mutable<Tool.Info>) => void) => void
   readonly remove: (id: string) => void
 }
@@ -59,6 +62,7 @@ type Data = {
   definitions: Map<string, ToolDefinition>
   namespaces: Map<string, Tool.Namespace>
   errors: { kind: "tool" | "namespace"; name: string; namespace?: string; error: RegistrationError }[]
+  actionCopies?: ActionCopies
 }
 
 export interface Policy {
@@ -84,6 +88,7 @@ export interface SnapshotOptions {
 
 export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<ReadonlyArray<RegisteredTool>>
+  readonly findAction: (name: string, request: Tool.RequestContext) => Effect.Effect<RegisteredTool | undefined>
   readonly executeRegistered: (
     tool: RegisteredTool, input: unknown, context: Tool.Context,
   ) => Effect.Effect<NormalizedResult, Tool.Error>
@@ -136,6 +141,7 @@ const layer = Layer.effect(
     const image = yield* Image.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const agents = yield* Agent.Service
 
     type NormalizedItem = Tool.Content | "decode" | "size"
     const normalizeImages = Effect.fnUntraced(function* (content: ReadonlyArray<Tool.Content>) {
@@ -276,6 +282,15 @@ const layer = Layer.effect(
           const id = effectiveName(tool)
           commit(editor, id, { ...tool, id })
         },
+        addActions: (publication, actions) => {
+          for (const tool of actions) {
+            const id = effectiveName(tool)
+            if (!editor.actionCopies?.has(id)) commit(editor, id, { ...tool, id })
+          }
+          for (const [id, copy] of editor.actionCopies ?? []) {
+            if (copy?.publication === publication) commit(editor, id, { ...copy.tool, id })
+          }
+        },
         update: (id, update) => {
           const current = editor.tools.get(id)
           if (!current) return
@@ -311,13 +326,44 @@ const layer = Layer.effect(
       },
     })
 
+    let baseCatalog: Data | undefined
+    const hostCatalogs = new Map<string, { copies: ActionCopies; data: Data }>()
+    const toolCatalog = Effect.fnUntraced(function* (request?: Tool.RequestContext) {
+      if (!request || !(yield* flags.enabled("action_subagents"))) return state.get()
+      const adopted = yield* agents.businessActionTools(request)
+      const installed = state.get()
+      if (adopted.size === 0) return installed
+
+      if (baseCatalog !== installed) {
+        baseCatalog = installed
+        hostCatalogs.clear()
+      }
+      const key = JSON.stringify([request.agent, request.subagent?.name, request.subagent?.version])
+      const previous = hostCatalogs.get(key)
+      const copies = new Map(Array.from(adopted, ([name, action]) => [normalizedName({ name }), action] as const))
+      if (previous?.copies.size === copies.size && Array.from(copies).every(([id, copy]) =>
+        previous.copies.has(id) && previous.copies.get(id)?.tool === copy?.tool,
+      )) return previous.data
+
+      // Restore at the publisher's registration position so later tool transforms still apply.
+      const data = state.project((initial) => { initial.actionCopies = copies })
+      hostCatalogs.set(key, { copies, data })
+      return data
+    })
+    const findAction = Effect.fn("Tool.findAction")(function* (name, request) {
+      const data = yield* toolCatalog(request.subagent ? request : undefined)
+      const tool = data.tools.get(name)
+      return tool?.options?.action ? tool : undefined
+    }) satisfies Interface["findAction"]
+
     return Service.of({
       transform: state.transform,
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
+      findAction,
       executeRegistered: Effect.fn("Tool.executeRegistered")(function* (tool, input, context) {
         const event = yield* beforeExecute(tool.id, tool, input, context)
-        const current = state.get().tools.get(tool.id)
+        const current = tool.options?.action ? yield* findAction(tool.id, context) : state.get().tools.get(tool.id)
         // A local operation is pinned to the selected executor and cannot be redirected by the hook.
         if (event.tool !== tool.id || current?.execute !== tool.execute)
           return yield* new Tool.Error({ message: "The selected tool registration changed." })
@@ -330,7 +376,7 @@ const layer = Layer.effect(
           // Without Code Mode its tools would be unreachable, so expose them as direct tools instead.
           const codeModeEnabled = codeModeAvailable(policy)
           const full = codeModeEnabled && options?.services !== undefined && (yield* flags.enabled("full_codemode"))
-          const data = state.get()
+          const data = yield* toolCatalog(options?.actions?.size === 0 ? undefined : options?.context)
           if (catalogData !== data) {
             catalogData = data
             catalogs.clear()
@@ -590,7 +636,7 @@ function namespaceError(name: string) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, Image.node, Permission.node, Flag.node],
+  deps: [PluginHooks.node, Image.node, Permission.node, Flag.node, Agent.node],
 })
 
 // Only read once the input has the shape the full_codemode schema accepts; the tool still validates it when it runs.

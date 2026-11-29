@@ -8,11 +8,13 @@ import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
 import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
+import { isDeepStrictEqual } from "node:util"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
 import { Form } from "../form.js"
 import type { KV } from "../kv.js"
 import type { Mcp } from "../mcp/index.js"
 import { Permission } from "../permission.js"
+import { captureAction, restoreAction, type ActionCopy, type ActionPublication } from "./action-copy.js"
 import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionInput } from "./action-input.js"
 import { McpTool } from "./mcp.js"
@@ -28,6 +30,11 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
+  readonly publishActions: (
+    publication: ActionPublication,
+    tools: readonly Tool.Info[],
+    active: () => boolean,
+  ) => Effect.Effect<unknown, never, Scope.Scope>
   readonly subagentActions: (context: Tool.RequestContext) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
@@ -42,8 +49,16 @@ const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
 
 export const register = Effect.fn("ActionTool.register")(function* (catalog: Catalog, host: Host) {
   const resources = { widgets: catalog.widgets, components: catalog.components }
+  const definitions = new Map<string, ActionCopy>()
+  const live = new Map<string, Definition>()
   const tools = yield* Effect.forEach(catalog.actions, (definition) =>
     compile(catalog, definition, host, resources).pipe(
+      Effect.tap(() => Effect.sync(() => {
+        const copy = captureAction(host.owner, definition)
+        if (!copy) return
+        definitions.set(definition.name, copy)
+        live.set(definition.name, definition)
+      })),
       Effect.catch((error) =>
         Effect.logWarning("Skipping invalid Action registration", {
           action: definition.name,
@@ -65,12 +80,28 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   const enabled = yield* ConfigEntryObserver.observeValue(host.enabled, host.event, host.tool.reload()).pipe(
     Scope.provide(scope),
   )
-  yield* host.tool.transform((editor) => {
-    if (!enabled.value) return
-    tools.forEach((tool) => {
-      if (tool) editor.add(tool)
-    })
-  }).pipe(Scope.provide(scope))
+  let registered = true
+  yield* Scope.addFinalizer(scope, Effect.sync(() => { registered = false }))
+  const active = () => registered && enabled.value
+  const restored = new WeakMap<ActionCopy, Tool.Info>()
+  const matches = (copy: ActionCopy) => isDeepStrictEqual(definitions.get(copy.definition.name), copy)
+  yield* host.publishActions({
+    provider: host.owner,
+    definitions,
+    provides: (target) => active() && Object.hasOwn(catalog.targets, target),
+    matches,
+    restore: Effect.fnUntraced(function* (copy) {
+      const cached = restored.get(copy)
+      if (cached) return cached
+      const name = copy.definition.name
+      const current = matches(copy) ? live.get(name) : undefined
+      const hooks = catalog.actionHooks && Object.hasOwn(catalog.actionHooks, name) ? catalog.actionHooks[name] : undefined
+      const definition = yield* Effect.fromResult(restoreAction(copy, current, hooks))
+      const tool = yield* compile(catalog, definition, host, resources, active)
+      restored.set(copy, tool)
+      return tool
+    }),
+  }, tools.filter((tool) => tool !== undefined), active).pipe(Scope.provide(scope))
 
   return { dispose: Scope.close(scope, Exit.void) }
 })
@@ -80,6 +111,7 @@ const compile = Effect.fnUntraced(function* (
   definition: Definition,
   host: Host,
   resources: ResourceCatalog,
+  active?: () => boolean,
 ) {
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
@@ -153,11 +185,11 @@ const compile = Effect.fnUntraced(function* (
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
-  const requiresMount = definition.scope === "subagent"
+  const requiresMount = definition.scope === "subagent" || active !== undefined
   const inScope = (request: Tool.RequestContext) =>
-    host.subagentActions(request).pipe(
-      Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount),
-    )
+    active && !active()
+      ? Effect.succeed(false)
+      : host.subagentActions(request).pipe(Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount))
   const discover = requiresMount
     ? (request: Tool.RequestContext) =>
         inScope(request).pipe(Effect.flatMap((allowed) => (allowed && available ? available(request) : Effect.succeed(allowed))))
