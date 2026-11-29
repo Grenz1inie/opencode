@@ -26,6 +26,16 @@ export const BusinessSubagent = Schema.Struct({
   description: Schema.NonEmptyString,
   instructions: Schema.NonEmptyString,
   actions: Schema.Array(Schema.NonEmptyString),
+  handoffs: Schema.Array(Schema.Struct({
+    action: Schema.NonEmptyString,
+    target: Schema.NonEmptyString,
+    when: Schema.Struct({
+      field: Schema.NonEmptyString,
+      equals: Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]),
+    }),
+    store: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
+    bind: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
+  })).pipe(optional),
 }).annotate({ identifier: "Agent.BusinessSubagent" })
 
 export interface BusinessSubagentSelection extends Schema.Schema.Type<typeof BusinessSubagentSelection> {}

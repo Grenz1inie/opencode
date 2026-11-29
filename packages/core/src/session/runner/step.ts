@@ -14,6 +14,7 @@ import { Bus } from "../../bus.js"
 import { Snapshot } from "../../snapshot.js"
 import { Tool } from "../../tool.js"
 import { ToolOutput } from "../../tool-output.js"
+import type { SessionBusinessRouting } from "../business-routing.js"
 import { StepFailedError } from "../error.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
@@ -61,6 +62,7 @@ interface Input {
   readonly recoverContinuation: boolean
   /** A tool whose successful call ends this turn without another model step. */
   readonly endsTurnTool?: string
+  readonly advanceBusiness?: SessionBusinessRouting.Advance
   /** The runner owns compaction policy; the attempt invokes it only before durable output. */
   readonly recoverOverflow: Effect.Effect<boolean>
 }
@@ -101,6 +103,9 @@ export const make = Effect.gen(function* () {
       started,
     })
     let endsTurn = false
+    const actionResults = input.advanceBusiness
+      ? new Map<string, SessionBusinessRouting.Step["actions"][number]>()
+      : undefined
     const toolRuns: Array<{
       readonly call: ToolCall
       readonly fiber: Fiber.Fiber<void, DeclinedTool>
@@ -155,7 +160,12 @@ export const make = Effect.gen(function* () {
                 Effect.flatMap(toolOutput.truncate),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
-                  return publisher.toolExecution(event.id, event.name, outcome)
+                  const publish = publisher.toolExecution(event.id, event.name, outcome)
+                  const name = outcome.action
+                  if (!name || !actionResults) return publish
+                  return publish.pipe(Effect.tap(() => Effect.sync(() => {
+                    actionResults.set(event.id, { name, call: event.id, output: outcome.output })
+                  })))
                 }),
                 Effect.catchTag("Tool.Error", (error) =>
                   publisher.failTool(event.id, toSessionError(error), error.metadata).pipe(Effect.asVoid),
@@ -333,6 +343,17 @@ export const make = Effect.gen(function* () {
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
         const needsContinuation =
           !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
+        if (input.advanceBusiness && actionResults) {
+          const changed = yield* input.advanceBusiness({
+            assistantMessage: input.assistantMessageID,
+            completed: !needsContinuation && record.finish?.finish !== "length",
+            actions: toolRuns.flatMap(({ call }) => {
+              const result = actionResults.get(call.id)
+              return result ? [result] : []
+            }),
+          })
+          if (changed) return Outcome.Completed({ needsContinuation: true })
+        }
         if (record.finish?.finish === "length") return Outcome.OutputLimit({ needsContinuation })
         return Outcome.Completed({ needsContinuation })
       }),

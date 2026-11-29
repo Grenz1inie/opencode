@@ -1426,6 +1426,182 @@ describe("SessionRunnerLLM", () => {
     expect(names).not.toContain("remote_record")
   })
 
+  scenario("hands a completed Action to another role in the same user request", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const calls: string[] = []
+    yield* agents.registerSubagent("case-extension", {
+      name: "example.lookup",
+      version: "v1",
+      description: "Find a case",
+      instructions: "Private lookup instructions",
+      actions: ["load_case"],
+      handoffs: [{
+        action: "load_case",
+        target: "example.approve",
+        when: { field: "review", equals: true },
+        store: { lastCase: "id" },
+        bind: { record: "id" },
+      }],
+    })
+    yield* agents.registerSubagent("case-extension", {
+      name: "example.approve",
+      version: "v1",
+      description: "Approve a case",
+      instructions: "Private approval instructions",
+      actions: ["approve_case"],
+    })
+    yield* agents.transform((editor) =>
+      editor.mountSubagents(Agent.defaultID, { "example.lookup": "v1", "example.approve": "v1" }),
+    )
+    yield* tools.transform((editor) => {
+      editor.add({
+        name: "load_case",
+        description: "Find the case",
+        input: Schema.Struct({}),
+        output: Schema.Struct({ id: Schema.String, review: Schema.Boolean }),
+        options: { action: true, codemode: false },
+        execute: () => Effect.sync(() => {
+          calls.push("lookup")
+          return { output: { id: "CASE-56", review: true } }
+        }),
+      })
+      editor.add({
+        name: "approve_case",
+        description: "Approve the selected case",
+        input: Schema.Struct({ record: Schema.String }),
+        options: { action: true, actionInputs: ["record"], codemode: false },
+        execute: ({ record }) => Effect.sync(() => {
+          calls.push("approval:" + record)
+          return { content: "Approved " + record }
+        }),
+      })
+    })
+
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"route","target":"example.lookup"}', "route-lookup"),
+      TestLLM.toolCall("call-lookup", "load_case", {}),
+      TestLLM.toolCall("call-approval", "approve_case", {}),
+      TestLLM.text("Case handled", "case-done"),
+    )
+    yield* s.runPrompt("Find the case and handle it")
+    expect(calls).toEqual(["lookup", "approval:CASE-56"])
+    expect((yield* s.session.get(sessionID)).metadata).toMatchObject({ lastCase: "CASE-56" })
+    expect(s.requests).toHaveLength(4)
+    const recipient = s.requests[2]!
+    expect(recipient.tools.map((tool) => tool.name)).toContain("approve_case")
+    expect(recipient.tools.map((tool) => tool.name)).not.toContain("load_case")
+    const instructions = recipient.system.map((part) => part.text).join("\n")
+    expect(instructions).toContain("Private approval instructions")
+    expect(instructions).not.toContain("Private lookup instructions")
+    expect((yield* s.messages).filter((message) => message.type === "user")).toHaveLength(1)
+
+    yield* s.llm.push(TestLLM.text('{"kind":"chat"}', "route-new"), TestLLM.text("Hello", "hello"))
+    yield* s.runPrompt("An unrelated hello")
+    expect(s.requests[4]?.system.some((part) => part.text.includes("Route this user request"))).toBe(true)
+    expect(s.requests[5]?.tools.map((tool) => tool.name)).not.toContain("approve_case")
+    expect(calls).toEqual(["lookup", "approval:CASE-56"])
+  })
+
+  scenario("returns typed delegation results to the host and applies its result rule once", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const childCalls: string[] = []
+    const hostCalls: number[] = []
+    let quoted: number | string | undefined
+    yield* agents.registerSubagent("quote-extension", {
+      name: "example.quote",
+      version: "v1",
+      description: "Produce a quote",
+      instructions: "Private quote instructions",
+      actions: ["quote_amount"],
+    })
+    yield* agents.transform((editor) => {
+      editor.mountSubagents(Agent.defaultID, { "example.quote": "v1" })
+      editor.update(Agent.defaultID, (agent) => {
+        agent.instructions = "Host quote routing instructions"
+      })
+      editor.setSubagentRoutes(Agent.defaultID, [{
+        target: "example.quote",
+        when: { field: "lane", equals: "quote" },
+        bind: { reference: "knownRef" },
+        delegate: {
+          returns: { action: "quote_amount", fields: { amount: "number" } },
+          actions: ["host_status"],
+          then: [{ when: { field: "amount", gte: 100 }, run: { action: "host_review", inputs: { amount: "amount" } } }],
+        },
+      }])
+    })
+    yield* tools.transform((editor) => {
+      editor.add({
+        name: "quote_amount",
+        description: "Return a quote",
+        input: Schema.Struct({ reference: Schema.String }),
+        output: Schema.Struct({ amount: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])) }),
+        options: { action: true, actionInputs: ["reference"], codemode: false },
+        execute: ({ reference }) => Effect.sync(() => {
+          childCalls.push(reference)
+          return { output: quoted === undefined ? {} : { amount: quoted }, content: "Quote generated" }
+        }),
+      })
+      editor.add({
+        name: "host_review",
+        description: "Review a quote",
+        input: Schema.Struct({ amount: Schema.Number }),
+        options: { action: true, actionInvocation: "rule", codemode: false },
+        execute: ({ amount }, context) => Effect.sync(() => {
+          expect(context.agent).toBe(Agent.defaultID)
+          expect(context.businessHost).toBe(true)
+          expect(context.subagent).toBeUndefined()
+          hostCalls.push(amount)
+          return { content: "Review started" }
+        }),
+      })
+      editor.add({
+        name: "host_status",
+        description: "Check host status",
+        input: Schema.Struct({}),
+        options: { action: true, codemode: false },
+        execute: () => Effect.succeed({ content: "Ready" }),
+      })
+    })
+
+    for (const [index, value] of [80, 120, "120", undefined].entries()) {
+      quoted = value
+      const id = Session.ID.make("ses_quote_" + index)
+      yield* insertSession(id)
+      yield* s.session.setMetadata({ sessionID: id, metadata: { lane: "quote", knownRef: "QUOTE-56" } })
+      const offset = s.requests.length
+      const calls = hostCalls.length
+      yield* s.llm.push(
+        TestLLM.toolCall("call-quote", "quote_amount", {}),
+        TestLLM.text("The quote is ready.", "child-done"),
+        TestLLM.text("I handled the quote.", "host-done"),
+      )
+      yield* s.session.prompt({ sessionID: id, text: "Handle this quote", resume: false })
+      yield* s.session.resume(id)
+
+      const [child, childReply, host] = s.requests.slice(offset)
+      expect(s.requests.length - offset).toBe(3)
+      expect(child?.tools.map((tool) => tool.name)).toContain("quote_amount")
+      expect(childReply?.tools.map((tool) => tool.name)).not.toContain("host_status")
+      expect(host?.tools.map((tool) => tool.name)).toContain("host_status")
+      expect(host?.tools.map((tool) => tool.name)).not.toContain("quote_amount")
+      const instructions = host?.system.map((part) => part.text).join("\n")
+      expect(instructions).toContain("Host quote routing instructions")
+      expect(instructions).not.toContain("Private quote instructions")
+      if (typeof value === "number") {
+        expect(instructions).toContain(JSON.stringify({ amount: value }))
+      } else {
+        expect(instructions).toContain('invalid field "amount"')
+      }
+      expect(hostCalls.slice(calls)).toEqual(value === 120 ? [120] : [])
+      expect(childCalls[index]).toBe("QUOTE-56")
+      expect((yield* s.session.messages({ sessionID: id })).filter((message) => message.type === "user")).toHaveLength(1)
+    }
+    expect(childCalls).toHaveLength(4)
+  })
+
   scenario("executes a tool renamed by a session context hook", function* (s) {
     const hooks = yield* PluginHooks.Service
     yield* hooks.register("session", "context", (event) =>

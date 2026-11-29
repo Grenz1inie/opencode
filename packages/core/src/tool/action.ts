@@ -185,11 +185,13 @@ const compile = Effect.fnUntraced(function* (
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
-  const requiresMount = definition.scope === "subagent" || definition.invocation === "rule" || active !== undefined
+  const requiresMount = definition.scope === "subagent" || active !== undefined
   const inScope = (request: Tool.RequestContext) =>
     active && !active()
       ? Effect.succeed(false)
-      : host.subagentActions(request).pipe(Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount))
+      : request.businessHost
+        ? Effect.succeed(!requiresMount)
+        : host.subagentActions(request).pipe(Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount))
   const discover = requiresMount
     ? (request: Tool.RequestContext) =>
         inScope(request).pipe(Effect.flatMap((allowed) => (allowed && available ? available(request) : Effect.succeed(allowed))))
@@ -209,6 +211,7 @@ const compile = Effect.fnUntraced(function* (
         sessionID: context.sessionID,
         agent: context.agent,
         ...(context.subagent && { subagent: context.subagent }),
+        ...(context.businessHost && { businessHost: context.businessHost }),
       }
       const followup = ActionFollowupRuntime.attempt(context)
       if (requiresMount) yield* requireScope(request)
