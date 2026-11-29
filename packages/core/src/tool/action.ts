@@ -109,7 +109,8 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
         ]),
         operations,
         conditions,
-        encode: input.encode,
+        permissions,
+        encode: (saved: Schema.JsonObject) => input.validate(saved).pipe(Effect.flatMap(input.encode)),
       }
     : undefined
   const targetFailure = () => new Tool.Error({

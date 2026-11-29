@@ -8,6 +8,7 @@ import {
 } from "@opencode/session-ui/context"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { FlightReschedule } from "@opencode/schema/flight-reschedule"
+import type { OpenCodeEvent } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
 import { useNavigate, useParams } from "@solidjs/router"
@@ -268,6 +269,30 @@ function SessionUIContent(props: SessionUIProviderProps) {
   const cardLocation = (card: ActionFollowup.Card) =>
     data.session.get(card.sessionID)?.location ?? { directory: directory() }
 
+  const cardPolicyChanged = (card: ActionFollowup.Card, event: OpenCodeEvent) => {
+    switch (event.type) {
+      case "server.connected":
+        return true
+      case "session.agent.selected":
+      case "session.metadata.updated":
+      case "session.permissions":
+      case "session.revert.staged":
+      case "session.revert.cleared":
+        return event.data.sessionID === card.sessionID
+      case "agent.updated":
+      case "config.updated":
+      case "plugin.updated": {
+        const location = cardLocation(card)
+
+        return !event.location || (event.location.directory === location.directory &&
+          event.location.workspaceID === ("workspaceID" in location ? location.workspaceID : undefined))
+      }
+
+      default:
+        return false
+    }
+  }
+
   const flightReschedule: FlightRescheduleHost = {
     get: (card, signal) =>
       serverSDK.api.rpc(FlightReschedule.Definition).get(card, {
@@ -279,9 +304,9 @@ function SessionUIContent(props: SessionUIProviderProps) {
         location: cardLocation(input.card),
         signal,
       }),
-    listen: (_, receive, reconnect) =>
+    listen: (card, receive, refresh) =>
       serverSDK.event.listen((event) => {
-        if (event.type === "server.connected") return reconnect()
+        if (cardPolicyChanged(card, event)) return refresh()
 
         if (event.type !== "rpc.opencode.flight-reschedule.changed") return
         const changed = Option.getOrUndefined(decodeFlightChange(event.data))
@@ -297,13 +322,7 @@ function SessionUIContent(props: SessionUIProviderProps) {
       serverSDK.api.rpc(ActionFollowup.Definition).run(input, { location: cardLocation(input.card), signal }),
     listen: (card, receive, refresh) =>
       serverSDK.event.listen((event) => {
-        if (event.type === "server.connected") return refresh()
-        if (event.type === "plugin.updated") {
-          const location = cardLocation(card)
-          if (event.location?.directory === location.directory && event.location?.workspaceID ===
-            ("workspaceID" in location ? location.workspaceID : undefined)) refresh()
-          return
-        }
+        if (cardPolicyChanged(card, event)) return refresh()
 
         if (event.type !== "rpc.opencode.action-followup.changed") return
 

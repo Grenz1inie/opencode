@@ -48,8 +48,12 @@ export const make = Effect.fn("Session.make")(function* () {
     if (!session) return yield* new NotFoundError({ sessionID })
     return session
   })
-  const message = Effect.fn("Session.message")(function* (sessionID: SessionSchema.ID, messageID: SessionMessage.ID) {
-    const stored = yield* store.message(messageID)
+  const message = Effect.fn("Session.message")(function* (
+    sessionID: SessionSchema.ID,
+    messageID: SessionMessage.ID,
+    before?: SessionMessage.ID,
+  ) {
+    const stored = yield* store.message(messageID, before)
     return stored?.sessionID === sessionID ? stored.message : undefined
   })
   const view = Effect.fn("Session.view")(function* (sessionID: SessionSchema.ID, input: { idle: number }) {

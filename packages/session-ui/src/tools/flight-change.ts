@@ -11,6 +11,8 @@ export type FlightCard = {
 
 export function createFlightChange(card: () => FlightCard | undefined, unavailable: (cause?: unknown) => string) {
   return createCardChange<FlightReschedule.Result, Widget.Operation, FlightCard>(card, (target, result, operation) => {
+    if (result?.available === false) return false
+
     const view = result ? FlightAction.bind(result.outputs).view : target.view
     const failed = result ? !!result.failure : !target.view
 

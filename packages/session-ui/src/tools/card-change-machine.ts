@@ -1,6 +1,6 @@
 export type Revision = { revision: string }
 
-type Bound<T> = { target: T; readAttempt?: symbol }
+type Bound<T> = { target: T; readAttempt?: symbol; readError?: string }
 
 export type State<R extends Revision, T> =
   | { status: "absent" }
@@ -29,17 +29,18 @@ export function transition<R extends Revision, T>(state: State<R, T>, event: Eve
     case "read": {
       if (state.readAttempt !== event.attempt) return state
 
-      const result = event.result ?? (state.status === "loading" ? null : state.result)
+      const result = event.error && state.status !== "loading" ? state.result : event.result
+      const loaded = { readAttempt: undefined, readError: event.error, result }
 
-      if (state.status === "changing") return { ...state, readAttempt: undefined, result }
+      if (state.status === "changing") return { ...state, ...loaded }
 
-      return { status: "ready", target: state.target, result, error: event.error }
+      return { status: "ready", target: state.target, ...loaded, error: state.status === "ready" ? state.error : undefined }
     }
 
     case "invalid":
       return state.status === "ready" ? { ...state, error: event.error } : state
     case "start":
-      if (state.status !== "ready" || state.readAttempt !== undefined) return state
+      if (state.status !== "ready" || state.readAttempt !== undefined || state.readError) return state
 
       return { status: "changing", target: state.target, result: state.result, changeAttempt: event.attempt }
     case "settled":
@@ -50,6 +51,7 @@ export function transition<R extends Revision, T>(state: State<R, T>, event: Eve
         target: state.target,
         result: state.result?.revision === event.baseRevision ? (event.result ?? state.result) : state.result,
         readAttempt: state.readAttempt,
+        readError: state.readError,
         error: event.error,
       }
   }
@@ -57,9 +59,9 @@ export function transition<R extends Revision, T>(state: State<R, T>, event: Eve
 
 export function presentation<R extends Revision, T>(state: State<R, T>) {
   return {
-    available: state.status === "ready" || state.status === "changing",
+    available: (state.status === "ready" || state.status === "changing") && !state.readError,
     busy: state.status === "changing" || (state.status === "ready" && state.readAttempt !== undefined),
     result: "result" in state ? state.result : null,
-    error: state.status === "ready" ? state.error : undefined,
+    error: state.status === "ready" ? state.readError ?? state.error : undefined,
   }
 }

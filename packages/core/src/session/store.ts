@@ -68,6 +68,7 @@ export interface Interface {
   }) => Effect.Effect<SessionMessage.Assistant | undefined, MessageDecodeError>
   readonly message: (
     messageID: SessionMessage.ID,
+    before?: SessionMessage.ID,
   ) => Effect.Effect<{ readonly sessionID: Session.ID; readonly message: SessionMessage.Info } | undefined>
   /** {@link Interface.messages} for clients that fetch media themselves: files stored in `blob` stay `media:` refs. */
   readonly messagesWithRefs: (input: MessagesInput) => Effect.Effect<SessionMessage.MediaInfo[], MessageDecodeError>
@@ -230,9 +231,13 @@ const layer = Layer.effect(
           cursorSeq = rows[rows.length - 1]!.seq
         }
       }),
-      message: Effect.fn("SessionStore.message")(function* (messageID) {
+      message: Effect.fn("SessionStore.message")(function* (messageID, before) {
         const row = yield* messageRow(messageID)
         if (!row) return undefined
+        if (before) {
+          const boundary = yield* messageRow(before)
+          if (!boundary || row.session_id !== boundary.session_id || row.seq >= boundary.seq) return undefined
+        }
         const [message] = yield* SessionHistory.decodeMessageRows(db, [row]).pipe(Effect.orDie)
         return message && { sessionID: row.session_id, message: LiveToolMetadata.overlay(message) }
       }),

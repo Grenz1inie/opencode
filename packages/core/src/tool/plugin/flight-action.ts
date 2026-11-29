@@ -128,7 +128,7 @@ export const Plugin = {
       const session = yield* ownedSession(sessionID)
       if (!session) return
 
-      const message = yield* sessions.message({ sessionID, messageID })
+      const message = yield* sessions.message({ sessionID, messageID, before: session.revert?.messageID })
       if (message?.type !== "assistant") return
       const agent = session.agent ?? message.agent
 
@@ -145,11 +145,21 @@ export const Plugin = {
       if (tool.state.status !== "completed") return
 
       const outputs = firstOutputs(tool.state.metadata)
-      const view = outputs && FlightAction.bind(outputs).view
+      if (!outputs) return
+      const view = FlightAction.bind(outputs).view
       if (!view) return
 
-      return { sessionID, agent, view }
+      return { sessionID, agent, view, outputs }
     })
+
+    type Source = NonNullable<Effect.Success<ReturnType<typeof original>>>
+    const access = (source: Source, card: FlightReschedule.Card) => ({
+      sessionID: source.sessionID,
+      agent: source.agent,
+      source: { type: "tool" as const, messageID: card.messageID, id: card.callID },
+    })
+    const assertNotDenied = (source: Source, card: FlightReschedule.Card) =>
+      permission.assertNotDenied({ ...access(source, card), action: name, resources: ["*"], save: ["*"] })
 
     const publish = (card: FlightReschedule.Card, result: FlightReschedule.Result): Effect.Effect<void> =>
       rpc.events.emit("changed", { card, result }).pipe(
@@ -159,10 +169,23 @@ export const Plugin = {
     const rpc = yield* ctx.rpc.register(FlightReschedule.Definition, {
       get: (card, call) =>
         Effect.gen(function* () {
-          if (!(yield* original(card)))
+          const source = yield* original(card)
+          if (!source)
             return yield* Effect.fail(call.error("Unavailable", "This flight result is unavailable.", null))
 
-          return yield* read(cardKey(card))
+          const saved = yield* read(cardKey(card))
+          if (enabled() && (yield* registeredSearch()) &&
+            (yield* assertNotDenied(source, card).pipe(Effect.match({ onFailure: () => false, onSuccess: () => true }))))
+            return saved
+
+          return {
+            ...(saved ?? {
+              revision: card.callID,
+              outputs: source.outputs ?? {},
+              ...(source.failure && { failure: source.failure }),
+            }),
+            available: false,
+          }
         }),
       change: ({ card, revision, operation }, call) =>
         Effect.acquireUseRelease(
@@ -192,18 +215,13 @@ export const Plugin = {
                   call.error("Unavailable", "This action is unavailable for the current flight result.", null),
                 )
 
-              const access = {
-                sessionID: source.sessionID,
-                agent: source.agent,
-                source: { type: "tool" as const, messageID: card.messageID, id: card.callID },
-              }
-              const checkAccess = (agent: typeof source.agent) =>
-                permission.assertNotDenied({ ...access, agent, action: name, resources: ["*"], save: ["*"] }).pipe(
+              const checkAccess = (current: Source) =>
+                assertNotDenied(current, card).pipe(
                   Effect.mapError((error) => error instanceof Permission.BlockedError
                     ? call.error("PermissionDenied", error.message, null)
                     : call.error("Unavailable", "This flight result is unavailable.", null)),
                 )
-              yield* checkAccess(source.agent)
+              yield* checkAccess(source)
 
               const input = retry ?? (request && (yield* askDate(source.sessionID, request)))
               if (!input) return null
@@ -211,13 +229,13 @@ export const Plugin = {
               const changed = yield* original(card)
               if (!changed || !enabled() || !(yield* registeredSearch()))
                 return yield* Effect.fail(call.error("Unavailable", "The registered flight action is unavailable.", null))
-              yield* checkAccess(changed.agent)
+              yield* checkAccess(changed)
               if (changed.agent !== source.agent)
                 return yield* Effect.fail(call.error("Unavailable", "The active session agent changed.", null))
 
               const attempt = registered.attempt
               yield* permit({
-                ...access,
+                ...access(source, card),
                 metadata: { operation: attempt, input },
               }).pipe(
                 Effect.catchTags({
@@ -238,7 +256,7 @@ export const Plugin = {
               if (!enabled() || !current || revision !== (latest?.revision ?? card.callID) || !(yield* registeredSearch()))
                 return yield* Effect.fail(call.error("Unavailable", "This action is unavailable for the current flight result.", null))
 
-              yield* checkAccess(current.agent)
+              yield* checkAccess(current)
               if (current.agent !== source.agent)
                 return yield* Effect.fail(call.error("Unavailable", "The active session agent changed.", null))
 
