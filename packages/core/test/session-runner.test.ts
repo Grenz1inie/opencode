@@ -1503,6 +1503,105 @@ describe("SessionRunnerLLM", () => {
     expect(calls).toEqual(["lookup", "approval:CASE-56"])
   })
 
+  scenario("returns typed delegation results to the host and applies its result rule once", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const childCalls: string[] = []
+    const hostCalls: number[] = []
+    let quoted: number | string | undefined
+    yield* agents.registerSubagent("quote-extension", {
+      name: "example.quote",
+      version: "v1",
+      description: "Produce a quote",
+      instructions: "Private quote instructions",
+      actions: ["quote_amount"],
+    })
+    yield* agents.transform((editor) => {
+      editor.mountSubagents(Agent.defaultID, { "example.quote": "v1" })
+      editor.update(Agent.defaultID, (agent) => {
+        agent.instructions = "Host quote routing instructions"
+      })
+      editor.setSubagentRoutes(Agent.defaultID, [{
+        target: "example.quote",
+        when: { field: "lane", equals: "quote" },
+        bind: { reference: "knownRef" },
+        delegate: {
+          returns: { action: "quote_amount", fields: { amount: "number" } },
+          actions: ["host_status"],
+          then: [{ when: { field: "amount", gte: 100 }, run: { action: "host_review", inputs: { amount: "amount" } } }],
+        },
+      }])
+    })
+    yield* tools.transform((editor) => {
+      editor.add({
+        name: "quote_amount",
+        description: "Return a quote",
+        input: Schema.Struct({ reference: Schema.String }),
+        output: Schema.Struct({ amount: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])) }),
+        options: { action: true, actionInputs: ["reference"], codemode: false },
+        execute: ({ reference }) => Effect.sync(() => {
+          childCalls.push(reference)
+          return { output: quoted === undefined ? {} : { amount: quoted }, content: "Quote generated" }
+        }),
+      })
+      editor.add({
+        name: "host_review",
+        description: "Review a quote",
+        input: Schema.Struct({ amount: Schema.Number }),
+        options: { action: true, actionInvocation: "rule", codemode: false },
+        execute: ({ amount }, context) => Effect.sync(() => {
+          expect(context.agent).toBe(Agent.defaultID)
+          expect(context.businessHost).toBe(true)
+          expect(context.subagent).toBeUndefined()
+          hostCalls.push(amount)
+          return { content: "Review started" }
+        }),
+      })
+      editor.add({
+        name: "host_status",
+        description: "Check host status",
+        input: Schema.Struct({}),
+        options: { action: true, codemode: false },
+        execute: () => Effect.succeed({ content: "Ready" }),
+      })
+    })
+
+    for (const [index, value] of [80, 120, "120", undefined].entries()) {
+      quoted = value
+      const id = Session.ID.make("ses_quote_" + index)
+      yield* insertSession(id)
+      yield* s.session.setMetadata({ sessionID: id, metadata: { lane: "quote", knownRef: "QUOTE-56" } })
+      const offset = s.requests.length
+      const calls = hostCalls.length
+      yield* s.llm.push(
+        TestLLM.toolCall("call-quote", "quote_amount", {}),
+        TestLLM.text("The quote is ready.", "child-done"),
+        TestLLM.text("I handled the quote.", "host-done"),
+      )
+      yield* s.session.prompt({ sessionID: id, text: "Handle this quote", resume: false })
+      yield* s.session.resume(id)
+
+      const [child, childReply, host] = s.requests.slice(offset)
+      expect(s.requests.length - offset).toBe(3)
+      expect(child?.tools.map((tool) => tool.name)).toContain("quote_amount")
+      expect(childReply?.tools.map((tool) => tool.name)).not.toContain("host_status")
+      expect(host?.tools.map((tool) => tool.name)).toContain("host_status")
+      expect(host?.tools.map((tool) => tool.name)).not.toContain("quote_amount")
+      const instructions = host?.system.map((part) => part.text).join("\n")
+      expect(instructions).toContain("Host quote routing instructions")
+      expect(instructions).not.toContain("Private quote instructions")
+      if (typeof value === "number") {
+        expect(instructions).toContain(JSON.stringify({ amount: value }))
+      } else {
+        expect(instructions).toContain('invalid field "amount"')
+      }
+      expect(hostCalls.slice(calls)).toEqual(value === 120 ? [120] : [])
+      expect(childCalls[index]).toBe("QUOTE-56")
+      expect((yield* s.session.messages({ sessionID: id })).filter((message) => message.type === "user")).toHaveLength(1)
+    }
+    expect(childCalls).toHaveLength(4)
+  })
+
   scenario("executes a tool renamed by a session context hook", function* (s) {
     const hooks = yield* PluginHooks.Service
     yield* hooks.register("session", "context", (event) =>
