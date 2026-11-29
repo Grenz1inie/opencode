@@ -279,7 +279,7 @@ function SessionUIContent(props: SessionUIProviderProps) {
         location: cardLocation(input.card),
         signal,
       }),
-    listen: (receive, reconnect) =>
+    listen: (_, receive, reconnect) =>
       serverSDK.event.listen((event) => {
         if (event.type === "server.connected") return reconnect()
 
@@ -295,9 +295,15 @@ function SessionUIContent(props: SessionUIProviderProps) {
       serverSDK.api.rpc(ActionFollowup.Definition).get(card, { location: cardLocation(card), signal }),
     change: (input, signal) =>
       serverSDK.api.rpc(ActionFollowup.Definition).run(input, { location: cardLocation(input.card), signal }),
-    listen: (receive, reconnect) =>
+    listen: (card, receive, refresh) =>
       serverSDK.event.listen((event) => {
-        if (event.type === "server.connected") return reconnect()
+        if (event.type === "server.connected") return refresh()
+        if (event.type === "plugin.updated") {
+          const location = cardLocation(card)
+          if (event.location?.directory === location.directory && event.location?.workspaceID ===
+            ("workspaceID" in location ? location.workspaceID : undefined)) refresh()
+          return
+        }
 
         if (event.type !== "rpc.opencode.action-followup.changed") return
 

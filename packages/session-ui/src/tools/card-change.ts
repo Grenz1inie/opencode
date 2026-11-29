@@ -5,7 +5,7 @@ import { initial, presentation, transition, type Event, type Revision, type Stat
 export type CardChangeHost<R extends Revision, O> = {
   get: (input: ActionFollowup.Card, signal: AbortSignal) => Promise<R | null>
   change: (input: { card: ActionFollowup.Card; revision: string; operation: O }, signal: AbortSignal) => Promise<R | null>
-  listen: (receive: (event: { card: ActionFollowup.Card; result: R }) => void, reconnect: () => void) => VoidFunction
+  listen: (card: ActionFollowup.Card, receive: (event: { card: ActionFollowup.Card; result: R }) => void, refresh: () => void) => VoidFunction
 }
 
 type Target<R extends Revision, O> = { card: ActionFollowup.Card; host: CardChangeHost<R, O> }
@@ -54,7 +54,7 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
 
     if (!target) return
 
-    const stop = target.host.listen((event) => {
+    const stop = target.host.listen(target.card, (event) => {
       if (sameCard(event.card, target.card)) read(target)
     }, () => read(target))
 

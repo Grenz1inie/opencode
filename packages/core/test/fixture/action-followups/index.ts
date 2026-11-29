@@ -37,7 +37,11 @@ const Fixture = Rpc.define({
   methods: {
     trace: { input: Schema.toStandardSchemaV1(Schema.Null), output: Schema.toStandardSchemaV1(Schema.Array(Entry)) },
     rename: {
-      input: Schema.toStandardSchemaV1(Schema.Struct({ edit: Schema.NonEmptyString, retry: Schema.NonEmptyString })),
+      input: Schema.toStandardSchemaV1(Schema.Struct({
+        edit: Schema.NonEmptyString,
+        retry: Schema.NonEmptyString,
+        field: Schema.optionalKey(Schema.Literals(["visitDate", "depot"])),
+      })),
       output: Schema.toStandardSchemaV1(Schema.Null),
     },
   },
@@ -50,7 +54,7 @@ export default Plugin.define({
     const scope = yield* Scope.Scope
     const entries: Entry[] = []
     const firstFailure = new Set<string>()
-    const register = (labels: { edit: string; retry: string }) => {
+    const register = (labels: { edit: string; retry: string; field?: "visitDate" | "depot" }) => {
       const action = {
         name: actionName,
         description: "Schedule an inspection visit for the specified depot, reference and day.",
@@ -65,7 +69,13 @@ export default Plugin.define({
         },
         outputs: { receipt: { type: "receipt", is_displayable: true } },
         followups: {
-          "edit-visit-date": { kind: "edit", label: labels.edit, field: "visitDate" },
+          "edit-visit-date": {
+            kind: "edit",
+            label: labels.edit,
+            field: labels.field ?? "visitDate",
+            available: (input, { sessionMetadata }) =>
+              Effect.succeed(sessionMetadata?.closedVisit !== input.reference),
+          },
           "retry-visit": { kind: "retry", label: labels.retry },
         },
       } satisfies Definition
@@ -85,6 +95,9 @@ export default Plugin.define({
 
                 return yield* new Tool.Error({ message: "Fixture target fails on the first attempt." })
               }
+
+              if (input.visitDate === "2026-12-20")
+                return yield* Effect.die(new Error("Fixture target could not confirm the outcome."))
 
               return { receipt: { reference: input.reference, depot: input.depot, visitDate: input.visitDate } }
             }),

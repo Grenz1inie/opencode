@@ -42,6 +42,7 @@ type Compiled = {
   readonly collects: boolean
   readonly prepare: (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly validate: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
+  readonly encode: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
 }
 
@@ -63,7 +64,7 @@ const parseEditor = Schema.decodeUnknownResult(
 function collect(catalog: Catalog, name: string, input: InputField): Result.Result<Collector, Tool.Error> {
   if (standardType(input.type))
     return Result.succeed({
-      controls: [{ path: [name], field: controlField(name, input.type, input.title ?? name, true) }],
+      controls: [{ path: [name], field: controlField(name, input.type, input.title ?? name, input.is_required === true) }],
     })
   const registered = own(own(catalog.editors, input.type), channel)
   if (registered === undefined)
@@ -146,7 +147,8 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
 
     if (!first) return yield* diagnostic([name])
 
-    const accepted = yield* Deferred.make<Schema.Json>()
+    const valueSchema = Schema.Struct({ [name]: field.is_required ? codec : Schema.optionalKey(codec) })
+    const accepted = yield* Deferred.make<Schema.JsonObject>()
     const answer = yield* forms.ask({
       sessionID: context.sessionID,
       title,
@@ -159,8 +161,8 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
       validate: (reply) => {
         const draftWithEdits = controls.reduce((input, { path, field }) => write(input, path, own(reply, field.key)), draft)
 
-        return Schema.decodeUnknownEffect(codec)(own(draftWithEdits, name)).pipe(
-          Effect.mapError((error) => diagnostic([name, ...(paths(error.issue)[0] ?? [])]).message),
+        return Schema.decodeUnknownEffect(valueSchema)(draftWithEdits).pipe(
+          Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
           Effect.map((value) => Deferred.succeed(accepted, value).pipe(Effect.asVoid)),
         )
       },
@@ -168,7 +170,8 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
 
     if (answer.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
 
-    return { ...values, [name]: yield* Deferred.await(accepted) }
+    const edited = yield* Deferred.await(accepted)
+    return write(values, [name], own(edited, name))
   }))
 }
 
@@ -232,14 +235,19 @@ export function compile(
       ]),
     ),
   )
+  const publicKeys = new Set(entries.map(({ name }) => name))
+  const encode = (input: Schema.JsonObject) =>
+    Schema.encodeEffect(advertised)(Object.fromEntries(Object.entries(input).filter(([name]) => publicKeys.has(name)))).pipe(
+      Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? [])),
+    )
   if (!controls.length) {
-    const supplied = new Set(entries.map(({ name }) => name))
     return Result.succeed({
       schema: advertised,
       collects: false,
       validate,
+      encode,
       prepare: (input: Schema.JsonObject) =>
-        Effect.succeed(bind ? Object.fromEntries(Object.entries(input).filter(([name]) => supplied.has(name))) : input),
+        Effect.succeed(bind ? Object.fromEntries(Object.entries(input).filter(([name]) => publicKeys.has(name))) : input),
       ...(bind && { bind }),
     })
   }
@@ -312,7 +320,7 @@ export function compile(
     if (state.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
     return yield* Deferred.await(accepted)
   })
-  return Result.succeed({ schema, collects: true, prepare, validate, ...(bind && { bind }) })
+  return Result.succeed({ schema, collects: true, prepare, validate, encode, ...(bind && { bind }) })
 }
 
 const editableDraft = Effect.fnUntraced(function* (

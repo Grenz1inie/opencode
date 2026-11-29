@@ -21,9 +21,9 @@ const legacyView = Schema.decodeUnknownOption(FlightAction.View)
 const readFlightFailure = Schema.decodeUnknownOption(FlightAction.Input)
 
 const readFollowupError = Schema.decodeUnknownOption(Schema.Struct({
-  type: Schema.Literals(["Unavailable", "Conflict", "InvalidOperation", "Rejected"]),
-  message: Schema.NonEmptyString,
+  type: Schema.String,
 }))
+const errorCode = (cause: unknown) => Option.getOrUndefined(readFollowupError(cause))?.type
 
 type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
 
@@ -61,7 +61,9 @@ export function ActionResult(
     if (view || flightFailure()) return { host, card: { sessionID, messageID: props.messageID, callID: props.callID }, view }
   })
 
-  const change = createFlightChange(card, () => i18n.t("ui.flightAction.unavailable"))
+  const change = createFlightChange(card, (cause) => i18n.t(errorCode(cause) === "PermissionDenied"
+    ? "ui.actionOutput.followupPermission"
+    : "ui.flightAction.unavailable"))
 
   const followupCard = createMemo<FollowupCard | undefined>(() => {
     const host = data.actionFollowup
@@ -78,7 +80,14 @@ export function ActionResult(
   const followup = createCardChange<ActionFollowup.Result, string, FollowupCard>(
     followupCard,
     (_, result, operation) => result?.operations.some(({ id }) => id === operation) === true,
-    (cause) => Option.getOrUndefined(readFollowupError(cause))?.message ?? i18n.t("ui.actionOutput.followupUnavailable"),
+    (cause) => {
+      switch (errorCode(cause)) {
+        case "Conflict": return i18n.t("ui.actionOutput.followupConflict")
+        case "ConditionFailed": return i18n.t("ui.actionOutput.followupCondition")
+        case "PermissionDenied": return i18n.t("ui.actionOutput.followupPermission")
+        default: return i18n.t("ui.actionOutput.followupUnavailable")
+      }
+    },
   )
 
   const revision = createMemo(() => {
@@ -180,6 +189,9 @@ export function ActionResult(
       <Switch>
         <Match when={status() === "streaming" || status() === "running"}>
           <span role="status">{i18n.t("ui.actionOutput.pending")}</span>
+        </Match>
+        <Match when={status() === "unconfirmed"}>
+          <span role="status">{i18n.t("ui.actionOutput.followupUnconfirmed")}</span>
         </Match>
         <Match when={currentFailure()}>
           {(input) => (

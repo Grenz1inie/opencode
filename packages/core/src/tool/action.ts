@@ -86,7 +86,17 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       Effect.map((edit) => [field, edit] as const),
     ),
   ))
-  const source = Object.keys(operations).length ? JSON.stringify([host.owner, action, definition.target]) : undefined
+  const conditions = new Map(
+    Object.keys(operations).flatMap((id) => {
+      const condition = definition.followups?.[id]?.available
+      return condition === undefined ? [] : [[id, condition] as const]
+    }),
+  )
+  for (const [id, condition] of conditions)
+    if (typeof condition !== "function") return yield* new Tool.Error({ message: `Invalid condition at followups.${id}.available` })
+  const registration = Object.keys(operations).length
+    ? { source: JSON.stringify([host.owner, action, definition.target]), operations, conditions, encode: input.encode }
+    : undefined
   const targetFailure = () => new Tool.Error({
     message: `Action "${definition.name}" failed at target`,
     metadata: { actionDiagnostic: { stage: "actionResult", path: "target" } },
@@ -99,7 +109,10 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
   const requireAvailable = (context: Tool.RequestContext) =>
     available
       ? available(context).pipe(Effect.flatMap((allowed) =>
-          allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" is not currently available` }),
+          allowed ? Effect.void : new Tool.Error({
+            message: `Action "${definition.name}" is not currently available`,
+            metadata: { actionFollowupReason: "condition" },
+          }),
         ))
       : Effect.void
   const currentRequest = (request: Tool.RequestContext) => host.readSession({ sessionID: request.sessionID }).pipe(
@@ -115,7 +128,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       const values = yield* Effect.gen(function* () {
         if (!followup) return yield* input.prepare(rawInput, context)
 
-        const original = yield* input.validate(rawInput)
+        const original = yield* input.validate(followup.input)
 
         if (followup.operation.kind === "retry") return original
 
@@ -168,25 +181,22 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
             if (cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError)
               return Effect.die(cause)
 
-            return source ? Effect.fail(targetFailure()) : Effect.die(targetFailure())
+            return Effect.die(targetFailure())
           }),
         )
         const value = yield* Schema.decodeUnknownEffect(output)(raw).pipe(
           Effect.mapError(({ issue }) => invalidOutputs(outputIssuePath(output.ast, firstIssuePath(issue)))),
-          Effect.catchDefect(() => source ? Effect.fail(invalidOutputs("outputs")) : Effect.die(invalidOutputs("outputs"))),
+          Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
         )
         const projections = ActionOutput.project(definition.outputs, value)
         return { ...ActionOutput.result(projections, presentation.view, presentation.diagnostic), output: projections.model }
       })
 
-      if (!source) return yield* perform
-
-      const tracked = ActionFollowupRuntime.track(host.storage, source, context, targetInput, perform)
-
-      return yield* (followup ? tracked.pipe(Effect.uninterruptible) : tracked)
+      if (!registration) return yield* perform
+      return yield* ActionFollowupRuntime.track(host.storage, registration, context, targetInput, perform)
     })
 
-  if (source) ActionFollowupRuntime.attach(execute, { source, operations })
+  if (registration) ActionFollowupRuntime.attach(execute, registration)
 
   return {
     name: definition.name,
