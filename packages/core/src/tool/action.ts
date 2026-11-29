@@ -244,11 +244,9 @@ const compile = Effect.fnUntraced(function* (
           sessionID: context.sessionID,
           title: confirmation.title,
           metadata: {
-            kind: ActionConfirmation.kind,
+            ...ActionInput.formMetadata(definition.name, context),
             operation: ActionConfirmation.operation,
             message: confirmation.message,
-            action: definition.name,
-            tool: { messageID: context.messageID, id: context.id },
           },
           fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],
         }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
