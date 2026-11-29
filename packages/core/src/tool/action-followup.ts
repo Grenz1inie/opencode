@@ -146,7 +146,8 @@ export const Plugin = {
       if (
         !session ||
         session.location.directory !== ctx.location.directory ||
-        session.location.workspaceID !== ctx.location.workspaceID
+        session.location.workspaceID !== ctx.location.workspaceID ||
+        (session.revert && messageID >= session.revert.messageID)
       ) return
 
       const message = yield* sessions.message({ sessionID, messageID })
@@ -211,24 +212,35 @@ export const Plugin = {
 
     const eligible = (check: Effect.Effect<boolean, Tool.Error>) =>
       check.pipe(Effect.orElseSucceed(() => false), Effect.catchDefect(() => Effect.succeed(false)))
+    const readOperations = Effect.fn("ActionFollowup.readOperations")(function* (card: ActionFollowup.Card, original: CardSource) {
+      const source = yield* resolve(original)
+      if (!source) return []
+
+      const candidates = Object.entries(source.installed.operations).filter(([id, operation]) =>
+        operationAllowed(source.saved, id, operation),
+      )
+      if (!candidates.length) return []
+      const available = Effect.suspend(() => source.tool.available?.(source.request) ?? Effect.succeed(true))
+      const allowed = assertAccess(source, card).pipe(
+        Effect.andThen(available),
+        Effect.flatMap((allowed) => allowed ? source.installed.encode(source.saved.input).pipe(Effect.as(true)) : Effect.succeed(false)),
+      )
+      if (!(yield* eligible(allowed))) return []
+
+      const operations = yield* Effect.filter(candidates, ([id]) => eligible(assertCondition(source, id).pipe(Effect.as(true))))
+      return operations.map(([id, { label }]) => ({ id, label }))
+    })
     const readResult = Effect.fn("ActionFollowup.readResult")(function* (card: ActionFollowup.Card, original: CardSource) {
       const saved = original.saved
       if (saved.status === "running")
         return visible(active.has(key(card)) ? saved : { ...saved, status: "unconfirmed" }, [])
       if (saved.status === "unconfirmed") return visible(saved, [])
 
-      const source = yield* resolve(original)
-      if (!source) return visible(saved, [])
-
-      const available = Effect.suspend(() => source.tool.available?.(source.request) ?? Effect.succeed(true))
-      if (!(yield* eligible(assertAccess(source, card).pipe(Effect.andThen(available))))) return visible(saved, [])
-
-      const operations = yield* Effect.filter(Object.entries(source.installed.operations), ([id, operation]) =>
-        operationAllowed(saved, id, operation)
-          ? eligible(assertCondition(source, id).pipe(Effect.as(true)))
-          : Effect.succeed(false),
+      // Return the saved card within the client's read deadline even if a plugin condition stalls.
+      const operations = yield* readOperations(card, original).pipe(
+        Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed([]) }),
       )
-      return visible(saved, operations.map(([id, { label }]) => ({ id, label })))
+      return visible(saved, operations)
     })
 
     const publish = (card: ActionFollowup.Card, result: ActionFollowup.Result): Effect.Effect<void> =>
@@ -315,9 +327,9 @@ export const Plugin = {
                 return yield* Effect.fail(call.error("Rejected", "The Action result could not be saved.", null))
               }
 
-              const result = yield* readResult(card, latest)
-              yield* publish(card, result)
-              return result
+              // Notify other clients of the saved revision before asking plugins for current operations.
+              yield* publish(card, visible(latest.saved, []))
+              return yield* readResult(card, latest)
             }),
           (claimed) => Effect.sync(() => {
             if (claimed) active.delete(address)

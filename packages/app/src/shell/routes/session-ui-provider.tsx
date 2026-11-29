@@ -276,7 +276,10 @@ function SessionUIContent(props: SessionUIProviderProps) {
       case "session.agent.selected":
       case "session.metadata.updated":
       case "session.permissions":
+      case "session.revert.staged":
+      case "session.revert.cleared":
         return event.data.sessionID === card.sessionID
+      case "agent.updated":
       case "config.updated":
       case "plugin.updated": {
         const location = cardLocation(card)
