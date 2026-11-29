@@ -2,6 +2,7 @@ export * as ActionInput from "./action-input.js"
 
 import { LightningEditor } from "@opencode/flight-action"
 import type { ActionContext, Catalog, Definition, InputField, StandardInputType } from "@opencode/plugin/action"
+import { Option } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { isRecord } from "@opencode/util/record"
 import type { StandardSchemaV1 } from "@standard-schema/spec"
@@ -22,7 +23,7 @@ const standardType = (name: string): name is StandardInputType => Object.hasOwn(
 const own = <T>(value: Readonly<Record<string, T>> | undefined, key: string) =>
   value && Object.hasOwn(value, key) ? value[key] : undefined
 
-type ControlField = Extract<Form.Field, { type: "string" | "boolean" | "number" | "integer" }>
+type ControlField = Exclude<Form.Field, { type: "external" }>
 type Control = { readonly path: readonly string[]; readonly field: ControlField }
 type Collector = {
   readonly controls: readonly Control[]
@@ -46,17 +47,31 @@ type Compiled = {
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
 }
 
+const fieldLayout = {
+  path: Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[^.]+$/))),
+  title: Schema.NonEmptyString,
+  required: Schema.optionalKey(Schema.Boolean),
+}
+
+const choiceOption = Option.mapFields((fields) => ({
+  ...fields,
+  value: Schema.NonEmptyString,
+  label: Schema.NonEmptyString,
+}))
+
 const parseEditor = Schema.decodeUnknownResult(
   Schema.Struct({
     definition: Schema.NonEmptyString,
     title: Schema.NonEmptyString,
     fields: Schema.NonEmptyArray(
-      Schema.Struct({
-        path: Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^[^.]+$/))),
-        type: Schema.Literals(Object.keys(standardTypes).filter(standardType)),
-        title: Schema.NonEmptyString,
-        required: Schema.optionalKey(Schema.Boolean),
-      }),
+      Schema.Union([
+        Schema.Struct({ ...fieldLayout, type: Schema.Literals(Object.keys(standardTypes).filter(standardType)) }),
+        Schema.Struct({
+          ...fieldLayout,
+          type: Schema.Literals(["select", "multiselect"]),
+          options: Schema.NonEmptyArray(choiceOption),
+        }),
+      ]),
     ),
   }),
 )
@@ -78,12 +93,26 @@ function collect(catalog: Catalog, name: string, input: InputField): Result.Resu
       new Tool.Error({ message: `Invalid Editor for "${input.type}" at inputs.${name}: ${parsed.failure.message}` }),
     )
   const { definition, title, fields } = parsed.success
+  const duplicate = fields.find((field) =>
+    "options" in field && new Set(field.options.map((option) => option.value)).size !== field.options.length,
+  )
+  if (duplicate)
+    return Result.fail(new Tool.Error({
+      message: `Duplicate Editor option value at inputs.${[name, ...duplicate.path].join(".")}`,
+    }))
+
   return Result.succeed({
     editor: { channel, definition, title },
-    controls: fields.map(({ path, type, title, required }) => ({
-      path: [name, ...path],
-      field: controlField([name, ...path].join("."), type, title, required === true),
-    })),
+    controls: fields.map((field) => {
+      const path = [name, ...field.path]
+      const key = path.join(".")
+      const required = field.required === true
+      if ("options" in field) {
+        const type = field.type === "select" ? "string" : "multiselect"
+        return { path, field: { key, type, title: field.title, required, options: field.options } }
+      }
+      return { path, field: controlField(key, field.type, field.title, required) }
+    }),
   })
 }
 
@@ -94,13 +123,29 @@ function controlField(key: string, type: StandardInputType, title: string, requi
   return LightningEditor.standardField(key, type, title, required)
 }
 
+const stringArray = Schema.is(Schema.Array(Schema.String))
+
+function acceptsChoice(field: ControlField, value: Schema.Json | undefined) {
+  if (field.type !== "multiselect" && !(field.type === "string" && field.options)) return true
+  if (value === undefined) return !field.required
+  if (typeof value !== "string" && (!stringArray(value) || new Set(value).size !== value.length)) return false
+  return Form.validateAnswer([field], { [field.key]: value }) === undefined
+}
+
 function prefill(field: ControlField, value: Schema.Json | undefined): ControlField {
   if (field.type === "boolean") return typeof value === "boolean" ? { ...field, default: value } : field
   if (field.type === "number" || field.type === "integer") {
     const valid = field.type === "number" ? Number.isFinite(value) : Number.isInteger(value)
     return typeof value === "number" && valid ? { ...field, default: value } : field
   }
-  if (typeof value !== "string") return field
+  if (field.type === "multiselect") {
+    if (!Array.isArray(value)) return field
+    const selected = value.filter((item): item is string =>
+      typeof item === "string" && field.options.some((option) => option.value === item),
+    )
+    return { ...field, default: [...new Set(selected)] }
+  }
+  if (typeof value !== "string" || !acceptsChoice(field, value)) return field
   if (field.format === "date" && !Schema.is(LightningEditor.CalendarDate)(value)) return field
   if (field.pattern && !Schema.is(LightningEditor.NonblankText)(value)) return field
   return { ...field, default: value }
@@ -114,6 +159,20 @@ const paths = (issue: SchemaIssue.Issue) =>
   )
 const diagnostic = (path: readonly PropertyKey[]) =>
   new Tool.Error({ message: `Invalid Action input: ${path.map(String).join(".") || "input"}` })
+
+function applyAnswers(
+  draft: Schema.JsonObject,
+  controls: readonly Control[],
+  answer: Form.Answer,
+): Effect.Effect<Schema.JsonObject, string> {
+  const invalid = controls.find(({ field }) => !acceptsChoice(field, own(answer, field.key)))
+  if (invalid) return Effect.fail(diagnostic(invalid.path).message)
+  return Effect.succeed(controls.reduce(
+    (input, { field, path }) =>
+      write(input, path, own(answer, field.key) ?? (field.type === "multiselect" ? [] : undefined)),
+    draft,
+  ))
+}
 
 function inputCodec(catalog: Catalog, name: string) {
   const declared = own(catalog.types, name)
@@ -158,14 +217,13 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
         action: definition.name,
         ...(collection.success.editor && { editor: collection.success.editor }),
       },
-      validate: (reply) => {
-        const draftWithEdits = controls.reduce((input, { path, field }) => write(input, path, own(reply, field.key)), draft)
-
-        return Schema.decodeUnknownEffect(valueSchema)(draftWithEdits).pipe(
-          Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
+      validate: (reply) =>
+        applyAnswers(draft, controls, reply).pipe(
+          Effect.flatMap((input) => Schema.decodeUnknownEffect(valueSchema)(input).pipe(
+            Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
+          )),
           Effect.map((value) => Deferred.succeed(accepted, value).pipe(Effect.asVoid)),
-        )
-      },
+        ),
     }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
 
     if (answer.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
@@ -266,7 +324,8 @@ export function compile(
       if (value === undefined && !required) continue
       const decoded =
         value === undefined ? undefined : yield* Schema.decodeUnknownEffect(codec)(value).pipe(Effect.result)
-      if (decoded && Result.isSuccess(decoded)) {
+      if (decoded && Result.isSuccess(decoded) &&
+          (!collection || collection.controls.every(({ field, path }) => acceptsChoice(field, read(value, path.slice(1)))))) {
         known.push([name, decoded.success])
         continue
       }
@@ -309,10 +368,10 @@ export function compile(
           tool: { messageID: context.messageID, id: context.id },
         },
         validate: (answer) =>
-          decodeEdits(
-            edits.reduce((input, { path, field }) => write(input, path, own(answer, field.key)), drafts),
-          ).pipe(
-            Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
+          applyAnswers(drafts, edits, answer).pipe(
+            Effect.flatMap((input) => decodeEdits(input).pipe(
+              Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
+            )),
             Effect.map((values) => Deferred.succeed(accepted, { ...knownValues, ...values }).pipe(Effect.asVoid)),
           ),
       })
@@ -332,7 +391,11 @@ const editableDraft = Effect.fnUntraced(function* (
   let draft = record(value)
   const decode = Schema.decodeUnknownEffect(codec)
   const covered = (path: readonly PropertyKey[]) =>
-    controls.some((control) => path.every((segment, index) => segment === control.path[index + 1]))
+    controls.some((control) =>
+      path.every((segment, index) => segment === control.path[index + 1]) ||
+      (control.field.type === "multiselect" &&
+        control.path.slice(1).every((segment, index) => segment === path[index])),
+    )
 
   while (true) {
     const checked = yield* decode(draft, { errors: "all" }).pipe(Effect.result)
