@@ -1,4 +1,4 @@
-import type { Widget } from "@opencode/flight-action"
+import type { Widget } from "@opencode/action-ui"
 import { resolveExternalURL } from "@opencode/util/external-url"
 import { Option, Schema } from "effect"
 

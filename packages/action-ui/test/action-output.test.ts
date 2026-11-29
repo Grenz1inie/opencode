@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { ActionOutput } from "../src/action-output.js"
+import { ActionOutput } from "@opencode/action-ui"
 
 test("projects entire declared outputs independently, with model-only defaults", () => {
   const both = { city: "BOTH_4A" }

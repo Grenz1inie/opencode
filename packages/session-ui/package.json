@@ -75,6 +75,7 @@
     "@kitlangton/solid-motion": "0.2.2",
     "@kobalte/core": "catalog:",
     "@opencode/client": "workspace:*",
+    "@opencode/action-ui": "workspace:*",
     "@opencode/flight-action": "workspace:*",
     "@opencode/patchmark": "workspace:*",
     "@opencode/schema": "workspace:*",

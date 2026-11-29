@@ -1,4 +1,5 @@
-import { ActionOutput, FlightAction } from "@opencode/flight-action"
+import { ActionOutput } from "@opencode/action-ui"
+import { FlightAction } from "@opencode/flight-action"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"

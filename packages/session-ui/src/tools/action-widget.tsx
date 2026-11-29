@@ -1,4 +1,5 @@
-import { ActionOutput, CustomerReviews, FlightAction, Widget } from "@opencode/flight-action"
+import { ActionOutput, Widget } from "@opencode/action-ui"
+import { CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { Badge } from "@opencode/ui/badge"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Icon } from "@opencode/ui/icon"

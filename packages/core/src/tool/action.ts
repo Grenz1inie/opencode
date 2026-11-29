@@ -1,6 +1,6 @@
 export * as ActionTool from "./action.js"
 
-import { ActionOutput, Widget } from "@opencode/flight-action"
+import { ActionOutput, Widget } from "@opencode/action-ui"
 import { McpTarget, type Catalog, type Definition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"

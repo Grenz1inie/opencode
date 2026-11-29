@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { CustomerReviews, Widget } from "../src/flight-action.js"
+import { Widget } from "@opencode/action-ui"
 
 test("preserves exact binding values and scopes repeated rows", () => {
   const items = [{ name: "Ada", rating: 5 }, { name: "Lin", rating: 4 }]
@@ -99,18 +99,6 @@ test("only true shows a conditional and errors identify resource and node", () =
     .toThrow("bad · $.attributes.text")
   expect(() => Widget.render("bad", { definition: "tile/text", attributes: { text: "{!$review.name}" } }, {}))
     .toThrow("bad · $.attributes.text: Unknown binding scope")
-})
-
-test("registers the original review shapes and diagnoses invalid output bindings", () => {
-  const reviews = CustomerReviews.sample(false)
-  const view = CustomerReviews.bind({ reviews })
-  expect(view.path).toBeUndefined()
-  expect(view.view?.attributes.items).toEqual(reviews.items)
-  expect(CustomerReviews.bind({ reviews: { ...reviews, items: [{ ...reviews.items[0], rating: "5" }] } })).toEqual({
-    rejectedOutput: "reviews",
-    path: "$.outputs.reviews.items.0.rating",
-  })
-  expect(CustomerReviews.bind({ reviews: { averageRating: 4.5, items: [] } }).path).toBe("$.outputs.reviews.reviewCount")
 })
 
 test("locates an invalid rendered component attribute without exposing its value", () => {

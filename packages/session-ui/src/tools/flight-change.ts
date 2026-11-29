@@ -1,4 +1,5 @@
-import { FlightAction, type Widget } from "@opencode/flight-action"
+import type { Widget } from "@opencode/action-ui"
+import { FlightAction } from "@opencode/flight-action"
 import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import type { FlightRescheduleHost } from "../context"
 import { createCardChange } from "./card-change"

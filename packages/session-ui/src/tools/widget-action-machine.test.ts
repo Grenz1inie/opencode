@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Widget } from "@opencode/flight-action"
+import { Widget } from "@opencode/action-ui"
 import { createRoot } from "solid-js"
 import { createWidgetActionHost } from "./widget-action-host"
 import { initialWidgetAction, transitionWidgetAction, widgetActionView } from "./widget-action-machine"

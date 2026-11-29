@@ -1,7 +1,7 @@
 export * as CaseAction from "./case-action.js"
 
 import { Schema } from "effect"
-import { ActionOutput } from "./action-output.js"
+import { ActionOutput } from "@opencode/action-ui"
 import { LightningEditor } from "./lightning-editor.js"
 import schema from "./resources/recipes/lightningTypes/caseInput/schema.json" with { type: "json" }
 import editor from "./resources/recipes/lightningTypes/caseInput/lightningDesktopGenAi/editor.json" with { type: "json" }
