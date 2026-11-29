@@ -3,19 +3,24 @@ export * as ActionTool from "./action.js"
 import { ActionOutput, Widget } from "@opencode/flight-action"
 import type { Catalog, Definition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
 import { Effect, Exit, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
 import { Form } from "../form.js"
+import type { KV } from "../kv.js"
 import { Permission } from "../permission.js"
+import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionInput } from "./action-input.js"
 import { normalizedName } from "./runtime.js"
 
 type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly enabled: Effect.Effect<boolean>
   readonly forms: Form.Interface
+  readonly owner: string
+  readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
   readonly readSession: Context["session"]["get"]
 }
@@ -72,6 +77,26 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
   )
   const presentation = resolveView(catalog, definition)
   const action = normalizedName(definition)
+  const operations = yield* Schema.decodeUnknownEffect(ActionFollowup.Operations)(definition.followups ?? {}).pipe(
+    Effect.mapError((error) => new Tool.Error({ message: `Invalid follow-up operations for "${definition.name}": ${error.message}` })),
+  )
+  const editFields = new Set(Object.values(operations).flatMap((operation) => operation.kind === "edit" ? [operation.field] : []))
+  const edits = new Map(yield* Effect.forEach(editFields, (field) =>
+    Effect.fromResult(ActionInput.compileEdit(catalog, definition, field, host.forms)).pipe(
+      Effect.map((edit) => [field, edit] as const),
+    ),
+  ))
+  const conditions = new Map(
+    Object.keys(operations).flatMap((id) => {
+      const condition = definition.followups?.[id]?.available
+      return condition === undefined ? [] : [[id, condition] as const]
+    }),
+  )
+  for (const [id, condition] of conditions)
+    if (typeof condition !== "function") return yield* new Tool.Error({ message: `Invalid condition at followups.${id}.available` })
+  const registration = Object.keys(operations).length
+    ? { source: JSON.stringify([host.owner, action, definition.target]), operations, conditions, encode: input.encode }
+    : undefined
   const targetFailure = () => new Tool.Error({
     message: `Action "${definition.name}" failed at target`,
     metadata: { actionDiagnostic: { stage: "actionResult", path: "target" } },
@@ -84,13 +109,94 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
   const requireAvailable = (context: Tool.RequestContext) =>
     available
       ? available(context).pipe(Effect.flatMap((allowed) =>
-          allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" is not currently available` }),
+          allowed ? Effect.void : new Tool.Error({
+            message: `Action "${definition.name}" is not currently available`,
+            metadata: { actionFollowupReason: "condition" },
+          }),
         ))
       : Effect.void
   const currentRequest = (request: Tool.RequestContext) => host.readSession({ sessionID: request.sessionID }).pipe(
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
+
+  const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
+    Effect.gen(function* () {
+      const request = { sessionID: context.sessionID, agent: context.agent }
+      const followup = ActionFollowupRuntime.attempt(context)
+      if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+      const values = yield* Effect.gen(function* () {
+        if (!followup) return yield* input.prepare(rawInput, context)
+
+        const original = yield* input.validate(followup.input)
+
+        if (followup.operation.kind === "retry") return original
+
+        const edit = edits.get(followup.operation.field)
+
+        if (!edit) return yield* new Tool.Error({ message: "The Action input is no longer editable." })
+
+        return yield* edit(original, context, followup.operation.label)
+      })
+      if (available && (input.collects || followup)) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+      if (confirmation) {
+        const state = yield* host.forms.ask({
+          sessionID: context.sessionID,
+          title: confirmation.title,
+          metadata: {
+            kind: ActionConfirmation.kind,
+            operation: ActionConfirmation.operation,
+            message: confirmation.message,
+            action: definition.name,
+            tool: { messageID: context.messageID, id: context.id },
+          },
+          fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],
+        }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
+        if (state.status !== "answered" || state.answer[ActionConfirmation.field] !== true)
+          return yield* Effect.die(new Form.CancelledError({ action: `confirmation for "${definition.name}"` }))
+      }
+      if (available && confirmation) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
+      const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
+      const permission = { action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }
+      yield* host.permission.assert(permission)
+      if (followup) yield* followup.check
+      const current = available || (input.bind && !followup) ? yield* currentRequest(request) : request
+      yield* requireAvailable(current)
+      const bound = input.bind && !followup ? yield* input.bind(current) : undefined
+      // A decision made in an open permission prompt cannot override a subsequent deny rule.
+      yield* host.assertNotDenied(permission).pipe(
+        Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
+      )
+
+      const targetContext: Tool.Context = {
+        ...context,
+        // Progress can survive in failed tool parts. Publish the running state without target data.
+        progress: () => context.progress({ actionOutput: { outputs: {} } }),
+      }
+      const targetInput = bound ? { ...values, ...bound } : values
+      const perform = Effect.gen(function* () {
+        const raw = yield* Effect.suspend(() => target(targetInput, targetContext)).pipe(
+          Effect.mapError(targetFailure),
+          Effect.catchDefect((cause) => {
+            if (cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError)
+              return Effect.die(cause)
+
+            return Effect.die(targetFailure())
+          }),
+        )
+        const value = yield* Schema.decodeUnknownEffect(output)(raw).pipe(
+          Effect.mapError(({ issue }) => invalidOutputs(outputIssuePath(output.ast, firstIssuePath(issue)))),
+          Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
+        )
+        const projections = ActionOutput.project(definition.outputs, value)
+        return { ...ActionOutput.result(projections, presentation.view, presentation.diagnostic), output: projections.model }
+      })
+
+      if (!registration) return yield* perform
+      return yield* ActionFollowupRuntime.track(host.storage, registration, context, targetInput, perform)
+    })
+
+  if (registration) ActionFollowupRuntime.attach(execute, registration)
 
   return {
     name: definition.name,
@@ -101,59 +207,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
     options: { codemode: false },
     input: input.schema,
     output: modelOutput,
-    execute: (rawInput: Schema.JsonObject, context: Tool.Context) =>
-      Effect.gen(function* () {
-        const request = { sessionID: context.sessionID, agent: context.agent }
-        if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
-        const values = yield* input.prepare(rawInput, context)
-        if (available && input.collects) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
-        if (confirmation) {
-          const state = yield* host.forms.ask({
-            sessionID: context.sessionID,
-            title: confirmation.title,
-            metadata: {
-              kind: ActionConfirmation.kind,
-              operation: ActionConfirmation.operation,
-              message: confirmation.message,
-              action: definition.name,
-              tool: { messageID: context.messageID, id: context.id },
-            },
-            fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],
-          }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
-          if (state.status !== "answered" || state.answer[ActionConfirmation.field] !== true)
-            return yield* Effect.die(new Form.CancelledError({ action: `confirmation for "${definition.name}"` }))
-        }
-        if (available && confirmation) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
-        const permission = { action, resources: ["*"], save: ["*"], ...Permission.invocation(context) }
-        yield* host.permission.assert(permission)
-        const current = available || input.bind ? yield* currentRequest(request) : request
-        yield* requireAvailable(current)
-        const bound = input.bind ? yield* input.bind(current) : undefined
-        // A decision made in an open permission prompt cannot override a subsequent deny rule.
-        yield* host.assertNotDenied(permission).pipe(
-          Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
-        )
-
-        const targetContext: Tool.Context = {
-          ...context,
-          // Progress can survive in failed tool parts. Publish the running state without target data.
-          progress: () => context.progress({ actionOutput: { outputs: {} } }),
-        }
-        const raw = yield* Effect.suspend(() => target(bound ? { ...values, ...bound } : values, targetContext)).pipe(
-          Effect.mapError(targetFailure),
-          Effect.catchDefect((cause) =>
-            Effect.die(
-              cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError ? cause : targetFailure(),
-            ),
-          ),
-        )
-        const value = yield* Schema.decodeUnknownEffect(output)(raw).pipe(
-          Effect.mapError(({ issue }) => invalidOutputs(outputIssuePath(output.ast, firstIssuePath(issue)))),
-          Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
-        )
-        const projections = ActionOutput.project(definition.outputs, value)
-        return { ...ActionOutput.result(projections, presentation.view, presentation.diagnostic), output: projections.model }
-      }),
+    execute,
   }
 })
 

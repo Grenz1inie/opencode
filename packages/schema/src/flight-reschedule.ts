@@ -33,13 +33,17 @@ export const Changed = Schema.Struct({ card: Card, result: Result })
 export type Changed = typeof Changed.Type
 
 const response = Schema.toStandardSchemaV1(Schema.NullOr(Result))
-const errors = { Unavailable: Schema.toStandardSchemaV1(Schema.Null) }
+const error = Schema.toStandardSchemaV1(Schema.Null)
 
 export const Definition = Rpc.define({
   id: "opencode.flight-reschedule",
   methods: {
-    get: { input: Schema.toStandardSchemaV1(Card), output: response, errors },
-    change: { input: Schema.toStandardSchemaV1(Change), output: response, errors },
+    get: { input: Schema.toStandardSchemaV1(Card), output: response, errors: { Unavailable: error } },
+    change: {
+      input: Schema.toStandardSchemaV1(Change),
+      output: response,
+      errors: { Unavailable: error, PermissionDenied: error },
+    },
   },
   events: {
     changed: { schema: Schema.toStandardSchemaV1(Changed) },

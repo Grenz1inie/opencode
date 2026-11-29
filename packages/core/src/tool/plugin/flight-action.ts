@@ -7,13 +7,13 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionID } from "@opencode/schema/session-id"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { Effect, Option, Schema } from "effect"
-import { Tool } from "@opencode/schema/tool"
 import { Form } from "../../form.js"
 import { Config } from "../../config.js"
 import { ConfigEntryObserver } from "../../config/plugin/entry-observer.js"
 import { Flag } from "../../flag.js"
 import { Permission } from "../../permission.js"
 import { Session } from "../../session.js"
+import { Tool } from "../../tool.js"
 
 const readSessionID = Schema.decodeUnknownOption(SessionID)
 const readMessageID = Schema.decodeUnknownOption(SessionMessage.ID)
@@ -54,6 +54,7 @@ export const Plugin = {
     const permission = yield* Permission.Service
     const forms = yield* Form.Service
     const sessions = yield* Session.Service
+    const tools = yield* Tool.Service
     const name = FlightAction.definition.name
     const enabled = () => flags.resolve(loaded.entries).flight_action.enabled
 
@@ -65,12 +66,25 @@ export const Plugin = {
       callID: string,
       attempt: FlightAction.Attempt = "search",
     ) {
-      yield* Effect.logDebug("Flight search target invoked", { callID, ...input, attempt })
+      yield* Effect.logDebug("Flight search target invoked", { callID, target: FlightAction.definition.target, ...input, attempt })
       return yield* Effect.try({
         try: () => FlightAction.run(input, { attempt }),
         catch: (error) => new ToolFailure({ message: "Flight search failed", error, metadata: { flightFailure: input } }),
       })
     })
+
+    const search = Effect.fnUntraced(function* (input: unknown, context: Tool.Context) {
+      const query = yield* readFlightInput(input).pipe(
+        Effect.mapError((error) => new ToolFailure({ message: "Invalid flight search input", error })),
+      )
+      yield* permit(Permission.invocation(context)).pipe(
+        Effect.mapError((error) => new ToolFailure({ message: "Permission denied: find_flights", error })),
+      )
+      return (yield* execute(query, context.id)).tool
+    })
+    const registeredSearch = () => tools.list().pipe(
+      Effect.map((registered) => registered.some((tool) => tool.id === name && tool.execute === search)),
+    )
 
     const askDate = Effect.fn("FlightActionTool.askDate")(function* (
       sessionID: SessionID,
@@ -78,7 +92,7 @@ export const Plugin = {
     ) {
       const answer = yield* forms.ask({
         sessionID,
-        title: "Change flight date",
+        title: FlightAction.followups[FlightAction.changeDate.node].label,
         metadata: {
           kind: "action",
           operation: "reschedule",
@@ -98,21 +112,25 @@ export const Plugin = {
     const read = Effect.fn("FlightActionTool.readRevision")(function* (key: string) {
       return Option.getOrNull(readRevision(yield* ctx.storage.get(key)))
     })
-    const ownsSession = Effect.fnUntraced(function* (sessionID: SessionID) {
+    const ownedSession = Effect.fnUntraced(function* (sessionID: SessionID) {
       const session = yield* sessions.get(sessionID).pipe(Effect.option)
-      if (Option.isNone(session)) return false
+      if (Option.isNone(session)) return
 
       const location = session.value.location
-      return location.directory === ctx.location.directory && location.workspaceID === ctx.location.workspaceID
+      if (location.directory === ctx.location.directory && location.workspaceID === ctx.location.workspaceID)
+        return session.value
     })
 
     const original = Effect.fn("FlightActionTool.originalCard")(function* (card: FlightReschedule.Card) {
       const sessionID = Option.getOrUndefined(readSessionID(card.sessionID))
       const messageID = Option.getOrUndefined(readMessageID(card.messageID))
-      if (!sessionID || !messageID || !(yield* ownsSession(sessionID))) return
+      if (!sessionID || !messageID) return
+      const session = yield* ownedSession(sessionID)
+      if (!session) return
 
       const message = yield* sessions.message({ sessionID, messageID })
       if (message?.type !== "assistant") return
+      const agent = session.agent ?? message.agent
 
       const tool = message.content.find(
         (part) => part.type === "tool" && part.id === card.callID && part.name === name,
@@ -121,7 +139,7 @@ export const Plugin = {
 
       if (tool.state.status === "error") {
         const failure = Option.getOrUndefined(readFailure(tool.state.metadata?.flightFailure))
-        if (failure) return { sessionID, agent: message.agent, failure }
+        if (failure) return { sessionID, agent, failure }
         return
       }
       if (tool.state.status !== "completed") return
@@ -130,7 +148,7 @@ export const Plugin = {
       const view = outputs && FlightAction.bind(outputs).view
       if (!view) return
 
-      return { sessionID, agent: message.agent, view }
+      return { sessionID, agent, view }
     })
 
     const publish = (card: FlightReschedule.Card, result: FlightReschedule.Result): Effect.Effect<void> =>
@@ -156,8 +174,8 @@ export const Plugin = {
           }),
           (claimed) =>
             Effect.gen(function* () {
-              if (!claimed || !enabled())
-                return yield* Effect.fail(call.error("Unavailable", "This action is unavailable.", null))
+              if (!claimed || !enabled() || !(yield* registeredSearch()))
+                return yield* Effect.fail(call.error("Unavailable", "The registered flight action is unavailable.", null))
               const source = yield* original(card)
               if (!source)
                 return yield* Effect.fail(call.error("Unavailable", "This flight result is unavailable.", null))
@@ -165,36 +183,64 @@ export const Plugin = {
               const key = cardKey(card)
               const previous = yield* read(key)
               const view = previous ? FlightAction.bind(previous.outputs).view : source.view
+              const registered = FlightAction.followup(operation)
               const request = view && FlightAction.reschedule(view, operation)
               const failed = previous ? Option.getOrUndefined(readFailure(previous.failure)) : source.failure
-              const retry = FlightAction.isRetry(operation) ? failed : undefined
-              if (revision !== (previous?.revision ?? card.callID) || (!request && !retry))
+              const retry = registered?.kind === "retry" ? failed : undefined
+              if (!registered || revision !== (previous?.revision ?? card.callID) || (!request && !retry))
                 return yield* Effect.fail(
                   call.error("Unavailable", "This action is unavailable for the current flight result.", null),
                 )
 
+              const access = {
+                sessionID: source.sessionID,
+                agent: source.agent,
+                source: { type: "tool" as const, messageID: card.messageID, id: card.callID },
+              }
+              const checkAccess = (agent: typeof source.agent) =>
+                permission.assertNotDenied({ ...access, agent, action: name, resources: ["*"], save: ["*"] }).pipe(
+                  Effect.mapError((error) => error instanceof Permission.BlockedError
+                    ? call.error("PermissionDenied", error.message, null)
+                    : call.error("Unavailable", "This flight result is unavailable.", null)),
+                )
+              yield* checkAccess(source.agent)
+
               const input = retry ?? (request && (yield* askDate(source.sessionID, request)))
               if (!input) return null
 
-              const attempt = retry ? "retry" : "reschedule"
-              const permitted = yield* permit({
-                sessionID: source.sessionID,
-                agent: source.agent,
-                source: { type: "tool", messageID: card.messageID, id: card.callID },
+              const changed = yield* original(card)
+              if (!changed || !enabled() || !(yield* registeredSearch()))
+                return yield* Effect.fail(call.error("Unavailable", "The registered flight action is unavailable.", null))
+              yield* checkAccess(changed.agent)
+              if (changed.agent !== source.agent)
+                return yield* Effect.fail(call.error("Unavailable", "The active session agent changed.", null))
+
+              const attempt = registered.attempt
+              yield* permit({
+                ...access,
                 metadata: { operation: attempt, input },
               }).pipe(
-                Effect.as(true),
                 Effect.catchTags({
-                  "Permission.BlockedError": () => Effect.succeed(false),
-                  "Permission.CorrectedError": () => Effect.succeed(false),
+                  "Permission.BlockedError": (error) => Effect.fail(call.error("PermissionDenied", error.message, null)),
+                  "Permission.CorrectedError": () =>
+                    Effect.fail(call.error("PermissionDenied", "Permission to change the flight result was declined.", null)),
                   "Session.NotFoundError": () =>
                     Effect.fail(call.error("Unavailable", "This flight result is unavailable.", null)),
                 }),
-                Effect.catchDefect((cause) =>
-                  cause instanceof Permission.DeclinedError ? Effect.succeed(false) : Effect.die(cause),
-                ),
+                Effect.catchDefect((cause) => cause instanceof Permission.DeclinedError
+                  ? Effect.fail(call.error("PermissionDenied", "Permission to change the flight result was declined.", null))
+                  : Effect.die(cause)),
               )
-              if (!permitted) return null
+
+              const current = yield* original(card)
+              const latest = yield* read(key)
+
+              if (!enabled() || !current || revision !== (latest?.revision ?? card.callID) || !(yield* registeredSearch()))
+                return yield* Effect.fail(call.error("Unavailable", "This action is unavailable for the current flight result.", null))
+
+              yield* checkAccess(current.agent)
+              if (current.agent !== source.agent)
+                return yield* Effect.fail(call.error("Unavailable", "The active session agent changed.", null))
 
               const callID = crypto.randomUUID()
               return yield* Effect.gen(function* () {
@@ -225,16 +271,7 @@ export const Plugin = {
           description:
             "Find simulated flights. Call this tool with the cities and date the user supplied. Omit unknown fields so the tool can show a form. Do not guess a missing travel date or ask for it in chat. A failed search can be retried from its result card.",
           input: flightQuery,
-          execute: (input, context) =>
-            Effect.gen(function* () {
-              const query = yield* readFlightInput(input).pipe(
-                Effect.mapError((error) => new ToolFailure({ message: "Invalid flight search input", error })),
-              )
-              yield* permit(Permission.invocation(context)).pipe(
-                Effect.mapError((error) => new ToolFailure({ message: "Permission denied: find_flights", error })),
-              )
-              return (yield* execute(query, context.id)).tool
-            }),
+          execute: search,
         })
         editor.add({
           name: "read_flight_result",
@@ -248,7 +285,7 @@ export const Plugin = {
                 Effect.mapError((error) => new ToolFailure({ message: "Permission denied: read_flight_result", error })),
               )
 
-              if (!(yield* ownsSession(context.sessionID)))
+              if (!(yield* ownedSession(context.sessionID)))
                 return yield* new ToolFailure({ message: "This flight result is unavailable." })
 
               const limit = 20

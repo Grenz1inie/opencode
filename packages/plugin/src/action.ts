@@ -1,3 +1,4 @@
+import type { ActionFollowup } from "@opencode/schema/action-followup"
 import type { Tool } from "@opencode/schema/tool"
 import type { WidgetResource } from "@opencode/schema/widget-resource"
 import type { Effect, Schema, Scope } from "effect"
@@ -8,6 +9,7 @@ export { WidgetResource } from "@opencode/schema/widget-resource"
 type Field = { readonly type: string }
 
 export type ActionContext = Tool.RequestContext
+export type FollowupCondition = (input: Schema.JsonObject, context: ActionContext) => Effect.Effect<boolean>
 
 export interface InputField extends Field {
   readonly title?: string
@@ -55,6 +57,11 @@ export interface Definition {
   readonly available?: (context: ActionContext) => Effect.Effect<boolean>
   /** Requires a fresh, explicit user decision for this invocation. */
   readonly confirmation?: { readonly title: string; readonly message: string }
+  /** Card commands keyed by stable operation ID. Editing only exposes the declared input field. */
+  readonly followups?: Readonly<Record<string, ActionFollowup.Operation & {
+    /** Rechecks whether this saved input is eligible when the operation is requested and before dispatch. */
+    readonly available?: FollowupCondition
+  }>>
   readonly inputs: Readonly<Record<string, InputField>>
   readonly outputs: Readonly<
     Record<string, Field & { readonly is_displayable?: boolean; readonly filter_from_agent?: boolean }>

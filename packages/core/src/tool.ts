@@ -81,6 +81,9 @@ export interface SnapshotOptions {
 
 export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<ReadonlyArray<RegisteredTool>>
+  readonly executeRegistered: (
+    tool: RegisteredTool, input: unknown, context: Tool.Context,
+  ) => Effect.Effect<NormalizedResult, Tool.Error>
   readonly codeModeTools: (paths: ReadonlyArray<string>) => Effect.Effect<ReadonlyMap<string, RegisteredTool>>
   readonly snapshot: (policy?: PermissionPolicy.Policy, options?: SnapshotOptions) => Effect.Effect<Snapshot>
   /**
@@ -309,6 +312,14 @@ const layer = Layer.effect(
       transform: state.transform,
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
+      executeRegistered: Effect.fn("Tool.executeRegistered")(function* (tool, input, context) {
+        const event = yield* beforeExecute(tool.id, tool, input, context)
+        const current = state.get().tools.get(tool.id)
+        // A local operation is pinned to the selected executor and cannot be redirected by the hook.
+        if (event.tool !== tool.id || current?.execute !== tool.execute)
+          return yield* new Tool.Error({ message: "The selected tool registration changed." })
+        return yield* executeTool(current, tool.id, event.input, context)
+      }),
       codeModeTools: (paths) => Effect.sync(() => new Map(codeModeTools(state.get().tools, paths))),
       snapshot: Effect.fn("Tool.snapshot")((input, options) =>
         Effect.gen(function* () {

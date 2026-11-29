@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { FlightAction } from "@opencode/flight-action"
-import { initial, presentation, transition, type FlightCard } from "./flight-change-machine"
+import { initial, presentation, transition } from "./card-change-machine"
+import type { FlightCard } from "./flight-change"
 
 const target: FlightCard = {
   card: { sessionID: "session", messageID: "message", callID: "original" },

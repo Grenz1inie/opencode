@@ -57,6 +57,29 @@ const execute = (tools: Tool.Snapshot, input: unknown, name = definition.name) =
     call: { type: "tool-call", id: "call_action", name, input },
   })
 
+it.live("exposes a follow-up affordance for a failed registered target and keeps its arguments private", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    yield* plugins.activate([
+      extension("follow-up-marker", {
+        actions: [{ ...definition, followups: { retry: { kind: "retry", label: "Run again" } } }],
+        types,
+        targets: { [definition.target]: () => Effect.fail(new Tool.Error({ message: "Target unavailable" })) },
+        widgets: { [definition.widget]: view },
+      }),
+    ])
+
+    const result = yield* execute(yield* tools.snapshot(), { sampleID: "internal-32" }).pipe(Effect.flip)
+
+    expect(result.metadata).toEqual({
+      actionFollowup: true,
+      actionDiagnostic: { stage: "actionResult", path: "target" },
+    })
+    expect(JSON.stringify(result.metadata)).not.toContain("internal-32")
+  }),
+)
+
 const openForm = <A, E>(invocation: Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const bus = yield* Bus.Service

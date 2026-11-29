@@ -1,34 +1,24 @@
-import type { FlightAction } from "@opencode/flight-action"
-import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
-import type { FlightRescheduleHost } from "../context"
+export type Revision = { revision: string }
 
-export type FlightCard = {
-  card: FlightReschedule.Card
-  host: FlightRescheduleHost
-  view?: FlightAction.View
-}
+type Bound<T> = { target: T; readAttempt?: symbol }
 
-type Result = FlightReschedule.Result | null
-
-type Bound = { target: FlightCard; readAttempt?: symbol }
-
-type State =
+export type State<R extends Revision, T> =
   | { status: "absent" }
-  | (Bound & { status: "loading" })
-  | (Bound & { status: "ready"; result: Result; error?: string })
-  | (Bound & { status: "changing"; changeAttempt: symbol; result: Result })
+  | (Bound<T> & { status: "loading" })
+  | (Bound<T> & { status: "ready"; result: R | null; error?: string })
+  | (Bound<T> & { status: "changing"; changeAttempt: symbol; result: R | null })
 
-type Event =
-  | { type: "bind"; target: FlightCard | undefined }
-  | { type: "read.start"; target: FlightCard; attempt: symbol }
-  | { type: "read"; target: FlightCard; attempt: symbol; result: Result; error?: string }
-  | { type: "start"; target: FlightCard; attempt: symbol }
-  | { type: "settled"; target: FlightCard; attempt: symbol; result?: Result; baseRevision?: string; error?: string }
-  | { type: "invalid"; target: FlightCard; error: string }
+export type Event<R extends Revision, T> =
+  | { type: "bind"; target: T | undefined }
+  | { type: "read.start"; target: T; attempt: symbol }
+  | { type: "read"; target: T; attempt: symbol; result: R | null; error?: string }
+  | { type: "start"; target: T; attempt: symbol }
+  | { type: "settled"; target: T; attempt: symbol; result?: R | null; baseRevision?: string; error?: string }
+  | { type: "invalid"; target: T; error: string }
 
-export const initial: State = { status: "absent" }
+export const initial = { status: "absent" } as const
 
-export function transition(state: State, event: Event): State {
+export function transition<R extends Revision, T>(state: State<R, T>, event: Event<R, T>): State<R, T> {
   if (event.type === "bind") return event.target ? { status: "loading", target: event.target } : initial
 
   if (state.status === "absent" || state.target !== event.target) return state
@@ -65,7 +55,7 @@ export function transition(state: State, event: Event): State {
   }
 }
 
-export function presentation(state: State) {
+export function presentation<R extends Revision, T>(state: State<R, T>) {
   return {
     available: state.status === "ready" || state.status === "changing",
     busy: state.status === "changing" || (state.status === "ready" && state.readAttempt !== undefined),

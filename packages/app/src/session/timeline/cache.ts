@@ -85,6 +85,7 @@ export function createTimelineCache(
         const sessionMenu = select(() => markdown?.sessionMenu)
         const turnDiff = select(() => data.turnDiff)
         const widgetActions = select(() => data.widgetActions)
+        const actionFollowup = select(() => data.actionFollowup)
 
         const view = () =>
           render(
@@ -132,6 +133,9 @@ export function createTimelineCache(
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,
                 flightReschedule: data.flightReschedule,
+                get actionFollowup() {
+                  return actionFollowup()
+                },
                 get widgetActions() {
                   return widgetActions()
                 },

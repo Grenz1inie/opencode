@@ -7,6 +7,7 @@ export { LightningEditor } from "./lightning-editor.js"
 export { CaseAction } from "./case-action.js"
 
 import { Schema, SchemaIssue } from "effect"
+import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionOutput } from "./action-output.js"
 import type { Widget } from "./widget.js"
 import { LightningEditor } from "./lightning-editor.js"
@@ -110,17 +111,44 @@ export const changeDate = {
   definition: "action/sendMessage",
 } as const satisfies Widget.Operation
 
-export function reschedule(view: View, operation: Widget.Operation | undefined) {
-  if (!operation || operation.widget !== view.definition || operation.widget !== changeDate.widget) return
-  if (operation.node !== changeDate.node || operation.definition !== changeDate.definition) return
-  const { originCity, destinationCity, dateOfTravel } = view.attributes
-  return { values: { originCity, destinationCity }, fields: [{ ...dateField, default: dateOfTravel }] as const }
-}
-
 export const retry = { widget, node: "retry-search", definition: "action/sendMessage" } as const satisfies Widget.Operation
 
+export const followups = {
+  [changeDate.node]: {
+    kind: "edit",
+    field: "dateOfTravel",
+    label: "Change flight date",
+    trigger: changeDate,
+    attempt: "reschedule",
+  },
+  [retry.node]: {
+    kind: "retry",
+    label: "Retry flight search",
+    trigger: retry,
+    attempt: "retry",
+  },
+} as const satisfies Record<string, ActionFollowup.Operation & { trigger: Widget.Operation; attempt: Attempt }>
+
+export function followup(operation: Widget.Operation | undefined) {
+  if (operation?.widget !== widget) return
+
+  return Object.values(followups).find(({ trigger }) =>
+    trigger.node === operation.node && trigger.definition === operation.definition,
+  )
+}
+
+export function reschedule(view: View, operation: Widget.Operation | undefined) {
+  const registered = followup(operation)
+
+  if (operation?.widget !== view.definition || registered?.kind !== "edit") return
+
+  const { originCity, destinationCity } = view.attributes
+
+  return { values: { originCity, destinationCity }, fields: [{ ...dateField, default: view.attributes[registered.field] }] as const }
+}
+
 export function isRetry(operation: Widget.Operation | undefined) {
-  return operation?.widget === retry.widget && operation.node === retry.node && operation.definition === retry.definition
+  return followup(operation)?.kind === "retry"
 }
 
 export type Attempt = "search" | "reschedule" | "retry"

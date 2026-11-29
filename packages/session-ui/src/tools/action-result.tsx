@@ -1,9 +1,13 @@
 import { ActionOutput, FlightAction } from "@opencode/flight-action"
+import type { ActionFollowup } from "@opencode/schema/action-followup"
+import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
+import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
-import { createMemo, Match, Show, Switch } from "solid-js"
-import { useData } from "../context"
+import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { useData, type ActionFollowupHost } from "../context"
 import { ActionWidget, renderActionWidget, type WidgetActions } from "./action-widget"
+import { createCardChange } from "./card-change"
 import { createFlightChange } from "./flight-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
@@ -15,6 +19,13 @@ const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 const legacyView = Schema.decodeUnknownOption(FlightAction.View)
 
 const readFlightFailure = Schema.decodeUnknownOption(FlightAction.Input)
+
+const readFollowupError = Schema.decodeUnknownOption(Schema.Struct({
+  type: Schema.String,
+}))
+const errorCode = (cause: unknown) => Option.getOrUndefined(readFollowupError(cause))?.type
+
+type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
 
 export function ActionResult(
   props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID">,
@@ -50,7 +61,46 @@ export function ActionResult(
     if (view || flightFailure()) return { host, card: { sessionID, messageID: props.messageID, callID: props.callID }, view }
   })
 
-  const change = createFlightChange(card, () => i18n.t("ui.flightAction.unavailable"))
+  const change = createFlightChange(card, (cause) => i18n.t(errorCode(cause) === "PermissionDenied"
+    ? "ui.actionOutput.followupPermission"
+    : "ui.flightAction.unavailable"))
+
+  const followupCard = createMemo<FollowupCard | undefined>(() => {
+    const host = data.actionFollowup
+    const sessionID = props.sessionID ?? data.sessionID
+
+    if (
+      !host || !data.flag("action_ui") || !sessionID || !props.messageID || !props.callID ||
+      props.metadata.actionFollowup !== true
+    ) return
+
+    return { host, card: { sessionID, messageID: props.messageID, callID: props.callID } }
+  })
+
+  const followup = createCardChange<ActionFollowup.Result, string, FollowupCard>(
+    followupCard,
+    (_, result, operation) => result?.operations.some(({ id }) => id === operation) === true,
+    (cause) => {
+      switch (errorCode(cause)) {
+        case "Conflict": return i18n.t("ui.actionOutput.followupConflict")
+        case "ConditionFailed": return i18n.t("ui.actionOutput.followupCondition")
+        case "PermissionDenied": return i18n.t("ui.actionOutput.followupPermission")
+        default: return i18n.t("ui.actionOutput.followupUnavailable")
+      }
+    },
+  )
+
+  const revision = createMemo(() => {
+    const value = followup.view().result
+
+    return value && value.revision !== props.callID ? value : undefined
+  })
+
+  const status = () => {
+    const revised = revision()
+
+    return revised ? revised.status === "failed" ? "error" : revised.status : props.status
+  }
 
   const currentFailure = createMemo(() => {
     const revised = change.view().result
@@ -59,6 +109,10 @@ export function ActionResult(
   })
 
   const result = createMemo<ActionOutput.Presentation | undefined>(() => {
+    const updated = revision()
+
+    if (updated) return Option.getOrUndefined(presentation(updated.output))
+
     const revised = change.view().result
 
     if (!revised) return initial()
@@ -99,7 +153,8 @@ export function ActionResult(
   const widgetLabel = () => widget()?.title ?? i18n.t(widget()?.label ?? "ui.actionOutput.completed")
 
   const reported = createMemo(() => {
-    const diagnostic = Option.getOrUndefined(readDiagnostic(props.metadata.actionDiagnostic))
+    const revised = revision()
+    const diagnostic = Option.getOrUndefined(readDiagnostic(revised ? revised.diagnostic : props.metadata.actionDiagnostic))
 
     return diagnostic && i18n.t(`ui.actionOutput.diagnostic.${diagnostic.stage}`, { path: diagnostic.path })
   })
@@ -132,8 +187,11 @@ export function ActionResult(
   return (
     <div data-component="action-result">
       <Switch>
-        <Match when={props.status === "streaming" || props.status === "running"}>
+        <Match when={status() === "streaming" || status() === "running"}>
           <span role="status">{i18n.t("ui.actionOutput.pending")}</span>
+        </Match>
+        <Match when={status() === "unconfirmed"}>
+          <span role="status">{i18n.t("ui.actionOutput.followupUnconfirmed")}</span>
         </Match>
         <Match when={currentFailure()}>
           {(input) => (
@@ -149,7 +207,7 @@ export function ActionResult(
             </>
           )}
         </Match>
-        <Match when={props.status !== "completed" && !change.view().result}>
+        <Match when={status() !== "completed" && !change.view().result}>
           <Show when={reported()} fallback={<span role="status">{i18n.t("ui.actionOutput.failed")}</span>}>
             {(message) => (
               <>
@@ -208,6 +266,25 @@ export function ActionResult(
           </Show>
         </Match>
       </Switch>
+      <Show when={followup.view().result?.operations.length}>
+        <div data-component="action-followup-controls" class="flex flex-wrap items-center gap-2">
+          <For each={followup.view().result?.operations}>
+            {(operation) => (
+              <Button
+                type="button"
+                size="small"
+                variant="outline"
+                disabled={followup.view().busy}
+                onClick={() => followup.run(operation.id)}
+              >
+                {operation.label}
+              </Button>
+            )}
+          </For>
+          <Show when={followup.view().busy}><Loader /></Show>
+        </div>
+      </Show>
+      <Show when={followup.view().error}>{(message) => <p role="alert">{message()}</p>}</Show>
     </div>
   )
 }

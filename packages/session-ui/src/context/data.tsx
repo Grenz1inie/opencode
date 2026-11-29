@@ -5,10 +5,12 @@ import type {
   ShellOutputInput,
   ShellOutputOutput,
 } from "@opencode/client/promise"
+import type { ActionFollowup } from "@opencode/schema/action-followup"
 import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import type { WidgetActionHost } from "../tools/widget-action-host"
+import type { CardChangeHost } from "../tools/card-change"
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
 
@@ -71,11 +73,9 @@ export type ToolFileSource = {
   peek: (input: ToolFileInput) => string | undefined
 }
 
-export type FlightRescheduleHost = {
-  get: (input: FlightReschedule.Card, signal: AbortSignal) => Promise<FlightReschedule.Result | null>
-  change: (input: FlightReschedule.Change, signal: AbortSignal) => Promise<FlightReschedule.Result | null>
-  listen: (receive: (event: FlightReschedule.Changed) => void, reconnect: () => void) => VoidFunction
-}
+export type FlightRescheduleHost = CardChangeHost<FlightReschedule.Result, FlightReschedule.Change["operation"]>
+
+export type ActionFollowupHost = CardChangeHost<ActionFollowup.Result, ActionFollowup.Run["operation"]>
 
 export const {
   use: useData,
@@ -93,6 +93,7 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     flightReschedule?: FlightRescheduleHost
+    actionFollowup?: ActionFollowupHost
     widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
@@ -128,6 +129,9 @@ export const {
       shellOutput: props.shellOutput,
       get flightReschedule() {
         return props.flightReschedule
+      },
+      get actionFollowup() {
+        return props.actionFollowup
       },
       get widgetActions() {
         return props.widgetActions
