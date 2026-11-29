@@ -9,6 +9,7 @@ const Declaration = Schema.Struct({
   description: Schema.String,
   target: Schema.String,
   scope: Schema.optionalKey(Schema.Literal("subagent")),
+  invocation: Schema.optionalKey(Schema.Literal("rule")),
   widget: Schema.optionalKey(Schema.String),
   renderer: Schema.optionalKey(Schema.String),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.String, message: Schema.String })),

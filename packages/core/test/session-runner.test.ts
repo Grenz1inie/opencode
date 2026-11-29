@@ -1313,6 +1313,119 @@ describe("SessionRunnerLLM", () => {
     expect(calls).toHaveLength(1)
   })
 
+  scenario("runs a private Action once for a matched entry rule and binds its output", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const resolved: string[] = []
+    const displayed: string[] = []
+    yield* agents.registerSubagent("work-extension", {
+      name: "example.rules",
+      version: "v1",
+      description: "Resolve a record reference",
+      instructions: "Show the resolved record",
+      actions: ["resolve_record", "display_record"],
+    })
+    yield* agents.transform((editor) => {
+      editor.mountSubagents(Agent.defaultID, { "example.rules": "v1" })
+      editor.setSubagentRoutes(Agent.defaultID, [{
+        target: "example.rules",
+        when: { field: "lane", equals: "lookup" },
+        run: { action: "resolve_record", inputs: { query: "reference" }, bind: { recordID: "canonicalID" } },
+      }])
+    })
+    yield* tools.transform((editor) => {
+      editor.add({
+        name: "resolve_record",
+        description: "Resolve a record",
+        input: Schema.Struct({ query: Schema.String }),
+        output: Schema.Struct({ canonicalID: Schema.String }),
+        options: { action: true, actionInvocation: "rule", codemode: false },
+        execute: ({ query }, context) =>
+          Effect.sync(() => {
+            expect(context.actionSource).toBe("rule")
+            resolved.push(query)
+            return { content: "", output: { canonicalID: "REC-55" } }
+          }),
+      })
+      editor.add({
+        name: "display_record",
+        description: "Display a record",
+        input: Schema.Struct({ recordID: Schema.String }),
+        options: { action: true, actionInputs: ["recordID"], codemode: false },
+        execute: ({ recordID }) => Effect.sync(() => {
+          displayed.push(recordID)
+          return { content: "Displayed " + recordID }
+        }),
+      })
+    })
+
+    yield* s.session.setMetadata({ sessionID, metadata: { lane: "lookup", reference: "alias-55" } })
+    yield* s.llm.push(
+      TestLLM.toolCall("call-display", "display_record", {}),
+      TestLLM.text("Displayed REC-55", "done"),
+    )
+    yield* s.runPrompt("Display the selected record")
+    expect(s.requests).toHaveLength(2)
+    for (const request of s.requests) {
+      expect(request.tools.map((tool) => tool.name)).not.toContain("resolve_record")
+      const display = request.tools.filter((tool) => tool.type === "tool").find((tool) => tool.name === "display_record")
+      expect(display?.inputSchema.properties).not.toHaveProperty("recordID")
+    }
+    expect(resolved).toEqual(["alias-55"])
+    expect(displayed).toEqual(["REC-55"])
+
+    yield* s.session.setMetadata({ sessionID, metadata: { lane: "other", reference: "alias-56" } })
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"route","target":"example.rules"}', "route-rules"),
+      TestLLM.toolCall("call-private", "resolve_record", { query: "alias-56" }),
+      TestLLM.text("The private call was rejected", "rejected"),
+    )
+    yield* s.runPrompt("Try to call the private step")
+    expect(s.requests[3]?.tools.map((tool) => tool.name)).not.toContain("resolve_record")
+    expect(resolved).toEqual(["alias-55"])
+  })
+
+  scenario("omits a business Action when its target permission is denied", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    yield* agents.registerSubagent("work-extension", {
+      name: "example.read",
+      version: "v1",
+      description: "Read a record",
+      instructions: "Offer permitted ways to read a record",
+      actions: ["local_record", "remote_record"],
+    })
+    yield* agents.transform((editor) => {
+      editor.mountSubagents(Agent.defaultID, { "example.read": "v1" })
+      editor.setSubagentRoutes(Agent.defaultID, [{ target: "example.read", when: { field: "read", equals: true } }])
+      editor.update(Agent.defaultID, (agent) => {
+        agent.permissions.push({ action: "records_mcp_read", resource: "*", effect: "deny" })
+      })
+    })
+    yield* tools.transform((editor) => {
+      for (const name of ["local_record", "remote_record"]) {
+        editor.add({
+          name,
+          description: name,
+          input: Schema.Struct({}),
+          options: {
+            action: true,
+            actionPermissions: name === "remote_record" ? [name, "records_mcp_read"] : [name],
+            codemode: false,
+          },
+          execute: () => Effect.succeed({ content: "Read" }),
+        })
+      }
+    })
+
+    yield* s.session.setMetadata({ sessionID, metadata: { read: true } })
+    yield* s.llm.push(TestLLM.text("Ready to look up the record", "ready"))
+    yield* s.runPrompt("Read the record")
+    const names = s.requests[0]?.tools.map((tool) => tool.name)
+    expect(names).toContain("local_record")
+    expect(names).not.toContain("remote_record")
+  })
+
   scenario("executes a tool renamed by a session context hook", function* (s) {
     const hooks = yield* PluginHooks.Service
     yield* hooks.register("session", "context", (event) =>

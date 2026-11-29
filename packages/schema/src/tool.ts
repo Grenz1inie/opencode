@@ -36,6 +36,8 @@ export interface Context {
   readonly agent: Agent.ID
   /** The business subagent handling this request and the inputs bound by its host's entry rule. */
   readonly subagent?: Agent.BusinessSubagentSelection
+  /** Marks calls dispatched by a host entry rule. */
+  readonly actionSource?: "rule"
   readonly messageID: SessionMessage.ID
   readonly id: CallID
   readonly progress: (update: Metadata) => Effect.Effect<void>
@@ -71,6 +73,9 @@ export interface Options<
   readonly permission?: string
   /** Identifies tools compiled from declarative Actions. */
   readonly action?: true
+  readonly actionInvocation?: "rule"
+  /** Permissions required for the Action and its declared target. */
+  readonly actionPermissions?: readonly string[]
   /** Public Action input names that a host entry rule can supply. */
   readonly actionInputs?: readonly string[]
   readonly codemode?:
