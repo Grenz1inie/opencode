@@ -11,7 +11,7 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
@@ -34,7 +34,7 @@ const action = {
   outputs: { marker: { type: "text" } },
 } as const
 
-const setHosts = (config: typeof Config.Test.Service, agents: unknown) =>
+const setHosts = (config: Config.TestInterface, agents: unknown) =>
   config.setEntries([new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({ agents }) })])
 
 const publish = (definition: Agent.BusinessSubagent, revision: string, id = "instrument-extension") =>
@@ -47,7 +47,9 @@ const publish = (definition: Agent.BusinessSubagent, revision: string, id = "ins
 const setup = Effect.fnUntraced(function* () {
   const plugins = yield* Plugin.Service
   const config = yield* Config.Test
-  const services = yield* Effect.context<Agent.Service | Config.Service | FSUtil.Service | Global.Service>()
+  const services = Context.pick(Agent.Service, Config.Service, FSUtil.Service, Global.Service)(
+    yield* Effect.context<Agent.Service | Config.Service | FSUtil.Service | Global.Service>(),
+  )
   const configPlugin = {
     id: ConfigAgentPlugin.Plugin.id,
     revision: "1",
@@ -122,11 +124,20 @@ it.live("adopts before the first request and revokes copies until their original
       plugins.activate([{ ...configPlugin, revision }, ...providers]).pipe(Effect.andThen(plugins.awaitActivation))
     const subagents = host.experimental.subagent
     const v2 = { ...newer, actions: ["inspect_v2"] }
+    const a = { agentID: "host-a" }
+    const b = { agentID: "host-b" }
+    yield* activate("1", {
+      id: "failed-extension",
+      revision: "1",
+      effect: Effect.fnUntraced(function* (ctx) {
+        yield* ctx.experimental.subagent.register(specialist)
+        yield* ctx.experimental.subagent.list(a)
+        return yield* Effect.die(new Error("setup failed after listing its registration"))
+      }),
+    })
     yield* activate("1", publish(specialist, "1"))
     yield* activate("1", publish(v2, "2"))
 
-    const a = { agentID: "host-a" }
-    const b = { agentID: "host-b" }
     expect(yield* subagents.list(a)).toEqual([specialist])
     expect(yield* subagents.list(b)).toEqual([specialist])
 

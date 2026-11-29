@@ -6,6 +6,7 @@ import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { LayerNode } from "@opencode/util/effect/layer-node"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Bus } from "@opencode/core/bus"
+import { Location } from "@opencode/core/location"
 import { Config } from "@opencode/core/config"
 import { Document, Event } from "@opencode/schema/config"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -14,12 +15,14 @@ import { SkillInstructions } from "@opencode/core/skill/instructions"
 import { waitUntil } from "./lib/eventually"
 import { testEffect } from "./lib/effect"
 import { readInitial } from "./lib/instructions"
+import { tempLocationLayer } from "./fixture/location"
 import { registerIntegrationPolicy, setOrganizationPolicy } from "./fixture/policy"
 
 const configLayer = Config.testLayer()
 const it = testEffect(
   AppNodeBuilder.build(LayerNode.group([Skill.node, SkillInstructions.node, Agent.node, Bus.node, FSUtil.node]), [
     Config.node.replace(configLayer),
+    Location.node.replace(tempLocationLayer),
   ]).pipe(Layer.provideMerge(configLayer)),
 )
 

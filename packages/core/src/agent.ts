@@ -1,10 +1,12 @@
 export * as Agent from "./agent.js"
 
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import { Array, Context, Effect, Layer, Schema, type Scope, Types } from "effect"
+import { Array, Context, Effect, Layer, Option, Schema, Semaphore, type Scope, Types } from "effect"
 import { Agent } from "@opencode/schema/agent"
 import type { ConfigAgent } from "@opencode/schema/config/agent"
 import { Bus } from "./bus.js"
+import { KV } from "./kv.js"
+import { Location } from "./location.js"
 import { State } from "./state.js"
 
 export const ID = Agent.ID
@@ -32,11 +34,15 @@ export interface Selection {
   readonly info: Info | undefined
 }
 
+const Adoption = Schema.Struct({ provider: Schema.NonEmptyString, definition: Agent.BusinessSubagent })
+type Adoption = typeof Adoption.Type
+const decodeAdoption = Schema.decodeUnknownOption(Adoption)
+
 type Data = {
   agents: Map<ID, Types.DeepMutable<Info>>
-  mounts: Map<ID, Readonly<Record<string, string>>>
+  mounts: Map<ID, Readonly<Record<string, ConfigAgent.SubagentMount>>>
   routes: Map<ID, readonly ConfigAgent.SubagentRoute[]>
-  subagents: Map<string, Agent.BusinessSubagent>
+  subagents: Map<string, Adoption[]>
   default?: ID
 }
 
@@ -46,9 +52,9 @@ export type Editor = {
   default: (id: ID | undefined) => void
   update: (id: ID, fn: (agent: Types.DeepMutable<Info>) => void) => void
   remove: (id: ID) => void
-  mountSubagents: (id: ID, pins: Readonly<Record<string, string>>) => void
+  mountSubagents: (id: ID, pins: Readonly<Record<string, ConfigAgent.SubagentMount>>) => void
   setSubagentRoutes: (id: ID, routes: readonly ConfigAgent.SubagentRoute[]) => void
-  addSubagent: (definition: Agent.BusinessSubagent) => void
+  addSubagent: (publication: Adoption) => void
 }
 
 export interface Interface extends State.Transformable<Editor> {
@@ -56,7 +62,10 @@ export interface Interface extends State.Transformable<Editor> {
   readonly resolve: (id?: ID | string) => Effect.Effect<Info | undefined>
   readonly select: (id?: ID) => Effect.Effect<Selection>
   readonly list: () => Effect.Effect<Info[]>
-  readonly registerSubagent: (definition: Agent.BusinessSubagent) => Effect.Effect<State.Registration, never, Scope.Scope>
+  readonly registerSubagent: (
+    provider: string,
+    definition: Agent.BusinessSubagent,
+  ) => Effect.Effect<State.Registration, never, Scope.Scope>
   readonly businessSubagents: (id: ID) => Effect.Effect<readonly Agent.BusinessSubagent[]>
   readonly businessRouting: (id: ID) => Effect.Effect<BusinessRouting | undefined>
   readonly businessSubagent: (id: ID) => Effect.Effect<Agent.BusinessSubagent | undefined>
@@ -68,6 +77,10 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const kv = yield* KV.Service
+    const location = yield* Location.Service
+    const adoptions = new Map<string, Adoption | undefined>()
+    const adoptionLock = Semaphore.makeUnsafe(1)
     const selectable = (agent: Info | undefined) =>
       agent && agent.mode !== "subagent" && !agent.hidden ? agent : undefined
     const selectedDefault = (data: Data) => {
@@ -86,7 +99,41 @@ const layer = Layer.effect(
       if (!selected) return agents
       return [selected, ...agents.filter((agent) => agent.id !== selected.id)]
     }
-    const state = State.create<Data, Editor>({
+    const resolveMount = (id: ID, name: string, options?: { adopt: true }) =>
+      adoptionLock.withPermit(
+        Effect.gen(function* () {
+          const key = `opencode.business-subagent-mount:${JSON.stringify([location.directory, location.workspaceID, id, name])}`
+          if (!adoptions.has(key)) {
+            adoptions.set(key, Option.getOrUndefined(decodeAdoption(yield* kv.get(key))))
+          }
+
+          const data = state.get()
+          const pins = data.mounts.get(id)
+          if (!data.agents.has(id) || !pins || !Object.hasOwn(pins, name)) return
+          const mount = pins[name]
+          const version = typeof mount === "string" ? mount : mount.version
+          const saved = adoptions.get(key)
+          const published = data.subagents.get(name) ?? []
+          const eligible = saved ? published.filter((entry) => entry.provider === saved.provider) : published
+          if (eligible.length === 0) return { version }
+
+          // A later version keeps the publisher eligible without changing an adopted definition.
+          const source =
+            saved?.definition.version === version ? saved : eligible.find((entry) => entry.definition.version === version)
+          if (!source) return { version }
+          // Only a reconciled registration can become an adopted copy.
+          if (options?.adopt && source !== saved) {
+            yield* kv.set(key, source).pipe(
+              Effect.tap(() => Effect.sync(() => adoptions.set(key, source))),
+              Effect.uninterruptible,
+            )
+          }
+          const definition = typeof mount === "string" ? source.definition : { ...source.definition, ...mount }
+          return { version, definition }
+        }),
+      )
+    const notifyAgents = State.changes(list, () => bus.publish(Agent.Event.Updated, {}).pipe(Effect.asVoid))
+    const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
       name: "agent",
       initial: () => ({ agents: new Map(), mounts: new Map(), routes: new Map(), subagents: new Map() }),
       editor: (editor) => ({
@@ -108,22 +155,32 @@ const layer = Layer.effect(
         },
         mountSubagents: (id, pins) => editor.mounts.set(id, pins),
         setSubagentRoutes: (id, routes) => editor.routes.set(id, routes),
-        addSubagent: (definition) => {
-          const key = subagentKey(definition.name, definition.version)
-          if (!editor.subagents.has(key)) editor.subagents.set(key, definition)
+        addSubagent: (publication) => {
+          const { name } = publication.definition
+          const published = editor.subagents.get(name)
+          if (published) published.push(publication)
+          else editor.subagents.set(name, [publication])
         },
       }),
-      notify: State.changes(list, () => bus.publish(Agent.Event.Updated, {}).pipe(Effect.asVoid)),
+      notify: Effect.fnUntraced(function* (data) {
+        for (const [id, pins] of data.mounts) {
+          for (const name of Object.keys(pins)) {
+            if (data.subagents.has(name)) yield* resolveMount(id, name, { adopt: true })
+          }
+        }
+        yield* notifyAgents(state.get())
+      }),
     })
 
     const businessSubagents = Effect.fn("Agent.businessSubagents")(function* (id: ID) {
       const data = state.get()
       if (!data.agents.has(id)) return []
       const candidates: Agent.BusinessSubagent[] = []
-      for (const [name, version] of Object.entries(data.mounts.get(id) ?? {})) {
-        const definition = data.subagents.get(subagentKey(name, version))
-        if (definition) candidates.push(definition)
-        else yield* Effect.logWarning("Unknown business subagent", { host: id, name, version })
+      for (const name of Object.keys(data.mounts.get(id) ?? {})) {
+        const mount = yield* resolveMount(id, name)
+        if (!mount) continue
+        if (mount.definition) candidates.push(mount.definition)
+        else yield* Effect.logWarning("Unknown business subagent", { host: id, name, version: mount.version })
       }
       return candidates
     })
@@ -146,9 +203,9 @@ const layer = Layer.effect(
       list: Effect.fn("Agent.list")(function* () {
         return list(state.get())
       }),
-      registerSubagent: Effect.fn("Agent.registerSubagent")(function* (input) {
-        const definition = Schema.decodeUnknownSync(Agent.BusinessSubagent)(input)
-        return yield* state.transform((editor) => editor.addSubagent(definition))
+      registerSubagent: Effect.fn("Agent.registerSubagent")(function* (provider, definition) {
+        const publication = Schema.decodeUnknownSync(Adoption)({ provider, definition })
+        return yield* state.transform((editor) => editor.addSubagent(publication))
       }),
       businessSubagents,
       businessRouting: Effect.fnUntraced(function* (id) {
@@ -165,8 +222,4 @@ const layer = Layer.effect(
   }),
 )
 
-export const node = makeLocationNode({ service: Service, layer, deps: [Bus.node] })
-
-function subagentKey(name: string, version: string) {
-  return JSON.stringify([name, version])
-}
+export const node = makeLocationNode({ service: Service, layer, deps: [Bus.node, KV.node, Location.node] })

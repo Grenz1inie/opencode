@@ -323,7 +323,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
           ),
       },
       subagent: {
-        register: agents.registerSubagent,
+        register: (definition) => agents.registerSubagent(pluginID, definition),
         list: (input) =>
           subagentsEnabled.pipe(
             Effect.flatMap((enabled) =>

@@ -1207,8 +1207,8 @@ describe("SessionRunnerLLM", () => {
       instructions: "Review role private instructions",
       actions: ["review_record"],
     }
-    yield* agents.registerSubagent(lookup)
-    yield* agents.registerSubagent(review)
+    yield* agents.registerSubagent("work-extension", lookup)
+    yield* agents.registerSubagent("work-extension", review)
     yield* agents.transform((editor) =>
       editor.mountSubagents(Agent.defaultID, { [lookup.name]: "v1", [review.name]: "v1" }),
     )
@@ -1270,7 +1270,7 @@ describe("SessionRunnerLLM", () => {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
     const calls: unknown[] = []
-    yield* agents.registerSubagent({
+    yield* agents.registerSubagent("work-extension", {
       name: "example.entry",
       version: "v1",
       description: "Verify a known record",
