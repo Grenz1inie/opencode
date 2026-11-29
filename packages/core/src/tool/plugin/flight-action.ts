@@ -1,7 +1,8 @@
 export * as FlightActionTool from "./flight-action.js"
 
+import { ActionOutput } from "@opencode/action-ui"
 import { ToolFailure } from "@opencode/ai/effect"
-import { ActionOutput, CaseAction, CustomerReviews, FlightAction } from "@opencode/flight-action"
+import { CaseAction, CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { SessionID } from "@opencode/schema/session-id"

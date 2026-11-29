@@ -1,5 +1,6 @@
+import { ActionOutput } from "@opencode/action-ui"
 import { ToolFailure } from "@opencode/ai/effect"
-import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
+import { CustomerReviews, FlightAction } from "@opencode/flight-action"
 import type { McpTarget } from "@opencode/plugin/action"
 import type { ActionConfig } from "@opencode/schema/mcp"
 import type { Tool } from "@opencode/schema/tool"

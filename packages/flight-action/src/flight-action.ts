@@ -1,15 +1,13 @@
 export * as FlightAction from "./flight-action.js"
 
 export { CustomerReviews } from "./customer-reviews.js"
-export { Widget } from "./widget.js"
-export { ActionOutput } from "./action-output.js"
+export { ActionOutput, Widget } from "@opencode/action-ui"
 export { LightningEditor } from "./lightning-editor.js"
 export { CaseAction } from "./case-action.js"
 
 import { Schema, SchemaIssue } from "effect"
+import { ActionOutput, type Widget } from "@opencode/action-ui"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
-import { ActionOutput } from "./action-output.js"
-import type { Widget } from "./widget.js"
 import { LightningEditor } from "./lightning-editor.js"
 
 const city = LightningEditor.NonblankText

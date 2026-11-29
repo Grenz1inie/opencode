@@ -1,8 +1,7 @@
 export * as CustomerReviews from "./customer-reviews.js"
 
 import { Schema, SchemaIssue } from "effect"
-import { ActionOutput } from "./action-output.js"
-import { Widget } from "./widget.js"
+import { ActionOutput, Widget } from "@opencode/action-ui"
 import mapping from "./resources/pronto/lightningTypes/customerReviewsOutput/renderer.json" with { type: "json" }
 import outputType from "./resources/pronto/lightningTypes/customerReviewsOutput/schema.json" with { type: "json" }
 import envelopeType from "./resources/pronto/lightningTypes/customerReviews/schema.json" with { type: "json" }

@@ -9,7 +9,7 @@
     "typecheck:tsc": "tsc --noEmit",
     "test": "bun test"
   },
-  "dependencies": { "@opencode/schema": "workspace:*", "effect": "catalog:" },
+  "dependencies": { "@opencode/action-ui": "workspace:*", "@opencode/schema": "workspace:*", "effect": "catalog:" },
   "devDependencies": {
     "@tsconfig/bun": "catalog:",
     "@types/bun": "catalog:",

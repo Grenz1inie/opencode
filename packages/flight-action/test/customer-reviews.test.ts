@@ -16,6 +16,18 @@ const envelope = {
   outputValues: { isSuccess: true, message: "Successfully retrieved 2 reviews", reviews },
 }
 
+test("registers the original review shapes and diagnoses invalid output bindings", () => {
+  const sample = CustomerReviews.sample(false)
+  const view = CustomerReviews.bind({ reviews: sample })
+  expect(view.path).toBeUndefined()
+  expect(view.view?.attributes.items).toEqual(sample.items)
+  expect(CustomerReviews.bind({ reviews: { ...sample, items: [{ ...sample.items[0], rating: "5" }] } })).toEqual({
+    rejectedOutput: "reviews",
+    path: "$.outputs.reviews.items.0.rating",
+  })
+  expect(CustomerReviews.bind({ reviews: { averageRating: 4.5, items: [] } }).path).toBe("$.outputs.reviews.reviewCount")
+})
+
 test("maps the Pronto Invocable envelope to the same review fields as a direct result", () => {
   expect(CustomerReviews.bind({ reviews }).view?.attributes).toEqual(reviews)
   expect(CustomerReviews.invocable(envelope)).toEqual({ reviews })

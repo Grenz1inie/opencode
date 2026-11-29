@@ -27,6 +27,19 @@
         "turbo": "2.10.2",
       },
     },
+    "packages/action-ui": {
+      "name": "@opencode/action-ui",
+      "version": "2.4.1",
+      "dependencies": {
+        "@opencode/schema": "workspace:*",
+        "effect": "catalog:",
+      },
+      "devDependencies": {
+        "@tsconfig/bun": "catalog:",
+        "@types/bun": "catalog:",
+        "typescript": "catalog:",
+      },
+    },
     "packages/ai": {
       "name": "@opencode/ai",
       "version": "2.4.1",
@@ -241,6 +254,7 @@
         "@modelcontextprotocol/client": "2.4.0",
         "@modelcontextprotocol/core": "2.4.0",
         "@modelcontextprotocol/server": "2.4.0",
+        "@opencode/action-ui": "workspace:*",
         "@opencode/ai": "workspace:*",
         "@opencode/codemode": "workspace:*",
         "@opencode/flight-action": "workspace:*",
@@ -421,6 +435,7 @@
       "name": "@opencode/flight-action",
       "version": "2.4.1",
       "dependencies": {
+        "@opencode/action-ui": "workspace:*",
         "@opencode/schema": "workspace:*",
         "effect": "catalog:",
       },
@@ -727,6 +742,7 @@
       "dependencies": {
         "@kitlangton/solid-motion": "0.2.2",
         "@kobalte/core": "catalog:",
+        "@opencode/action-ui": "workspace:*",
         "@opencode/client": "workspace:*",
         "@opencode/flight-action": "workspace:*",
         "@opencode/patchmark": "workspace:*",
@@ -1857,6 +1873,8 @@
     "@opencode-ai/protocol": ["@opencode-ai/protocol@0.0.0-beta-18050", "", { "dependencies": { "@opencode-ai/schema": "0.0.0-beta-18050", "effect": "4.0.0-rc.111" } }, "sha512-HDQMnvGp8IU0MdBRbEuydX1WQm09BZ4HJm9iSMQwzweJuQ2HNscgzHJPIH6P02BsbbtfJ8J7sZGPItrz1tWSgw=="],
 
     "@opencode-ai/schema": ["@opencode-ai/schema@0.0.0-beta-18050", "", { "dependencies": { "@standard-schema/spec": "1.1.0", "effect": "4.0.0-rc.111" } }, "sha512-/D6VXaWlytTXR3IOiMLIKuPcfp7FQNUzRPm9z3K7UBFd1Bw4q/WZksaf5RVcBGz+0YRxYMc1V4D7MFlceSgtyg=="],
+
+    "@opencode/action-ui": ["@opencode/action-ui@workspace:packages/action-ui"],
 
     "@opencode/ai": ["@opencode/ai@workspace:packages/ai"],
 

@@ -1,6 +1,6 @@
 export * as ActionFollowupRuntime from "./action-followup.js"
 
-import { ActionOutput } from "@opencode/flight-action"
+import { ActionOutput } from "@opencode/action-ui"
 import type { FollowupCondition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"
