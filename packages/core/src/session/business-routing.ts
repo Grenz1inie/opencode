@@ -2,7 +2,7 @@ export * as SessionBusinessRouting from "./business-routing.js"
 
 import { LLMClient, Message, SystemPart } from "@opencode/ai/effect"
 import { Agent } from "@opencode/schema/agent"
-import type { ConfigAgent } from "@opencode/schema/config/agent"
+import { ConfigAgent } from "@opencode/schema/config/agent"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TextBoundary } from "@opencode/util/text-boundary"
 import { Effect, Option, Result, Schema } from "effect"
@@ -23,13 +23,26 @@ import { SessionUsage } from "./usage.js"
 
 const Clarify = Schema.Struct({ kind: Schema.Literal("clarify") })
 const Chat = Schema.Struct({ kind: Schema.Literal("chat") })
+const Selected = Schema.Struct({
+  kind: Schema.Literal("selected"),
+  selection: Agent.BusinessSubagentSelection,
+  stepError: Schema.optionalKey(Schema.String),
+  transferred: Schema.optionalKey(Schema.Boolean),
+  delegation: Schema.optionalKey(ConfigAgent.SubagentDelegation),
+  receipt: Schema.optionalKey(Schema.Struct({ call: Schema.String, output: Schema.JsonObject })),
+})
+const Returned = Schema.Struct({
+  kind: Schema.Literal("returned"),
+  source: Schema.String,
+  actions: Schema.Array(Schema.String),
+  output: Schema.optionalKey(Schema.JsonObject),
+  error: Schema.optionalKey(Schema.String),
+  run: Schema.optionalKey(ConfigAgent.SubagentRuleAction),
+  ruleStatus: Schema.optionalKey(Schema.String),
+})
 const Decision = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("selected"),
-    selection: Agent.BusinessSubagentSelection,
-    stepError: Schema.optionalKey(Schema.String),
-    transferred: Schema.optionalKey(Schema.Boolean),
-  }),
+  Selected,
+  Returned,
   Schema.Struct({ kind: Schema.Literal("unavailable"), target: Schema.String }),
   Clarify,
   Chat,
@@ -69,6 +82,7 @@ type Routed = {
   readonly definition?: Agent.BusinessSubagent
   readonly instructions?: string
   readonly advance?: Advance
+  readonly hostActions?: readonly string[]
 }
 
 export const cacheKey = (sessionID: SessionSchema.ID) => "opencode.business-subagent:" + sessionID
@@ -81,6 +95,20 @@ export const make = Effect.gen(function* () {
   const tools = yield* Tool.Service
   const agents = yield* CoreAgent.Service
   const sessions = yield* SessionStore.Service
+  const executeRule = (action: string, input: Schema.JsonObject, invocation: Tool.Context) =>
+    Effect.gen(function* () {
+      const tool = yield* tools.findAction(normalizedName({ name: action }), invocation)
+      if (tool?.name !== action)
+        return yield* new Tool.Error({ message: "The Action has no active registration." })
+      return yield* tools.executeRegistered(tool, input, invocation)
+    }).pipe(
+      Effect.catchDefect((cause) =>
+        cause instanceof Permission.DeclinedError || cause instanceof Form.CancelledError
+          ? new Tool.Error({ message: cause.message })
+          : Effect.die(cause),
+      ),
+      Effect.result,
+    )
 
   return Effect.fn("SessionBusinessRouting.select")(function* (
     input: Routes & {
@@ -101,11 +129,65 @@ export const make = Effect.gen(function* () {
       ...(workspace === undefined ? {} : { workspace }),
     }
     const save = (decision: Decision) => storage.set(address, { ...scope, decision })
+    const trace = { session: input.session.id, ...scope }
+    const invocation = {
+      sessionID: input.session.id,
+      agent: input.host,
+      messageID: input.userMessage,
+      progress: () => Effect.void,
+      actionSource: "rule" as const,
+    }
     const routed = (decision: Decision): Routed => {
       const route = resolve(decision, input.candidates)
       const definition = route.definition
-      const handoffs = definition?.handoffs
-      if (decision.kind !== "selected" || decision.transferred || !definition || !handoffs?.length) return route
+      if (decision.kind !== "selected" || !definition) return route
+      const delegation = decision.delegation
+      if (delegation) {
+        return {
+          ...route,
+          advance: Effect.fn("SessionBusinessRouting.return")(function* (step) {
+            const action = delegation.returns.action
+            const result = step.actions.find(({ name }) => name === action && definition.actions.includes(name))
+            const receipt = decision.receipt ?? (result && {
+              call: result.call,
+              output: Option.getOrUndefined(decodeOutput(result.output)) ?? {},
+            })
+            if (!step.completed) {
+              if (receipt && !decision.receipt) yield* save({ ...decision, receipt })
+              return false
+            }
+            const fields = Object.entries(delegation.returns.fields)
+            const output = receipt?.output ?? {}
+            const invalid = fields.find(([name, type]) => !Object.hasOwn(output, name) || fieldType(output[name]) !== type)
+            const returned = { kind: "returned", source: definition.name, actions: delegation.actions ?? [] } as const
+            const details = { ...trace, source: definition.name, action, call: receipt?.call }
+            if (!receipt || invalid) {
+              const error = invalid
+                ? `Delegation to "${definition.name}" returned an invalid field "${invalid[0]}" (expected ${invalid[1]}).`
+                : `Delegation to "${definition.name}" did not return a result from "${action}".`
+              yield* save({ ...returned, error })
+              yield* Effect.logWarning("Business subagent returned invalid result", {
+                ...details,
+                field: invalid?.[0],
+                reason: error,
+              })
+              return true
+            }
+            const values = Object.fromEntries(fields.map(([name]) => [name, output[name]!]))
+            const rule = delegation.then?.find(({ when }) => {
+              if (!Object.hasOwn(values, when.field)) return false
+              const value = values[when.field]
+              return "equals" in when ? value === when.equals : typeof value === "number" && value >= when.gte
+            })
+            yield* save({ ...returned, output: values, ...(rule && { run: rule.run }) })
+            yield* Effect.logInfo("Business subagent returned", { ...details, fields: Object.keys(values) })
+            yield* Effect.logInfo("Business host decision", { ...details, next: rule?.run.action ?? "reply" })
+            return true
+          }),
+        }
+      }
+      const handoffs = definition.handoffs
+      if (decision.transferred || !handoffs?.length) return route
       return {
         ...route,
         advance: Effect.fn("SessionBusinessRouting.handoff")(function* (step) {
@@ -118,21 +200,20 @@ export const make = Effect.gen(function* () {
             if (!output) continue
             metadata = { ...metadata, ...bindFields(rule.store, output) }
             const matched = Object.hasOwn(output, rule.when.field) && output[rule.when.field] === rule.when.equals
-            const trace = {
-              session: input.session.id,
-              ...scope,
+            const details = {
+              ...trace,
               assistantMessage: step.assistantMessage,
               source: decision.selection.name,
               action: rule.action,
               call: source.call,
               target: rule.target,
             }
-            yield* Effect.logInfo("Business subagent handoff condition", { ...trace, matched })
+            yield* Effect.logInfo("Business subagent handoff condition", { ...details, matched })
             if (!matched) continue
             const mounted = yield* agents.businessSubagents(input.host)
             const target = mounted.find(({ name }) => name === rule.target && name !== decision.selection.name)
             if (!target) {
-              yield* Effect.logWarning("Business subagent handoff target is unavailable", trace)
+              yield* Effect.logWarning("Business subagent handoff target is unavailable", details)
               continue
             }
             next = {
@@ -142,6 +223,7 @@ export const make = Effect.gen(function* () {
             }
             break
           }
+          const transition = next
           if (Object.keys(metadata).length > 0) {
             const current = yield* sessions.get(input.session.id)
             if (!current || current.location.directory !== scope.directory || current.location.workspaceID !== workspace)
@@ -149,17 +231,16 @@ export const make = Effect.gen(function* () {
             yield* bus.publish(
               SessionEvent.MetadataUpdated,
               { sessionID: current.id, metadata: { ...current.metadata, ...metadata } },
-              next && { commit: () => save(next!) },
+              transition && { commit: () => save(transition) },
             )
-          } else if (next) {
-            yield* save(next)
+          } else if (transition) {
+            yield* save(transition)
           }
-          if (!next) return false
+          if (!transition) return false
           yield* Effect.logInfo("Business subagent handed off", {
-            session: input.session.id,
-            ...scope,
+            ...trace,
             source: decision.selection.name,
-            target: next.selection.name,
+            target: transition.selection.name,
           })
           return true
         }),
@@ -170,8 +251,27 @@ export const make = Effect.gen(function* () {
       saved.host === scope.host &&
       saved.directory === scope.directory &&
       saved.workspace === scope.workspace
-    )
-      return routed(saved.decision)
+    ) {
+      const decision = saved.decision
+      if (decision.kind !== "returned" || !decision.run || !decision.output) return routed(decision)
+      const { run: step, ...returned } = decision
+      const ruleStatus = `Host rule Action "${step.action}" did not complete.`
+      // Claim the host rule before dispatch, just as for an entry rule.
+      yield* save({ ...returned, ruleStatus })
+      const result = yield* executeRule(step.action, bindFields(step.inputs, decision.output), {
+        ...invocation,
+        id: Tool.CallID.make("host_rule_" + input.userMessage),
+        businessHost: true,
+      })
+      if (Result.isFailure(result)) {
+        yield* Effect.logWarning("Business host rule Action rejected", { ...trace, action: step.action, reason: result.failure.message })
+        return routed({ ...returned, ruleStatus })
+      }
+      const completed = { ...returned, ruleStatus: `Host rule Action "${step.action}" completed.` }
+      yield* save(completed)
+      yield* Effect.logInfo("Business host rule Action completed", { ...trace, action: step.action })
+      return routed(completed)
+    }
 
     const metadata = input.session.metadata ?? {}
     const rule = input.rules.find(
@@ -191,38 +291,19 @@ export const make = Effect.gen(function* () {
           return { decision: { kind: "unavailable", target: rule.target } }
         }
         yield* Effect.logDebug("Business subagent entry rule matched", { host: input.host, target: target.name })
+        if (rule.delegate) yield* Effect.logInfo("Business host entry matched", { ...trace, target: target.name })
         const selection = { name: target.name, version: target.version, bindings: bindFields(rule.bind, metadata) }
-        const decision = { kind: "selected", selection } as const
+        const decision = { kind: "selected", selection, ...(rule.delegate && { delegation: rule.delegate }) } as const
         const step = rule.run
         if (!step) return { decision }
 
         // Reserve this step for the current user message before it can call its target.
         const stepError = `The host entry rule's Action "${step.action}" did not complete.`
         yield* storage.set(address, { ...scope, decision: { ...decision, stepError } })
-        const result = yield* Effect.gen(function* () {
-          const invocation = {
-            sessionID: input.session.id,
-            agent: input.host,
-            subagent: selection,
-            messageID: input.userMessage,
-            id: Tool.CallID.make("rule_" + input.userMessage),
-            progress: () => Effect.void,
-            actionSource: "rule" as const,
-          }
-          const tool = target.actions.includes(step.action)
-            ? yield* tools.findAction(normalizedName({ name: step.action }), invocation)
-            : undefined
-          if (tool?.name !== step.action)
-            return yield* new Tool.Error({ message: "The Action is outside this scope or has no active registration." })
-          return yield* tools.executeRegistered(tool, bindFields(step.inputs, metadata), invocation)
-        }).pipe(
-          Effect.catchDefect((cause) =>
-            cause instanceof Permission.DeclinedError || cause instanceof Form.CancelledError
-              ? new Tool.Error({ message: cause.message })
-              : Effect.die(cause),
-          ),
-          Effect.result,
-        )
+        const call = Tool.CallID.make("rule_" + input.userMessage)
+        const result = target.actions.includes(step.action)
+          ? yield* executeRule(step.action, bindFields(step.inputs, metadata), { ...invocation, subagent: selection, id: call })
+          : Result.fail(new Tool.Error({ message: "The Action is outside this scope." }))
         if (Result.isFailure(result)) {
           yield* Effect.logWarning("Business subagent entry Action rejected", {
             host: input.host,
@@ -237,6 +318,7 @@ export const make = Effect.gen(function* () {
         return {
           decision: {
             ...decision,
+            ...(decision.delegation?.returns.action === step.action && { receipt: { call, output } }),
             selection: { ...selection, bindings: { ...selection.bindings, ...bindFields(step.bind, output) } },
           },
         }
@@ -280,6 +362,9 @@ export const make = Effect.gen(function* () {
     } else {
       yield* save(decision)
     }
+    if (decision.kind === "selected" && decision.delegation) {
+      yield* Effect.logInfo("Business host delegated", { ...trace, target: decision.selection.name })
+    }
     return routed(decision)
   })
 })
@@ -295,6 +380,14 @@ function resolve(decision: Decision, candidates: readonly Agent.BusinessSubagent
     case "unavailable":
       return {
         instructions: `Tell the user that the configured business subagent "${decision.target}" is not available.`,
+      }
+    case "returned":
+      return {
+        hostActions: decision.actions,
+        instructions: [
+          decision.error ?? `The business subagent "${decision.source}" returned to the host:\n${JSON.stringify(decision.output)}`,
+          decision.ruleStatus,
+        ].filter(Boolean).join("\n\n"),
       }
     case "selected": {
       const selection = decision.selection
@@ -322,6 +415,12 @@ function bindFields(mapping: Readonly<Record<string, string>> | undefined, value
   return Object.fromEntries(
     Object.entries(mapping ?? {}).flatMap(([name, field]) => Object.hasOwn(values, field) ? [[name, values[field]!]] : []),
   )
+}
+
+function fieldType(value: Schema.Json | undefined) {
+  if (value === null) return "null"
+  if (Array.isArray(value)) return "array"
+  return typeof value
 }
 
 function recentConversation(messages: readonly SessionMessage.Info[]) {

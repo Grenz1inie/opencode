@@ -55,6 +55,7 @@ export interface Selection {
     readonly snapshot: (
       allowed: readonly string[],
       subagent?: Agent.BusinessSubagentSelection,
+      businessHost?: true,
     ) => Effect.Effect<Tool.Snapshot>
   }
 }
@@ -208,7 +209,7 @@ const layer = Layer.effect(
           fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
         }),
       }
-      const snapshot = (allowed?: readonly string[], subagent?: Agent.BusinessSubagentSelection) =>
+      const snapshot = (allowed?: readonly string[], subagent?: Agent.BusinessSubagentSelection, businessHost?: true) =>
         registry.snapshot(policy, {
           ...snapshotOptions,
           context: {
@@ -216,6 +217,7 @@ const layer = Layer.effect(
             agent: agent.id,
             sessionMetadata: session.metadata,
             ...(subagent && { subagent }),
+            ...(businessHost && { businessHost }),
           },
           ...(allowed && { actions: new Set(allowed) }),
         })
@@ -283,7 +285,9 @@ const layer = Layer.effect(
         : undefined
       const tools = selection.routing && routed?.definition
         ? yield* selection.routing.snapshot(routed.definition.actions, routed.selection)
-        : selection.tools
+        : selection.routing && routed?.hostActions
+          ? yield* selection.routing.snapshot(routed.hostActions, undefined, true)
+          : selection.tools
       return {
         session: selection.session,
         agent: selection.agent,

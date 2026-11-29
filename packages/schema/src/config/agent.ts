@@ -19,6 +19,26 @@ export const SubagentMount = Schema.Union([
   }),
 ]).annotate({ identifier: "Config.Agent.SubagentMount" })
 
+export const SubagentRuleAction = Schema.Struct({
+  action: Schema.NonEmptyString,
+  inputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
+})
+
+export const SubagentDelegation = Schema.Struct({
+  returns: Schema.Struct({
+    action: Schema.NonEmptyString,
+    fields: Schema.Record(Schema.NonEmptyString, Schema.Literals(["string", "number", "boolean", "object", "array", "null"])),
+  }),
+  actions: Schema.Array(Schema.NonEmptyString).pipe(optional),
+  then: Schema.Array(Schema.Struct({
+    when: Schema.Union([
+      Schema.Struct({ field: Schema.NonEmptyString, equals: Schema.Union([Schema.String, Schema.Number, Schema.Boolean, Schema.Null]) }),
+      Schema.Struct({ field: Schema.NonEmptyString, gte: Schema.Number }),
+    ]),
+    run: SubagentRuleAction,
+  })).pipe(optional),
+})
+
 export interface SubagentRoute extends Schema.Schema.Type<typeof SubagentRoute> {}
 export const SubagentRoute = Schema.Struct({
   target: Schema.NonEmptyString,
@@ -28,10 +48,10 @@ export const SubagentRoute = Schema.Struct({
   }),
   bind: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
   run: Schema.Struct({
-    action: Schema.NonEmptyString,
-    inputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
+    ...SubagentRuleAction.fields,
     bind: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional),
   }).pipe(optional),
+  delegate: SubagentDelegation.pipe(optional),
 }).annotate({ identifier: "Config.Agent.SubagentRoute" })
 
 export class Info extends Schema.Class<Info>("Config.Agent")({

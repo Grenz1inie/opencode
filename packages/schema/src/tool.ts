@@ -36,6 +36,8 @@ export interface Context {
   readonly agent: Agent.ID
   /** The business subagent handling this request and the inputs bound by its host's entry rule. */
   readonly subagent?: Agent.BusinessSubagentSelection
+  /** The host has resumed after a business subagent returned. */
+  readonly businessHost?: true
   /** Marks calls dispatched by a host entry rule. */
   readonly actionSource?: "rule"
   readonly messageID: SessionMessage.ID
@@ -55,7 +57,7 @@ export interface Context {
   readonly automation?: { readonly id: Automation.ID }
 }
 
-export type RequestContext = Pick<Context, "sessionID" | "agent" | "subagent"> & {
+export type RequestContext = Pick<Context, "sessionID" | "agent" | "subagent" | "businessHost"> & {
   /** The session metadata observed for discovery or the current execution check. */
   readonly sessionMetadata?: Session.Metadata
 }

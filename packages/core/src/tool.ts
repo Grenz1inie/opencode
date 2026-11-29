@@ -332,7 +332,7 @@ const layer = Layer.effect(
     let baseCatalog: Data | undefined
     const hostCatalogs = new Map<string, { copies: ActionCopies; data: Data }>()
     const toolCatalog = Effect.fnUntraced(function* (request?: Tool.RequestContext) {
-      if (!request || !(yield* flags.enabled("action_subagents"))) return state.get()
+      if (!request || request.businessHost || !(yield* flags.enabled("action_subagents"))) return state.get()
       const adopted = yield* agents.businessActionTools(request)
       const installed = state.get()
       if (adopted.size === 0) return installed
@@ -467,6 +467,7 @@ const layer = Layer.effect(
                 sessionID: input.sessionID,
                 agent: input.agent,
                 ...(options?.context?.subagent && { subagent: options.context.subagent }),
+                ...(options?.context?.businessHost && { businessHost: options.context.businessHost }),
                 messageID: input.messageID,
                 id: Tool.CallID.make(input.call.id),
                 progress: input.progress ?? (() => Effect.void),

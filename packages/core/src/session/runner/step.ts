@@ -103,7 +103,9 @@ export const make = Effect.gen(function* () {
       started,
     })
     let endsTurn = false
-    const actionResults = input.advanceBusiness ? new Map<string, Tool.NormalizedResult>() : undefined
+    const actionResults = input.advanceBusiness
+      ? new Map<string, SessionBusinessRouting.Step["actions"][number]>()
+      : undefined
     const toolRuns: Array<{
       readonly call: ToolCall
       readonly fiber: Fiber.Fiber<void, DeclinedTool>
@@ -158,11 +160,12 @@ export const make = Effect.gen(function* () {
                 Effect.flatMap(toolOutput.truncate),
                 Effect.flatMap((outcome) => {
                   if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
-                  return publisher.toolExecution(event.id, event.name, outcome).pipe(
-                    Effect.tap(() => Effect.sync(() => {
-                      if (outcome.action) actionResults?.set(event.id, outcome)
-                    })),
-                  )
+                  const publish = publisher.toolExecution(event.id, event.name, outcome)
+                  const name = outcome.action
+                  if (!name || !actionResults) return publish
+                  return publish.pipe(Effect.tap(() => Effect.sync(() => {
+                    actionResults.set(event.id, { name, call: event.id, output: outcome.output })
+                  })))
                 }),
                 Effect.catchTag("Tool.Error", (error) =>
                   publisher.failTool(event.id, toSessionError(error), error.metadata).pipe(Effect.asVoid),
@@ -346,7 +349,7 @@ export const make = Effect.gen(function* () {
             completed: !needsContinuation && record.finish?.finish !== "length",
             actions: toolRuns.flatMap(({ call }) => {
               const result = actionResults.get(call.id)
-              return result?.action ? [{ name: result.action, call: call.id, output: result.output }] : []
+              return result ? [result] : []
             }),
           })
           if (changed) return Outcome.Completed({ needsContinuation: true })
