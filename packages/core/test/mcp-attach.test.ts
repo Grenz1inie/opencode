@@ -392,6 +392,9 @@ it.live("hides attached entries from server status and keeps them across config 
       ["other", "disabled"],
       ["tui", "disabled"],
     ])
+    const configured = yield* mcp.callTool({ server: "tui", name: "open_terminal", configuredOnly: true }).pipe(Effect.flip)
+    expect(configured).toBeInstanceOf(Mcp.ToolCallError)
+    expect(client.sessions).toEqual([])
     yield* mcp.remove("tui")
     yield* mcp.reload()
     expect((yield* mcp.servers()).map((server) => server.name)).toEqual(["other"])
