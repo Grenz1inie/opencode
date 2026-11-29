@@ -2,7 +2,10 @@ import { expect } from "bun:test"
 import { Agent } from "@opencode/core/agent"
 import { Config } from "@opencode/core/config"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
+import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
+import { KV } from "@opencode/core/kv"
+import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Tool } from "@opencode/core/tool"
@@ -11,11 +14,15 @@ import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Context, Effect, Layer, Schema } from "effect"
+import { LayerNode } from "@opencode/util/effect/layer-node"
+import { Context, Effect, Exit, Layer, Schema } from "effect"
+import { tempLocationLayer } from "../fixture/location"
 import { testEffect } from "../lib/effect"
-import { PluginTestLayer } from "./fixture"
+import { makePluginTestLayer, PluginTestLayer } from "./fixture"
 
-const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui,action_subagents"))))
+const flags = Layer.succeed(Flag.Overrides, "action_ui,action_subagents")
+const it = testEffect(PluginTestLayer.pipe(Layer.provide(flags)))
+const withStorage = testEffect(Layer.merge(AppNodeBuilder.build(KV.node), tempLocationLayer))
 const specialist = {
   name: "calibration.inspector",
   version: "v1",
@@ -33,6 +40,63 @@ const action = {
   inputs: { instrument: { type: "text", is_required: true } },
   outputs: { marker: { type: "text" } },
 } as const
+const currentAction = {
+  ...action,
+  name: "inspect_revision",
+  description: "Inspect a current revision by its code.",
+  target: "local://revision",
+  inputs: { revision: { type: "text", is_required: true } },
+} as const
+const actionV2 = { ...newer, actions: [currentAction.name] }
+const originalHooks = { bind: { zone: () => Effect.succeed("archive") } }
+const originalAction = {
+  ...action,
+  scope: "subagent" as const,
+  inputs: { ...action.inputs, zone: { type: "text", is_required: true, bind: originalHooks.bind.zone } },
+}
+
+const publishActions = (version: "v1" | "v2", calls: Schema.JsonObject[], keepHooks = true) => ({
+  id: "instrument-extension",
+  revision: keepHooks ? version : `${version}-without-hooks`,
+  effect: Effect.fnUntraced(function* (host) {
+    yield* host.experimental.subagent.register(version === "v1" ? specialist : actionV2)
+    yield* host.experimental.action.register({
+      actions: [version === "v1" ? originalAction : { ...currentAction, scope: "subagent" }],
+      ...(keepHooks && { actionHooks: { [action.name]: originalHooks } }),
+      types: { text: Schema.NonEmptyString },
+      targets: {
+        [action.target]: (input) => Effect.sync(() => {
+          calls.push(input)
+          return { marker: "original" }
+        }),
+        [currentAction.target]: (input) => Effect.sync(() => {
+          calls.push(input)
+          return { marker: "current" }
+        }),
+      },
+    })
+  }),
+}) satisfies Plugin.Generation
+
+const actionSnapshot = Effect.fnUntraced(function* (host: string, definition: Agent.BusinessSubagent) {
+  const tools = yield* Tool.Service
+  return yield* tools.snapshot(undefined, {
+    actions: new Set(definition.actions),
+    context: {
+      sessionID,
+      agent: Agent.ID.make(host),
+      subagent: { name: definition.name, version: definition.version },
+    },
+  })
+})
+
+const executeAction = (snapshot: Tool.Snapshot, host: string, name: string, input: Schema.JsonObject) =>
+  snapshot.execute({
+    sessionID,
+    agent: Agent.ID.make(host),
+    messageID,
+    call: { type: "tool-call", id: "call_inspect", name, input },
+  })
 
 const setHosts = (config: Config.TestInterface, agents: unknown) =>
   config.setEntries([new Document({ type: "document", info: Schema.decodeUnknownSync(Info)({ agents }) })])
@@ -160,6 +224,95 @@ it.live("adopts before the first request and revokes copies until their original
     expect(yield* subagents.list(b)).toEqual([])
     yield* activate("3", publish(v2, "2"))
     expect(yield* subagents.list(b)).toEqual([specialist])
+  }),
+)
+
+it.live("executes each host's Action copy after the publisher removes the original declaration", () =>
+  Effect.gen(function* () {
+    const { plugins, config, configPlugin, host } = yield* setup()
+    const tools = yield* Tool.Service
+    const calls: Schema.JsonObject[] = []
+    yield* host.session.create({ id: sessionID })
+    yield* plugins.activate([configPlugin, publishActions("v1", calls)])
+    yield* plugins.awaitActivation
+
+    yield* setHosts(config, {
+      "host-a": { subagents: { [specialist.name]: "v2" } },
+      "host-b": { subagents: { [specialist.name]: "v1" } },
+    })
+    const next = { ...configPlugin, revision: "2" }
+    yield* plugins.activate([next, publishActions("v2", calls)])
+    yield* plugins.awaitActivation
+
+    expect((yield* tools.list()).map(({ name }) => name)).not.toContain(action.name)
+    const a = yield* actionSnapshot("host-a", actionV2)
+    const b = yield* actionSnapshot("host-b", specialist)
+    expect(a.definitions.map(({ name }) => name)).toContain(currentAction.name)
+    expect(b.definitions.find(({ name }) => name === action.name)).toMatchObject({
+      description: action.description,
+      inputSchema: { required: ["instrument"] },
+    })
+    expect((yield* executeAction(a, "host-a", currentAction.name, { revision: "R-2" })).output).toEqual({ marker: "current" })
+    expect((yield* executeAction(b, "host-b", action.name, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
+    expect(calls).toEqual([{ revision: "R-2" }, { instrument: "CAL-82", zone: "archive" }])
+
+    yield* plugins.activate([next, publishActions("v2", calls, false)])
+    yield* plugins.awaitActivation
+    const unavailable = yield* actionSnapshot("host-b", specialist)
+    expect((yield* executeAction(unavailable, "host-b", action.name, { instrument: "CAL-83" }).pipe(Effect.flip)).message)
+      .toContain(action.name)
+    expect(calls).toHaveLength(2)
+
+    yield* plugins.activate([next])
+    yield* plugins.awaitActivation
+    const stale = yield* executeAction(b, "host-b", action.name, { instrument: "CAL-83" }).pipe(Effect.flip)
+    expect(stale.message).toContain(action.name)
+    expect(calls).toHaveLength(2)
+  }),
+)
+
+withStorage.live("retries a failed adoption on the same plugin revision and restores the old Action after rebuilding", () =>
+  Effect.gen(function* () {
+    const storage = yield* KV.Service
+    const placement = yield* Location.Service
+    const calls: Schema.JsonObject[] = []
+    let failures = 0
+    const kv = KV.Service.of({
+      ...storage,
+      set: (key, value) => Effect.suspend(() => {
+        if (key.startsWith("opencode.business-subagent-mount:") && failures === 0) {
+          failures++
+          return Effect.die(new Error("transient adoption write failure"))
+        }
+        return storage.set(key, value)
+      }),
+    })
+    const fresh = () => makePluginTestLayer(undefined, undefined, [
+      KV.node.replace(Layer.succeed(KV.Service, kv)),
+      Location.node.replace(Layer.succeed(Location.Service, placement)),
+    ]).pipe(Layer.provide(flags))
+
+    yield* Effect.gen(function* () {
+      const { plugins, configPlugin } = yield* setup()
+      const definitions = [configPlugin, publishActions("v1", calls)]
+      const initial = yield* plugins.activate(definitions).pipe(Effect.exit)
+      expect(failures).toBe(1)
+      expect(Exit.isFailure(initial)).toBe(true)
+      yield* plugins.activate(definitions)
+      yield* plugins.awaitActivation
+    }).pipe(Effect.scoped, Effect.provide(fresh()))
+
+    yield* Effect.gen(function* () {
+      const { plugins, configPlugin, host } = yield* setup()
+      yield* host.session.create({ id: sessionID })
+      yield* plugins.activate([configPlugin, publishActions("v2", calls)])
+      yield* plugins.awaitActivation
+
+      const restored = yield* actionSnapshot("host-b", specialist)
+      expect(restored.definitions.map(({ name }) => name)).toContain(action.name)
+      expect((yield* executeAction(restored, "host-b", action.name, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
+      expect(calls).toEqual([{ instrument: "CAL-82", zone: "archive" }])
+    }).pipe(Effect.scoped, Effect.provide(fresh()))
   }),
 )
 
