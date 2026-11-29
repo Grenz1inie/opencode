@@ -64,6 +64,7 @@ export function ActionResult(
   const change = createFlightChange(card, (cause) => i18n.t(errorCode(cause) === "PermissionDenied"
     ? "ui.actionOutput.followupPermission"
     : "ui.flightAction.unavailable"))
+
   const flightAvailable = () => !!card() && data.flag("flight_action") &&
     change.view().available && change.view().result?.available !== false
 
@@ -91,6 +92,7 @@ export function ActionResult(
       }
     },
   )
+
   const operations = () => data.flag("action_ui") && followup.view().available ? followup.view().result?.operations : undefined
 
   const revision = createMemo(() => {

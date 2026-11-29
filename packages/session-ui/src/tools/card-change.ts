@@ -81,11 +81,14 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
     }
 
     const attempt = Symbol()
+
     const settle = (result?: R | null, error?: string) => {
       const current = state()
+
       if (current.status !== "changing" || current.changeAttempt !== attempt) return
 
       dispatch({ type: "settled", target, attempt, result, error, baseRevision: previous.result?.revision })
+
       // Reconcile with storage after a saved change or a rejected operation.
       if (result || error) read(target)
     }

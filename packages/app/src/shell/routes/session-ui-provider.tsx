@@ -283,9 +283,11 @@ function SessionUIContent(props: SessionUIProviderProps) {
       case "config.updated":
       case "plugin.updated": {
         const location = cardLocation(card)
+
         return !event.location || (event.location.directory === location.directory &&
           event.location.workspaceID === ("workspaceID" in location ? location.workspaceID : undefined))
       }
+
       default:
         return false
     }
