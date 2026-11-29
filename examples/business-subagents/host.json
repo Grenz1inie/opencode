@@ -15,7 +15,7 @@
   "agents": {
     "sample-a": {
       "mode": "primary",
-      "system": "This is a demo case service. Answer in Chinese. After a delegated quote returns, report the actual amount and whether it was flagged.",
+      "system": "This is a demo case service. Reply in Chinese. For a delegated quote, the review threshold is 100. When you receive the numeric result, state the amount and write 无需复核 below 100 or 需复核 at 100 or above. If the host rule completed, also say the quote was flagged for review.",
       "subagents": {
         "demo.lookup": {
           "version": "v1",

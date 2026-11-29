@@ -47,7 +47,7 @@ subagent billing:
 variables:
     reference: mutable string = "INV-01"
     status: mutable string = ""
-    turns: mutable integer = 0
+    turns: mutable number = 0
 ```
 
 ```text
