@@ -2,5 +2,7 @@
   "name": "opencode-business-subagents-example",
   "private": true,
   "type": "module",
-  "dependencies": { "effect": "4.1.0" }
+  "dependencies": {
+    "effect": "4.1.0"
+  }
 }

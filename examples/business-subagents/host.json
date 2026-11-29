@@ -1,0 +1,111 @@
+{
+  "experimental": {
+    "action_ui": true,
+    "action_subagents": true,
+    "flight_action": false
+  },
+  "plugins": [
+    {
+      "package": "file:///C:/demo/business-subagents/lookup"
+    },
+    {
+      "package": "file:///C:/demo/business-subagents/review"
+    }
+  ],
+  "agents": {
+    "sample-a": {
+      "mode": "primary",
+      "system": "This is a demo case service. Answer in Chinese. After a delegated quote returns, report the actual amount and whether it was flagged.",
+      "subagents": {
+        "demo.lookup": {
+          "version": "v1",
+          "instructions": "For a lookup, use the date given and show the requested card with show_action_result. For a quote, call demo_quote with the host-bound reference. For a desk visit use demo_schedule, including known desk fields and omitting unknown fields. Reply in Chinese."
+        },
+        "demo.review": "v1"
+      },
+      "subagent_routes": [
+        {
+          "target": "demo.lookup",
+          "when": {
+            "field": "task",
+            "equals": "quote"
+          },
+          "bind": {
+            "reference": "quoteReference"
+          },
+          "delegate": {
+            "returns": {
+              "action": "demo_quote",
+              "fields": {
+                "amount": "number"
+              }
+            },
+            "then": [
+              {
+                "when": {
+                  "field": "amount",
+                  "gte": 100
+                },
+                "run": {
+                  "action": "demo_flag_quote",
+                  "inputs": {
+                    "amount": "amount"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "sample-b": {
+      "mode": "primary",
+      "subagents": {
+        "demo.lookup": "v1",
+        "demo.review": "v1"
+      }
+    }
+  },
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "demo_lookup",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_lookup_v2",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_quote",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_schedule",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_approve",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_flag_quote",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "show_action_result",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
+}

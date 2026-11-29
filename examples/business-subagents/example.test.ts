@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { Widget } from "../../packages/action-ui/src"
 import { Agent } from "../../packages/schema/src/agent"
-import { Config } from "../../packages/schema/src/config"
 import { Session } from "../../packages/schema/src/session"
 import { SessionMessage } from "../../packages/schema/src/session-message"
 import { Tool } from "../../packages/schema/src/tool"
@@ -19,20 +18,23 @@ const context = {
 }
 
 test("both hosts pin the same author version and delegate a bound quote", () => {
-  const config = Schema.decodeUnknownSync(Config.Info)(host)
-  const a = config.agents?.["sample-a"]
-  const b = config.agents?.["sample-b"]
+  const a = host.agents["sample-a"]
+  const b = host.agents["sample-b"]
   expect(a?.subagents?.[lookupRole("v1").name]).toMatchObject({ version: "v1" })
   expect(b?.subagents?.[lookupRole("v1").name]).toBe("v1")
-  expect(a?.subagent_routes).toEqual([{
-    target: "demo.lookup",
-    when: { field: "task", equals: "quote" },
-    bind: { reference: "quoteReference" },
-    delegate: {
-      returns: { action: "demo_quote", fields: { amount: "number" } },
-      then: [{ when: { field: "amount", gte: 100 }, run: { action: "demo_flag_quote", inputs: { amount: "amount" } } }],
+  expect(a?.subagent_routes).toEqual([
+    {
+      target: "demo.lookup",
+      when: { field: "task", equals: "quote" },
+      bind: { reference: "quoteReference" },
+      delegate: {
+        returns: { action: "demo_quote", fields: { amount: "number" } },
+        then: [
+          { when: { field: "amount", gte: 100 }, run: { action: "demo_flag_quote", inputs: { amount: "amount" } } },
+        ],
+      },
     },
-  }])
+  ])
 })
 
 test("installing v2 keeps the v1 target available to other host adoptions", async () => {
@@ -56,21 +58,32 @@ test("handoff binds the generated record and approval uses a different Widget", 
     needsApproval: true,
     receipt: { reference: "REVIEW-01" },
   })
-  expect(lookupRole("v1").handoffs).toEqual([{
-    action: "demo_lookup",
-    target: reviewRole.name,
-    when: { field: "needsApproval", equals: true },
-    store: { recordID: "id" },
-    bind: { record: "id" },
-  }])
+  expect(lookupRole("v1").handoffs).toEqual([
+    {
+      action: "demo_lookup",
+      target: reviewRole.name,
+      when: { field: "needsApproval", equals: true },
+      store: { recordID: "id" },
+      bind: { record: "id" },
+    },
+  ])
 
   const first = lookup.renderers["demo/lookup"]
   const second = reviewCatalog.renderers["demo/review"]
   expect(first.type).not.toBe(second.type)
   expect(first.widget).not.toBe(second.widget)
-  const rendered = Widget.render(first.widget, lookup.widgets[first.widget].body, {
-    $attrs: { label: "查询回执 v1", reference: "REVIEW-01", date: "2026-12-05", showChecks: true, checks: ["日期已匹配"] },
-  }, lookup.components)
+  const rendered = Widget.render(
+    first.widget,
+    lookup.widgets[first.widget].body,
+    {
+      label: "查询回执 v1",
+      reference: "REVIEW-01",
+      date: "2026-12-05",
+      showChecks: true,
+      checks: [{ label: "日期已匹配" }],
+    },
+    lookup.components,
+  )
   expect(rendered.children.map(({ text }) => text)).toContain("日期已匹配")
   expect(rendered.children.flatMap(({ clicks }) => clicks ?? [])).toContainEqual({
     definition: "action/sendMessage",
