@@ -41,6 +41,7 @@ type Compiled = {
     | StandardSchemaV1<Schema.JsonObject, Schema.JsonObject>
   readonly collects: boolean
   readonly prepare: (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<Schema.JsonObject, Tool.Error>
+  readonly validate: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
 }
 
@@ -113,6 +114,64 @@ const paths = (issue: SchemaIssue.Issue) =>
 const diagnostic = (path: readonly PropertyKey[]) =>
   new Tool.Error({ message: `Invalid Action input: ${path.map(String).join(".") || "input"}` })
 
+function inputCodec(catalog: Catalog, name: string) {
+  const declared = own(catalog.types, name)
+
+  return Schema.isSchema(declared) ? declared : standardType(name) ? standardTypes[name] : undefined
+}
+
+export function compileEdit(catalog: Catalog, definition: Definition, name: string, forms: Form.Interface) {
+  const field = own(definition.inputs, name)
+  const codec = field && inputCodec(catalog, field.type)
+
+  if (!field || field.bind || !codec)
+    return Result.fail(new Tool.Error({ message: `Cannot edit inputs.${name} for Action "${definition.name}"` }))
+
+  const collection = collect(catalog, name, field)
+
+  if (Result.isFailure(collection)) return Result.fail(collection.failure)
+
+  const controls = collection.success.controls
+  const invalid = Form.validateFields(controls.map(({ field }) => field))
+
+  if (invalid) return Result.fail(new Tool.Error({ message: invalid }))
+
+  return Result.succeed(Effect.fnUntraced(function* (values: Schema.JsonObject, context: Tool.Context, title: string) {
+    const value = own(values, name)
+    const encoded = value === undefined ? undefined : yield* Schema.encodeEffect(codec)(value).pipe(
+      Effect.mapError(() => diagnostic([name])),
+    )
+    const draft = encoded === undefined ? {} : { [name]: encoded }
+    const [first, ...rest] = controls.map(({ path, field }) => prefill(field, read(draft, path)))
+
+    if (!first) return yield* diagnostic([name])
+
+    const accepted = yield* Deferred.make<Schema.Json>()
+    const answer = yield* forms.ask({
+      sessionID: context.sessionID,
+      title,
+      fields: [first, ...rest],
+      metadata: {
+        kind: "action",
+        action: definition.name,
+        ...(collection.success.editor && { editor: collection.success.editor }),
+      },
+      validate: (reply) => {
+        const draftWithEdits = controls.reduce((input, { path, field }) => write(input, path, own(reply, field.key)), draft)
+
+        return Schema.decodeUnknownEffect(codec)(own(draftWithEdits, name)).pipe(
+          Effect.mapError((error) => diagnostic([name, ...(paths(error.issue)[0] ?? [])]).message),
+          Effect.map((value) => Deferred.succeed(accepted, value).pipe(Effect.asVoid)),
+        )
+      },
+    }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
+
+    if (answer.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
+
+    return { ...values, [name]: yield* Deferred.await(accepted) }
+  }))
+}
+
 export function compile(
   catalog: Catalog,
   definition: Definition,
@@ -121,12 +180,7 @@ export function compile(
   const entries: Entry[] = []
   const bindings: Array<Entry & { readonly read: NonNullable<InputField["bind"]> }> = []
   for (const [name, input] of Object.entries(definition.inputs)) {
-    const declared = own(catalog.types, input.type)
-    const codec = Schema.isSchema(declared)
-      ? declared
-      : standardType(input.type)
-        ? standardTypes[input.type]
-        : undefined
+    const codec = inputCodec(catalog, input.type)
     if (!codec) return Result.fail(new Tool.Error({ message: `Unknown type "${input.type}" at inputs.${name}` }))
     const required = input.is_required === true
     if (input.bind !== undefined) {
@@ -144,6 +198,14 @@ export function compile(
     entries.push({ name, codec, required, collection: collection.success })
   }
   const controls = entries.flatMap(({ collection }) => collection?.controls ?? [])
+  const decodeCanonical = Schema.decodeUnknownEffect(Schema.Struct(Object.fromEntries(
+    [...entries, ...bindings].map(({ name, codec, required }) => [
+      name, required ? Schema.toType(codec) : Schema.optionalKey(Schema.toType(codec)),
+    ]),
+  )))
+  const validate = (input: Schema.JsonObject) => decodeCanonical(input).pipe(
+    Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? [])),
+  )
   const bind = bindings.length
     ? Effect.fnUntraced(function* (context: ActionContext) {
         const values = yield* Effect.forEach(bindings, ({ name, codec, required, read }) =>
@@ -175,6 +237,7 @@ export function compile(
     return Result.succeed({
       schema: advertised,
       collects: false,
+      validate,
       prepare: (input: Schema.JsonObject) =>
         Effect.succeed(bind ? Object.fromEntries(Object.entries(input).filter(([name]) => supplied.has(name))) : input),
       ...(bind && { bind }),
@@ -249,7 +312,7 @@ export function compile(
     if (state.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
     return yield* Deferred.await(accepted)
   })
-  return Result.succeed({ schema, collects: true, prepare, ...(bind && { bind }) })
+  return Result.succeed({ schema, collects: true, prepare, validate, ...(bind && { bind }) })
 }
 
 const editableDraft = Effect.fnUntraced(function* (
