@@ -1,0 +1,1812 @@
+{
+  "hostCommit": "a1d16fdbf0e172b4a1d4c6e27bdaeb07894a7b81",
+  "entry": "OpenCode native chat",
+  "isolatedHeadlessChromium": true,
+  "guide": {
+    "connection": "Use password",
+    "sessions": [
+      {
+        "key": "initial",
+        "sessionID": "ses_dd9db1179ffeSl3VWFxdWWCu96",
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-16",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "targetDelta": {
+          "A": 1,
+          "B": 0
+        }
+      },
+      {
+        "key": "followup",
+        "sessionID": "ses_dd9db1179ffeSl3VWFxdWWCu96",
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-21",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "targetDelta": 1,
+        "reloadTargetDelta": 0
+      }
+    ]
+  },
+  "extension": {
+    "sourceHashes": {
+      "initial": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2",
+      "renamed": "42dc22c389e16698b6b6353fc2e3ee45bbc5d467d516e02dbfd5f55755ab83cb",
+      "retargeted": "e10f80d8271208b9fb8bab3554c3a3bdb25c5688df2aec42858117b7e53b6ab2",
+      "disabled": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2"
+    },
+    "cases": [
+      {
+        "key": "initial",
+        "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+        "messageID": "msg_22624baf20010imxAcLziIJI5I",
+        "prompt": "Reserve an archive pickup for reference ARC-3501 at Central Archive, Desk A. I'll enter the date afterward.",
+        "model": {
+          "id": "archive-fixture",
+          "providerID": "test",
+          "variant": "default"
+        },
+        "modelLabel": "Acceptance fixture\n/\nArchive controlled model",
+        "advertised": [
+          "schedule_archive_pickup"
+        ],
+        "modelDraft": {
+          "reference": "ARC-3501",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          }
+        },
+        "providerToolReplies": [
+          "\"{\\\"receipt\\\":{\\\"reference\\\":\\\"ARC-3501\\\",\\\"pickupDate\\\":\\\"2026-12-16\\\",\\\"collectionDesk\\\":{\\\"branch\\\":\\\"Central Archive\\\",\\\"desk\\\":\\\"Desk A\\\"},\\\"marker\\\":\\\"ARCHIVE-A\\\"}}\""
+        ],
+        "targetCalls": [
+          {
+            "action": "schedule_archive_pickup",
+            "target": "archive-local-a",
+            "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+            "callID": "call_archive-1",
+            "input": {
+              "reference": "ARC-3501",
+              "collectionDesk": {
+                "branch": "Central Archive",
+                "desk": "Desk A"
+              },
+              "pickupDate": "2026-12-16"
+            }
+          }
+        ],
+        "targetDelta": {
+          "A": 1,
+          "B": 0
+        },
+        "toolContent": [
+          {
+            "type": "text",
+            "text": "{\"receipt\":{\"reference\":\"ARC-3501\",\"pickupDate\":\"2026-12-16\",\"collectionDesk\":{\"branch\":\"Central Archive\",\"desk\":\"Desk A\"},\"marker\":\"ARCHIVE-A\"}}"
+          }
+        ],
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-16",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "formFields": [
+          {
+            "key": "pickupDate",
+            "title": "Pickup date",
+            "required": true,
+            "type": "string",
+            "format": "date",
+            "placeholder": "YYYY-MM-DD"
+          }
+        ]
+      },
+      {
+        "key": "followup",
+        "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+        "operation": "change-pickup-date",
+        "originalCallID": "call_archive-1",
+        "revisedCall": {
+          "action": "schedule_archive_pickup",
+          "target": "archive-local-a",
+          "sessionID": "ses_dd9db5b75ffeLFrmgb8WytRR7C",
+          "callID": "c2d76846-5bff-4148-85b7-edb05cb270ff",
+          "input": {
+            "reference": "ARC-3501",
+            "pickupDate": "2026-12-21",
+            "collectionDesk": {
+              "branch": "Central Archive",
+              "desk": "Desk A"
+            }
+          }
+        },
+        "targetDelta": 1,
+        "modelDelta": 0,
+        "reloadTargetDelta": 0,
+        "card": {
+          "reference": "ARC-3501",
+          "pickupDate": "2026-12-21",
+          "collectionDesk": {
+            "branch": "Central Archive",
+            "desk": "Desk A"
+          },
+          "marker": "ARCHIVE-A"
+        }
+      },
+      {
+        "key": "renamed",
+        "sessionID": "ses_dd9db344fffel6WhPeggo2V751",
+        "messageID": "msg_22624d5bc001kmNhCHhazm1G1z",
+        "prompt": "Book the archive collection for ARC-3502 on December 18, 2026 at South Archive. I will provide the desk.",
+        "model": {
+          "id": "archive-fixture",
+          "providerID": "test",
+          "variant": "default"
+        },
+        "modelLabel": "Acceptance fixture\n/\nArchive controlled model",
+        "advertised": [
+          "book_archive_collection"
+        ],
+        "modelDraft": {
+          "reference": "ARC-3502",
+          "pickupDate": "2026-12-18",
+          "collectionDesk": {
+            "branch": "South Archive"
+          }
+        },
+        "providerToolReplies": [
+          "\"{\\\"receipt\\\":{\\\"reference\\\":\\\"ARC-3502\\\",\\\"pickupDate\\\":\\\"2026-12-18\\\",\\\"collectionDesk\\\":{\\\"branch\\\":\\\"South Archive\\\",\\\"desk\\\":\\\"Desk S\\\"},\\\"marker\\\":\\\"ARCHIVE-A\\\"}}\""
+        ],
+        "targetCalls": [
+          {
+            "action": "book_archive_collection",
+            "target": "archive-local-a",
+            "sessionID": "ses_dd9db344fffel6WhPeggo2V751",
+            "callID": "call_archive-3",
+            "input": {
+              "reference": "ARC-3502",
+              "pickupDate": "2026-12-18",
+              "collectionDesk": {
+                "branch": "South Archive",
+                "desk": "Desk S"
+              }
+            }
+          }
+        ],
+        "targetDelta": {
+          "A": 1,
+          "B": 0
+        },
+        "toolContent": [
+          {
+            "type": "text",
+            "text": "{\"receipt\":{\"reference\":\"ARC-3502\",\"pickupDate\":\"2026-12-18\",\"collectionDesk\":{\"branch\":\"South Archive\",\"desk\":\"Desk S\"},\"marker\":\"ARCHIVE-A\"}}"
+          }
+        ],
+        "card": {
+          "reference": "ARC-3502",
+          "pickupDate": "2026-12-18",
+          "collectionDesk": {
+            "branch": "South Archive",
+            "desk": "Desk S"
+          },
+          "marker": "ARCHIVE-A"
+        },
+        "formFields": [
+          {
+            "key": "collectionDesk.branch",
+            "title": "Archive branch",
+            "required": true,
+            "type": "string",
+            "pattern": "^\\s*\\S.*",
+            "default": "South Archive"
+          },
+          {
+            "key": "collectionDesk.desk",
+            "title": "Collection desk",
+            "required": true,
+            "type": "string",
+            "pattern": "^\\s*\\S.*"
+          }
+        ]
+      },
+      {
+        "key": "retargeted",
+        "sessionID": "ses_dd9db21daffefVHNdHz5IQVO60",
+        "messageID": "msg_22624e755001lrJGI5D4TqpaLe",
+        "prompt": "Reserve archive pickup ARC-3503 on December 19, 2026 at East Archive, Desk B.",
+        "model": {
+          "id": "archive-fixture",
+          "providerID": "test",
+          "variant": "default"
+        },
+        "modelLabel": "Acceptance fixture\n/\nArchive controlled model",
+        "advertised": [
+          "book_archive_collection"
+        ],
+        "modelDraft": {
+          "reference": "ARC-3503",
+          "pickupDate": "2026-12-19",
+          "collectionDesk": {
+            "branch": "East Archive",
+            "desk": "Desk B"
+          }
+        },
+        "providerToolReplies": [
+          "\"{\\\"receipt\\\":{\\\"reference\\\":\\\"ARC-3503\\\",\\\"pickupDate\\\":\\\"2026-12-19\\\",\\\"collectionDesk\\\":{\\\"branch\\\":\\\"East Archive\\\",\\\"desk\\\":\\\"Desk B\\\"},\\\"marker\\\":\\\"ARCHIVE-B\\\"}}\""
+        ],
+        "targetCalls": [
+          {
+            "action": "book_archive_collection",
+            "target": "archive-local-b",
+            "sessionID": "ses_dd9db21daffefVHNdHz5IQVO60",
+            "callID": "call_archive-5",
+            "input": {
+              "reference": "ARC-3503",
+              "pickupDate": "2026-12-19",
+              "collectionDesk": {
+                "branch": "East Archive",
+                "desk": "Desk B"
+              }
+            }
+          }
+        ],
+        "targetDelta": {
+          "A": 0,
+          "B": 1
+        },
+        "toolContent": [
+          {
+            "type": "text",
+            "text": "{\"receipt\":{\"reference\":\"ARC-3503\",\"pickupDate\":\"2026-12-19\",\"collectionDesk\":{\"branch\":\"East Archive\",\"desk\":\"Desk B\"},\"marker\":\"ARCHIVE-B\"}}"
+          }
+        ],
+        "card": {
+          "reference": "ARC-3503",
+          "pickupDate": "2026-12-19",
+          "collectionDesk": {
+            "branch": "East Archive",
+            "desk": "Desk B"
+          },
+          "marker": "ARCHIVE-B"
+        }
+      },
+      {
+        "key": "disabled",
+        "sessionID": "ses_dd9db0fa5ffeUNgXvJXMp2ifLC",
+        "prompt": "Reserve archive pickup ARC-3504 on December 20, 2026 at West Archive, Desk D.",
+        "advertised": [],
+        "targetCalls": [],
+        "noForm": true
+      }
+    ]
+  },
+  "inputAndConfirmation": {
+    "forms": [
+      {
+        "case": "partial",
+        "sessionID": "ses_dd9d9bb9dffe4OBENqPz3Iw2ct",
+        "action": "schedule_calibration",
+        "fields": [
+          {
+            "key": "visitDate"
+          }
+        ],
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "required date missing",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
+        "targetInput": {
+          "instrument": "CAL-417",
+          "site": "North Campus",
+          "visitDate": "2027-06-05"
+        },
+        "modelToolReplies": [
+          "{\"receipt\":{\"action\":\"schedule_calibration\",\"input\":{\"instrument\":\"CAL-417\",\"site\":\"North Campus\",\"visitDate\":\"2027-06-05\"}}}"
+        ]
+      },
+      {
+        "case": "complete",
+        "sessionID": "ses_dd9d97417ffeIBp0LJ1TktOtTa",
+        "action": "schedule_calibration",
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
+        "targetInput": {
+          "instrument": "CAL-417",
+          "visitDate": "2027-06-03",
+          "site": "North Campus",
+          "note": "after lunch"
+        },
+        "modelToolReplies": [
+          "{\"receipt\":{\"action\":\"schedule_calibration\",\"input\":{\"instrument\":\"CAL-417\",\"visitDate\":\"2027-06-03\",\"site\":\"North Campus\",\"note\":\"after lunch\"}}}"
+        ]
+      },
+      {
+        "case": "invalid",
+        "sessionID": "ses_dd9d96646ffe2RHOJipPv55nQr",
+        "action": "schedule_calibration",
+        "fields": [
+          {
+            "key": "visitDate"
+          }
+        ],
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "required date missing",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
+        "targetInput": {
+          "instrument": "CAL-417",
+          "site": "North Campus",
+          "visitDate": "2027-06-05"
+        },
+        "modelToolReplies": [
+          "{\"receipt\":{\"action\":\"schedule_calibration\",\"input\":{\"instrument\":\"CAL-417\",\"site\":\"North Campus\",\"visitDate\":\"2027-06-05\"}}}"
+        ]
+      },
+      {
+        "case": "record",
+        "sessionID": "ses_dd9d959a2ffe9tQkgT2QIeCdZg",
+        "action": "record_calibration",
+        "fields": [
+          {
+            "key": "booking.facility",
+            "value": " North Lab "
+          },
+          {
+            "key": "booking.memo",
+            "value": " "
+          },
+          {
+            "key": "booking.slot.visitDate"
+          },
+          {
+            "key": "booking.slot.code",
+            "value": "CAL-418"
+          }
+        ],
+        "editor": {
+          "channel": "lightningDesktopGenAi",
+          "definition": "fixture/calibration-booking-editor"
+        },
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "named editor open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "invalid code rejected",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
+        "targetInput": {
+          "booking": {
+            "facility": " North Lab ",
+            "memo": " ",
+            "slot": {
+              "visitDate": "2027-06-06",
+              "code": "CAL-501",
+              "duration": 40
+            }
+          }
+        },
+        "modelToolReplies": [
+          "{\"receipt\":{\"action\":\"record_calibration\",\"input\":{\"booking\":{\"facility\":\" North Lab \",\"memo\":\" \",\"slot\":{\"visitDate\":\"2027-06-06\",\"code\":\"CAL-501\",\"duration\":40}}}}}"
+        ]
+      },
+      {
+        "case": "review",
+        "sessionID": "ses_dd9d947a1ffeUndaKPoI7XuMoz",
+        "action": "review_calibration",
+        "fields": [
+          {
+            "key": "booking.facility",
+            "value": " North Lab "
+          },
+          {
+            "key": "booking.memo",
+            "value": " "
+          },
+          {
+            "key": "booking.slot.visitDate"
+          },
+          {
+            "key": "booking.slot.code",
+            "value": "CAL-418"
+          }
+        ],
+        "editor": {
+          "channel": "lightningDesktopGenAi",
+          "definition": "fixture/calibration-booking-editor"
+        },
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "named editor open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "invalid code rejected",
+            "targetCalls": 0
+          },
+          {
+            "stage": "accepted input",
+            "targetCalls": 1
+          }
+        ],
+        "targetInput": {
+          "booking": {
+            "facility": "South Lab",
+            "memo": " ",
+            "slot": {
+              "visitDate": "2027-06-06",
+              "code": "CAL-501",
+              "duration": 40
+            }
+          }
+        },
+        "modelToolReplies": [
+          "{\"receipt\":{\"action\":\"review_calibration\",\"input\":{\"booking\":{\"facility\":\"South Lab\",\"memo\":\" \",\"slot\":{\"visitDate\":\"2027-06-06\",\"code\":\"CAL-501\",\"duration\":40}}}}}"
+        ]
+      },
+      {
+        "case": "cancel",
+        "sessionID": "ses_dd9d939fbffe85vnXnJPPFr3DV",
+        "action": "schedule_calibration",
+        "fields": [
+          {
+            "key": "visitDate"
+          }
+        ],
+        "targetCalls": 0,
+        "checkpoints": [
+          {
+            "stage": "date form open",
+            "targetCalls": 0
+          }
+        ],
+        "modelToolReplies": []
+      },
+      {
+        "case": "forbidden",
+        "sessionID": "ses_dd9d92d86ffe062YNDPIZJRVbt",
+        "action": "schedule_calibration",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "modelToolReplies": [
+          "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Invalid Action input: site\"},\"content\":[]}"
+        ]
+      }
+    ],
+    "confirmations": [
+      {
+        "case": "availability",
+        "sessionID": "ses_dd9d9bb94ffe2WHKv1CHH1cOni",
+        "targetCalls": 2,
+        "checkpoints": [],
+        "result": {
+          "north": {
+            "operation": "inspected",
+            "reportID": "CAL-28",
+            "lab": "North Lab"
+          },
+          "hidden": [],
+          "south": {
+            "operation": "inspected",
+            "reportID": "CAL-30",
+            "lab": "South Lab"
+          }
+        },
+        "model": [
+          {
+            "case": "inspect",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "inspect_calibration_report",
+            "replies": []
+          },
+          {
+            "case": "inspect",
+            "offered": [],
+            "replies": [
+              "{\"receipt\":{\"operation\":\"inspected\",\"reportID\":\"CAL-28\",\"lab\":\"North Lab\"}}"
+            ]
+          },
+          {
+            "case": "unavailable",
+            "offered": [],
+            "replies": []
+          },
+          {
+            "case": "reenabled",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "inspect_calibration_report",
+            "replies": []
+          }
+        ]
+      },
+      {
+        "case": "approve",
+        "sessionID": "ses_dd9d96b71ffed94loulnO720IJ",
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "confirmation open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "keyboard shortcut left confirmation pending",
+            "targetCalls": 0
+          }
+        ],
+        "result": {
+          "form": {
+            "kind": "action",
+            "operation": "confirm",
+            "message": "Publish the reviewed calibration report for the lab linked to this session?",
+            "action": "publish_calibration_report",
+            "tool": {
+              "messageID": "msg_226269be4001F2eh0x3jxZZqq2",
+              "id": "call_confirmation-check-6"
+            }
+          },
+          "result": {
+            "operation": "published",
+            "reportID": "CAL-31",
+            "lab": "North Lab"
+          }
+        },
+        "model": [
+          {
+            "case": "approve",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          }
+        ]
+      },
+      {
+        "case": "cancel",
+        "sessionID": "ses_dd9d95e2bffeP7JzKzv3rAPFrd",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "aborted",
+          "message": "The user cancelled the confirmation for \"publish_calibration_report\""
+        },
+        "model": [
+          {
+            "case": "cancel",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          }
+        ]
+      },
+      {
+        "case": "expire",
+        "sessionID": "ses_dd9d94e09ffeMXpTW6gE7auehE",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "tool.execution",
+          "message": "Action \"publish_calibration_report\" is not currently available"
+        },
+        "model": [
+          {
+            "case": "expire",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          },
+          {
+            "case": "expire",
+            "offered": [],
+            "replies": [
+              "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Action \\\"publish_calibration_report\\\" is not currently available\"},\"content\":[]}"
+            ]
+          }
+        ]
+      },
+      {
+        "case": "policy",
+        "sessionID": "ses_dd9d93de9ffeAzgjVJ2c3gU3p6",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "permission.rejected",
+          "message": "Permission denied: publish_calibration_report"
+        },
+        "model": [
+          {
+            "case": "policy",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          },
+          {
+            "case": "policy",
+            "offered": [
+              "inspect_calibration_report"
+            ],
+            "replies": [
+              "{\"error\":{\"type\":\"permission.rejected\",\"message\":\"Permission denied: publish_calibration_report\"},\"content\":[]}"
+            ]
+          }
+        ]
+      },
+      {
+        "case": "deny",
+        "sessionID": "ses_dd9d92eb3ffehvNtvHqfV5nDYt",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "aborted",
+          "message": "The user declined this tool call"
+        },
+        "model": [
+          {
+            "case": "deny",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          }
+        ]
+      },
+      {
+        "case": "three-gates",
+        "sessionID": "ses_dd9d91bffffe7O62WMkAeRhZo7",
+        "targetCalls": 1,
+        "checkpoints": [
+          {
+            "stage": "required input open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "confirmation open",
+            "targetCalls": 0
+          },
+          {
+            "stage": "host permission open",
+            "targetCalls": 0
+          }
+        ],
+        "result": {
+          "operation": "published",
+          "reportID": "CAL-36",
+          "lab": "North Lab"
+        },
+        "model": [
+          {
+            "case": "three",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          }
+        ]
+      },
+      {
+        "case": "late-policy",
+        "sessionID": "ses_dd9d9098affeqDVBRHZoiCjenx",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "permission.rejected",
+          "message": "Permission denied: publish_calibration_report"
+        },
+        "model": [
+          {
+            "case": "late",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          },
+          {
+            "case": "late",
+            "offered": [
+              "inspect_calibration_report"
+            ],
+            "replies": [
+              "{\"error\":{\"type\":\"permission.rejected\",\"message\":\"Permission denied: publish_calibration_report\"},\"content\":[]}"
+            ]
+          }
+        ]
+      },
+      {
+        "case": "expire-input",
+        "sessionID": "ses_dd9d8fa20ffe0hgaGJA5pSfrpx",
+        "targetCalls": 0,
+        "checkpoints": [],
+        "result": {
+          "type": "tool.execution",
+          "message": "Action \"publish_calibration_report\" is not currently available"
+        },
+        "model": [
+          {
+            "case": "expireInput",
+            "offered": [
+              "inspect_calibration_report",
+              "publish_calibration_report"
+            ],
+            "selected": "publish_calibration_report",
+            "replies": []
+          },
+          {
+            "case": "expireInput",
+            "offered": [],
+            "replies": [
+              "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Action \\\"publish_calibration_report\\\" is not currently available\"},\"content\":[]}"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "componentReuse": {
+    "sessionID": "ses_dd9efb07fffel1CZWh6wLKiby7",
+    "sourceCommit": "688614e240ce6f30740539ef0b438b4b724b0fba",
+    "hashesBefore": [
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83",
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83",
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83"
+    ],
+    "hashesAfter": [
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83",
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83",
+      "63c1893b9bdd16bc5df046da6602f3aa91eae0de3dddbffcba7a6877226c1f83"
+    ],
+    "cases": [
+      {
+        "scenario": "menu",
+        "widget": "@widget/c/storefrontMenu",
+        "output": "menu",
+        "before": [
+          "$8.40",
+          "$11.20"
+        ],
+        "after": [
+          "$9.40",
+          "$11.20"
+        ],
+        "click": {
+          "definition": "action/sendMessage",
+          "attributes": {
+            "content": "Tell me about Juniper Kitchen"
+          }
+        }
+      },
+      {
+        "scenario": "inspection",
+        "widget": "checks/inspection",
+        "output": "inspection",
+        "before": [
+          "warning",
+          "info"
+        ],
+        "after": [
+          "success",
+          "info"
+        ],
+        "colorsBefore": [
+          "rgb(254, 250, 236)",
+          "rgb(236, 241, 254)"
+        ],
+        "colorsAfter": [
+          "rgb(231, 249, 234)",
+          "rgb(236, 241, 254)"
+        ]
+      },
+      {
+        "scenario": "badNode",
+        "diagnostic": "Widget output could not be displayed (checks/unknown · $.definition)."
+      },
+      {
+        "scenario": "badAttribute",
+        "diagnostic": "Widget output could not be displayed (checks/unsupported · $.attributes.title)."
+      },
+      {
+        "scenario": "replay",
+        "targetCallsBefore": 6,
+        "targetCallsAfter": 6
+      }
+    ],
+    "modelTurns": [
+      {
+        "case": "menu",
+        "action": "show_registered_menu",
+        "replies": []
+      },
+      {
+        "case": "menu",
+        "replies": [
+          "{\"menu\":{\"storefrontName\":\"Juniper Kitchen\",\"summaryLabel\":\"2 dishes\",\"items\":[{\"name\":\"Ginger Yam\",\"priceLabel\":\"$8.40\",\"description\":\"Roasted yam with ginger.\"},{\"name\":\"Lime Rice\",\"priceLabel\":\"$11.20\",\"description\":\"Steamed rice with lime.\"}]}}"
+        ]
+      },
+      {
+        "case": "menuChanged",
+        "action": "show_registered_menu",
+        "replies": []
+      },
+      {
+        "case": "menuChanged",
+        "replies": [
+          "{\"menu\":{\"storefrontName\":\"Juniper Kitchen\",\"summaryLabel\":\"2 dishes\",\"items\":[{\"name\":\"Ginger Yam\",\"priceLabel\":\"$9.40\",\"description\":\"Roasted yam with ginger.\"},{\"name\":\"Lime Rice\",\"priceLabel\":\"$11.20\",\"description\":\"Steamed rice with lime.\"}]}}"
+        ]
+      },
+      {
+        "case": "inspection",
+        "action": "show_registered_inspection",
+        "replies": []
+      },
+      {
+        "case": "inspection",
+        "replies": [
+          "{\"inspection\":{\"checks\":[{\"reference\":\"QA-31\",\"label\":\"Pressure check\",\"variant\":\"warning\"},{\"reference\":\"QA-32\",\"label\":\"Visual check\",\"variant\":\"info\"}]}}"
+        ]
+      },
+      {
+        "case": "inspectionChanged",
+        "action": "show_registered_inspection",
+        "replies": []
+      },
+      {
+        "case": "inspectionChanged",
+        "replies": [
+          "{\"inspection\":{\"checks\":[{\"reference\":\"QA-31\",\"label\":\"Pressure check\",\"variant\":\"success\"},{\"reference\":\"QA-32\",\"label\":\"Visual check\",\"variant\":\"info\"}]}}"
+        ]
+      },
+      {
+        "case": "badNode",
+        "action": "show_unknown_component",
+        "replies": []
+      },
+      {
+        "case": "badNode",
+        "replies": [
+          "{\"inspection\":{\"checks\":[{\"reference\":\"QA-31\",\"label\":\"Pressure check\",\"variant\":\"warning\"},{\"reference\":\"QA-32\",\"label\":\"Visual check\",\"variant\":\"info\"}]}}"
+        ]
+      },
+      {
+        "case": "badAttribute",
+        "action": "show_unsupported_attribute",
+        "replies": []
+      },
+      {
+        "case": "badAttribute",
+        "replies": [
+          "{\"inspection\":{\"checks\":[{\"reference\":\"QA-31\",\"label\":\"Pressure check\",\"variant\":\"warning\"},{\"reference\":\"QA-32\",\"label\":\"Visual check\",\"variant\":\"info\"}]}}"
+        ]
+      }
+    ]
+  },
+  "interactions": {
+    "widgetSessionID": "ses_dd9eb74b5ffe1Ovq5rgW6NmtYI",
+    "widgetCases": [
+      {
+        "key": "reply only",
+        "resource": "@widget/c/storefrontMenu",
+        "button": "Back to Storefront",
+        "text": "Tell me about DISPATCH-BETA-31",
+        "promptDelta": 1,
+        "messageDelta": 1,
+        "targetDelta": 0,
+        "model": "widget-dispatch",
+        "selected": []
+      },
+      {
+        "key": "model tool",
+        "resource": "@widget/c/storefrontMenu",
+        "button": "Back to Storefront",
+        "text": "Tell me about DISPATCH-ALPHA-31",
+        "promptDelta": 1,
+        "messageDelta": 1,
+        "targetDelta": 1,
+        "model": "widget-selection-check",
+        "selected": [
+          {
+            "test": "model tool",
+            "model": "widget-selection-check",
+            "user": "Tell me about DISPATCH-ALPHA-31",
+            "tools": [
+              "dispatch_record_followup",
+              "dispatch_show_menu",
+              "dispatch_show_menu_renamed",
+              "dispatch_show_reference",
+              "dispatch_show_reference_renamed",
+              "dispatch_show_unknown"
+            ],
+            "invoked": "dispatch_record_followup",
+            "args": {
+              "marker": "DISPATCH-ALPHA-31"
+            },
+            "callID": "call_widget-dispatch-6"
+          }
+        ]
+      },
+      {
+        "key": "renamed message",
+        "resource": "dispatch/menu-renamed",
+        "button": "Review selected storefront",
+        "text": "Tell me about DISPATCH-BETA-31",
+        "promptDelta": 1,
+        "messageDelta": 1,
+        "targetDelta": 0,
+        "model": "widget-selection-check",
+        "selected": []
+      },
+      {
+        "key": "open link",
+        "resource": "dispatch/reference",
+        "button": "Visit reference page",
+        "url": "http://127.0.0.1:46723/widget-destination/dispatch-31?item=reference",
+        "promptDelta": 0,
+        "messageDelta": 0,
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "key": "renamed link",
+        "resource": "dispatch/reference-renamed",
+        "button": "Open selected reference",
+        "url": "http://127.0.0.1:46723/widget-destination/dispatch-31?item=reference",
+        "promptDelta": 0,
+        "messageDelta": 0,
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "key": "denied link",
+        "diagnostic": "Widget dispatch/reference cannot open the URL for action/openLink.",
+        "promptDelta": 0,
+        "messageDelta": 0,
+        "targetDelta": 0,
+        "tabsDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "key": "unknown action",
+        "diagnostic": "Widget dispatch/unknown uses an unsupported action (action/notRegistered).",
+        "promptDelta": 0,
+        "messageDelta": 0,
+        "targetDelta": 0,
+        "tabsDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "key": "saved Widget with action_ui disabled",
+        "enabled": false
+      }
+    ],
+    "widgetPromptAdmissions": [
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the Alpha dispatch storefront.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the Beta dispatch storefront.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Tell me about DISPATCH-BETA-31",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Tell me about DISPATCH-ALPHA-31",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show Beta with the revised menu label.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Tell me about DISPATCH-BETA-31",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the dispatch reference link.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the dispatch reference with its revised label.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the denied protocol example.",
+        "delivery": "steer"
+      },
+      {
+        "endpoint": "/api/session/ses_dd9eb74b5ffe1Ovq5rgW6NmtYI/prompt",
+        "text": "Show the unresolved action example.",
+        "delivery": "steer"
+      }
+    ],
+    "deterministicCases": [
+      {
+        "scenario": "open and cancel",
+        "field": "visitDate",
+        "prefilled": "2026-12-09",
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "Change visit date",
+        "operation": "edit-visit-date",
+        "targetDelta": 1,
+        "modelDelta": 0,
+        "before": "2026-12-09",
+        "after": {
+          "target": "fixture://depot-schedule",
+          "input": {
+            "reference": "DEPOT-32",
+            "depot": "North Rail Depot",
+            "visitDate": "2026-12-10",
+            "tenant": "fixture-tenant-32"
+          },
+          "callID": "f799f19c-6e71-44f6-9881-8b9873565c7d",
+          "sessionID": "ses_dd9e76028ffeccMv0u6hLgWqcK"
+        }
+      },
+      {
+        "scenario": "Move depot visit",
+        "operation": "edit-visit-date",
+        "targetDelta": 1,
+        "modelDelta": 0,
+        "before": "2026-12-10",
+        "after": {
+          "target": "fixture://depot-schedule",
+          "input": {
+            "reference": "DEPOT-32",
+            "depot": "North Rail Depot",
+            "visitDate": "2026-12-12",
+            "tenant": "fixture-tenant-32"
+          },
+          "callID": "220fb71f-d40c-4982-90c3-795e6b059b7a",
+          "sessionID": "ses_dd9e76028ffeccMv0u6hLgWqcK"
+        }
+      },
+      {
+        "scenario": "unknown operation",
+        "error": {
+          "_tag": "RpcError",
+          "type": "InvalidOperation",
+          "message": "This operation is unavailable for the current Action result.",
+          "data": null
+        },
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "wrong session",
+        "error": {
+          "_tag": "RpcError",
+          "type": "Unavailable",
+          "message": "Action result is unavailable in this session.",
+          "data": null
+        },
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "wrong revision",
+        "error": {
+          "_tag": "RpcError",
+          "type": "Conflict",
+          "message": "This Action result has a newer revision.",
+          "data": null
+        },
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "repeated accepted delivery",
+        "error": {
+          "_tag": "RpcError",
+          "type": "Conflict",
+          "message": "This Action result has a newer revision.",
+          "data": null
+        },
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "operation ID re-registered for a different field",
+        "error": {
+          "_tag": "RpcError",
+          "type": "InvalidOperation",
+          "message": "This operation is unavailable for the current Action result.",
+          "data": null
+        },
+        "targetDelta": 0,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "explicit retry",
+        "operation": "retry-visit",
+        "first": {
+          "target": "fixture://depot-schedule",
+          "input": {
+            "reference": "RETRY-32",
+            "depot": "South Rail Depot",
+            "visitDate": "2026-12-11",
+            "tenant": "fixture-tenant-32"
+          },
+          "callID": "call_followup-check-3",
+          "sessionID": "ses_dd9e76028ffeccMv0u6hLgWqcK"
+        },
+        "followup": {
+          "target": "fixture://depot-schedule",
+          "input": {
+            "reference": "RETRY-32",
+            "depot": "South Rail Depot",
+            "visitDate": "2026-12-11",
+            "tenant": "fixture-tenant-32"
+          },
+          "callID": "ca2babd6-b0fe-4df6-9f6a-e748f169e7d9",
+          "sessionID": "ses_dd9e76028ffeccMv0u6hLgWqcK"
+        },
+        "targetDelta": 1,
+        "modelDelta": 0
+      },
+      {
+        "scenario": "unexpected target failure settles without a retry path",
+        "status": "unconfirmed",
+        "targetDelta": 1,
+        "modelDelta": 0
+      }
+    ]
+  },
+  "visibility": {
+    "sessionID": "ses_dd9efabb1ffeffHs1XRgTWCsfk",
+    "resultsAndReopen": [
+      {
+        "test": "normal",
+        "tool": "inspect_archive_batch",
+        "call": "call_archive-output-1",
+        "status": "completed",
+        "timeline": "Archive batch\nARCHIVE_SHARED_NORMAL\nARCHIVE_USER_NORMAL\nOutput details\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_NORMAL\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_NORMAL\"\n    }\n  ]\n}",
+        "actualProviderToolReply": "{\"shared\":[{\"marker\":\"ARCHIVE_SHARED_NORMAL\"}],\"forModel\":\"ARCHIVE_MODEL_NORMAL\"}",
+        "assistantNaturalLanguage": "Archive Action response observed (normal)."
+      },
+      {
+        "test": "empty",
+        "tool": "inspect_archive_batch",
+        "call": "call_archive-output-3",
+        "status": "completed",
+        "timeline": "Archive batch\nNo list items\nOutput details\n{\n  \"shared\": [],\n  \"forUser\": []\n}",
+        "actualProviderToolReply": "{\"shared\":[],\"forModel\":\"ARCHIVE_MODEL_EMPTY\"}",
+        "assistantNaturalLanguage": "Archive Action response observed (empty)."
+      },
+      {
+        "test": "execution",
+        "tool": "inspect_archive_batch",
+        "call": "call_archive-output-5",
+        "status": "error",
+        "timeline": "The Action reported a failure (target).",
+        "actualProviderToolReply": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Action \\\"inspect_archive_batch\\\" failed at target\"},\"content\":[]}",
+        "assistantNaturalLanguage": "Archive Action response observed (execution)."
+      },
+      {
+        "test": "structure",
+        "tool": "inspect_archive_batch",
+        "call": "call_archive-output-7",
+        "status": "error",
+        "timeline": "The result did not match the Action output contract (outputs.shared[0].marker).",
+        "actualProviderToolReply": "{\"error\":{\"type\":\"tool.execution\",\"message\":\"Action \\\"inspect_archive_batch\\\" returned invalid outputs at outputs.shared[0].marker\"},\"content\":[]}",
+        "assistantNaturalLanguage": "Archive Action response observed (structure)."
+      },
+      {
+        "test": "renderer",
+        "tool": "inspect_archive_missing_renderer",
+        "call": "call_archive-output-9",
+        "status": "completed",
+        "timeline": "The Action renderer could not be loaded (renderers.archive/missing-renderer).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_RENDERER\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_RENDERER\"\n    }\n  ]\n}",
+        "actualProviderToolReply": "{\"shared\":[{\"marker\":\"ARCHIVE_SHARED_RENDERER\"}],\"forModel\":\"ARCHIVE_MODEL_RENDERER\"}",
+        "assistantNaturalLanguage": "Archive Action response observed (renderer)."
+      },
+      {
+        "test": "widget",
+        "tool": "inspect_archive_missing_widget",
+        "call": "call_archive-output-11",
+        "status": "completed",
+        "timeline": "Widget output could not be displayed (widgets.archive/missing-widget).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_WIDGET\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_WIDGET\"\n    }\n  ]\n}",
+        "actualProviderToolReply": "{\"shared\":[{\"marker\":\"ARCHIVE_SHARED_WIDGET\"}],\"forModel\":\"ARCHIVE_MODEL_WIDGET\"}",
+        "assistantNaturalLanguage": "Archive Action response observed (widget)."
+      },
+      {
+        "test": "attribute",
+        "tool": "inspect_archive_bad_title",
+        "call": "call_archive-output-13",
+        "status": "completed",
+        "timeline": "Widget output could not be displayed (archive/bad-title · $.children[0].attributes.text).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_ATTRIBUTE\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_ATTRIBUTE\"\n    }\n  ]\n}",
+        "actualProviderToolReply": "{\"shared\":[{\"marker\":\"ARCHIVE_SHARED_ATTRIBUTE\"}],\"forModel\":\"ARCHIVE_MODEL_ATTRIBUTE\"}",
+        "assistantNaturalLanguage": "Archive Action response observed (attribute)."
+      },
+      {
+        "test": "type",
+        "assistantNaturalLanguage": "The requested archive Action is unavailable.",
+        "calls": 7,
+        "advertised": [
+          "inspect_archive_bad_title",
+          "inspect_archive_batch",
+          "inspect_archive_missing_renderer",
+          "inspect_archive_missing_widget"
+        ]
+      },
+      {
+        "test": "normal",
+        "replay": "Archive batch\nARCHIVE_SHARED_NORMAL\nARCHIVE_USER_NORMAL\nOutput details\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_NORMAL\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_NORMAL\"\n    }\n  ]\n}"
+      },
+      {
+        "test": "empty",
+        "replay": "Archive batch\nNo list items\nOutput details\n{\n  \"shared\": [],\n  \"forUser\": []\n}"
+      },
+      {
+        "test": "execution",
+        "replay": "The Action reported a failure (target)."
+      },
+      {
+        "test": "structure",
+        "replay": "The result did not match the Action output contract (outputs.shared[0].marker)."
+      },
+      {
+        "test": "renderer",
+        "replay": "The Action renderer could not be loaded (renderers.archive/missing-renderer).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_RENDERER\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_RENDERER\"\n    }\n  ]\n}"
+      },
+      {
+        "test": "widget",
+        "replay": "Widget output could not be displayed (widgets.archive/missing-widget).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_WIDGET\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_WIDGET\"\n    }\n  ]\n}"
+      },
+      {
+        "test": "attribute",
+        "replay": "Widget output could not be displayed (archive/bad-title · $.children[0].attributes.text).\n\n{\n  \"shared\": [\n    {\n      \"marker\": \"ARCHIVE_SHARED_ATTRIBUTE\"\n    }\n  ],\n  \"forUser\": [\n    {\n      \"marker\": \"ARCHIVE_USER_ATTRIBUTE\"\n    }\n  ]\n}"
+      }
+    ],
+    "targetCalls": 7,
+    "replayTargetDelta": 0,
+    "diagnostics": [
+      "timestamp=2026-11-29T06:49:14.612Z level=WARN run=6b628351 message=\"Skipping invalid Action registration\" action=inspect_archive_unknown_type error=\"Unknown type \\\"archive/unregistered\\\" at outputs.shared.type\""
+    ]
+  },
+  "compatibility": {
+    "flight": {
+      "sessionID": "ses_dd9e70398ffeONB7DVdpz5fKC4",
+      "target": "local://flight-search",
+      "cities": {
+        "originCity": "杭州",
+        "destinationCity": "成都"
+      },
+      "steps": [
+        [
+          "search",
+          "2026-12-05"
+        ],
+        [
+          "reschedule",
+          "2026-12-06"
+        ],
+        [
+          "search",
+          "2026-12-08"
+        ],
+        [
+          "retry",
+          "2026-12-08"
+        ]
+      ],
+      "originalQuery": {
+        "sessionID": "ses_dd9e70398ffeONB7DVdpz5fKC4",
+        "messageID": "msg_2261901b1001xgxnvtQlnwUvJ0",
+        "callID": "call_followup-check-5"
+      },
+      "failedQuery": {
+        "sessionID": "ses_dd9e70398ffeONB7DVdpz5fKC4",
+        "messageID": "msg_226191219001eVhTGQLwJe9Q2D",
+        "callID": "call_followup-check-7"
+      },
+      "cards": {
+        "initial": "2026-12-05\nCA 1741\n杭州 → 成都\n2026-12-05\n08:20 → 11:10\n2h 50m\n¥560\nMU 5495\n杭州 → 成都\n2026-12-05\n14:10 → 17:05\n2h 55m\n¥620\nChange date",
+        "rescheduled": "2026-12-06\nCA 1741\n杭州 → 成都\n2026-12-06\n08:20 → 11:10\n2h 50m\n¥570\nMU 5495\n杭州 → 成都\n2026-12-06\n14:10 → 17:05\n2h 55m\n¥620\nChange date",
+        "failed": "2026-12-08\n\n杭州 → 成都\n\nFlight search failed\n\nRetry search",
+        "retried": "2026-12-08\nCA 1741\n杭州 → 成都\n2026-12-08\n08:20 → 11:10\n2h 50m\n¥560\nMU 5495\n杭州 → 成都\n2026-12-08\n14:10 → 17:05\n2h 55m\n¥620\nChange date"
+      },
+      "targetDeltas": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "editModelDelta": 0,
+      "retryModelDelta": 0,
+      "modelTurns": [
+        {
+          "key": "flight",
+          "model": "followup-check",
+          "replies": [],
+          "invoked": "find_flights",
+          "callID": "call_followup-check-5",
+          "input": {
+            "originCity": "杭州",
+            "destinationCity": "成都"
+          }
+        },
+        {
+          "key": "flight",
+          "model": "followup-check",
+          "replies": [
+            "{\"results\":{\"originCity\":\"杭州\",\"destinationCity\":\"成都\",\"dateOfTravel\":\"2026-12-05\",\"flights\":[{\"number\":\"CA 1741\",\"departure\":\"08:20\",\"arrival\":\"11:10\",\"duration\":\"2h 50m\",\"fare\":560},{\"number\":\"MU 5495\",\"departure\":\"14:10\",\"arrival\":\"17:05\",\"duration\":\"2h 55m\",\"fare\":620}]}}"
+          ]
+        },
+        {
+          "key": "flightFailure",
+          "model": "followup-check",
+          "replies": [],
+          "invoked": "find_flights",
+          "callID": "call_followup-check-7",
+          "input": {
+            "originCity": "杭州",
+            "destinationCity": "成都",
+            "dateOfTravel": "2026-12-08"
+          }
+        },
+        {
+          "key": "flightFailure",
+          "model": "followup-check",
+          "replies": [
+            "{\"error\":{\"type\":\"unknown\",\"message\":\"Flight search failed\"},\"content\":[]}"
+          ]
+        }
+      ],
+      "deniedFollowup": {
+        "scenario": "flight permission changed while the date form was open",
+        "targetDelta": 0,
+        "modelDelta": 0
+      }
+    },
+    "case": {
+      "sessionID": "ses_dd9d914acffe5WoA2R3BFEzLR2",
+      "action": "submit_case",
+      "editor": {
+        "channel": "lightningDesktopGenAi",
+        "definition": "c/caseInputEditor",
+        "resource": "recipes/lightningTypes/caseInput/lightningDesktopGenAi/editor.json"
+      },
+      "fieldsWithDefaults": [
+        {
+          "key": "case_data.subject",
+          "value": "Laboratory access"
+        },
+        {
+          "key": "case_data.priority",
+          "value": "High"
+        },
+        {
+          "key": "case_data.description",
+          "value": "A cabinet is locked."
+        }
+      ],
+      "targetCalls": 1,
+      "result": {
+        "caseNumber": "DEMO-0001",
+        "subject": "Laboratory access",
+        "priority": "High",
+        "description": "A cabinet is locked. Please send the facilities team.",
+        "status": "Simulated"
+      },
+      "modelToolReplies": [
+        "{\"case_number\":\"DEMO-0001\",\"case_result\":{\"caseNumber\":\"DEMO-0001\",\"subject\":\"Laboratory access\",\"priority\":\"High\",\"description\":\"A cabinet is locked. Please send the facilities team.\",\"status\":\"Simulated\"}}"
+      ]
+    },
+    "reviews": {
+      "cases": [
+        {
+          "case": "direct",
+          "action": "show_branch_reviews",
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-1",
+          "prompt": "Read the latest pickup reviews for branch NORTH-33.",
+          "calls": [
+            {
+              "server": "branch-reviews",
+              "tool": "read_reviews",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          },
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "case": "wrapped",
+          "action": "show_invocable_reviews",
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-3",
+          "prompt": "Read those pickup reviews through the Invocable for NORTH-33.",
+          "calls": [
+            {
+              "server": "branch-reviews",
+              "tool": "read_invocable",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          },
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "case": "legacy",
+          "action": "legacy-reviews_read_invocable",
+          "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g",
+          "callID": "call_review-check-5",
+          "prompt": "Use the existing Pronto integration for NORTH-33.",
+          "calls": [
+            {
+              "server": "legacy-reviews",
+              "tool": "read_invocable",
+              "args": {
+                "branch": "NORTH-33",
+                "report": "latest"
+              },
+              "sessionID": "ses_dd9d828ceffeF6AZpKP8KStt7g"
+            }
+          ],
+          "modelToolReply": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          },
+          "userProjection": {
+            "reviews": {
+              "reviewCount": 2,
+              "averageRating": 4.5,
+              "items": [
+                {
+                  "customerName": "Rowan Lee",
+                  "rating": 5,
+                  "orderDate": "2026-11-17",
+                  "comments": "Pickup was ready early"
+                },
+                {
+                  "customerName": "Marin Wu",
+                  "rating": 4,
+                  "orderDate": "2026-11-19",
+                  "comments": "Helpful counter staff"
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  },
+  "replay": {
+    "historic": {
+      "archive": "PR #23 acceptance database",
+      "card": {
+        "sessionID": "ses_ddeab96dfffe4aybrSlhFHI9l6",
+        "messageID": "msg_221547beb001BiBqVqaDk7WtBM",
+        "callID": "call_flight-replay-1"
+      },
+      "sourceProjection": {
+        "originCity": "杭州",
+        "destinationCity": "成都",
+        "dateOfTravel": "2026-12-05",
+        "flights": [
+          {
+            "number": "CA 1741",
+            "departure": "08:20",
+            "arrival": "11:10",
+            "duration": "2h 50m",
+            "fare": 560
+          },
+          {
+            "number": "MU 5495",
+            "departure": "14:10",
+            "arrival": "17:05",
+            "duration": "2h 55m",
+            "fare": 620
+          }
+        ]
+      },
+      "savedProjection": {
+        "originCity": "杭州",
+        "destinationCity": "成都",
+        "dateOfTravel": "2026-12-06",
+        "flights": [
+          {
+            "number": "CA 1741",
+            "departure": "08:20",
+            "arrival": "11:10",
+            "duration": "2h 50m",
+            "fare": 570
+          },
+          {
+            "number": "MU 5495",
+            "departure": "14:10",
+            "arrival": "17:05",
+            "duration": "2h 55m",
+            "fare": 620
+          }
+        ]
+      },
+      "revision": "03fcf327-fd26-41e9-9a1c-68fb2e587a84",
+      "refresh": true,
+      "reconnect": true,
+      "reopen": true,
+      "targetDelta": 0,
+      "modelDelta": 0
+    },
+    "generic": {
+      "original": "call_replay-check-1",
+      "current": "6097bbae-3c63-466c-951b-1e71db8b2dd7",
+      "oldDate": "2026-12-09",
+      "savedDate": "2026-12-10",
+      "duplicate": {
+        "accepted": 1,
+        "conflict": 1,
+        "forms": 1,
+        "targetDelta": 1,
+        "modelDelta": 0
+      },
+      "replay": {
+        "oldAndRedelivered": "Conflict",
+        "crossSession": "Unavailable",
+        "expired": "ConditionFailed",
+        "permission": "PermissionDenied",
+        "targetDelta": 0
+      },
+      "refresh": true,
+      "reconnect": true,
+      "reopen": true,
+      "modelProbe": {
+        "model": "replay-check",
+        "originalModelProjection": true,
+        "targetDelta": 0
+      },
+      "additional": {
+        "stagedRevert": "Unavailable",
+        "changedSchema": "Rejected",
+        "slowEligibilityPreservesRevision": true,
+        "targetDelta": 0
+      }
+    },
+    "visibility": {
+      "userDetails": true,
+      "userFallback": true,
+      "modelOnlyInProvider": true,
+      "neitherHidden": true,
+      "fallbackRefreshReconnectReopenAndExpiry": true,
+      "noExecutorReadOnly": true,
+      "targetDelta": 0
+    }
+  },
+  "realModel": {
+    "sourceHash": "0db4a78dde8faa4761820379123f45a23b73a5e6ce88aca1e70840b918ad09c2",
+    "key": "live",
+    "sessionID": "ses_dd9d9bad6ffe5hSJlVeCayqy96",
+    "messageID": "msg_226266e27001r1mFe5NFIfUoXO",
+    "prompt": "我想预约一次档案取阅，档案编号 ARC-3527。请安排在 2026 年 12 月 17 日，馆区 River Archive，取阅台 Desk C。资料已经齐了，帮我直接预约一次。",
+    "model": {
+      "id": "chat-latest",
+      "providerID": "openai",
+      "variant": "default"
+    },
+    "modelLabel": "OpenAI\n/\nChat Latest (Instant)",
+    "mode": "Instant",
+    "reasoningSupported": false,
+    "provider": "OpenAI Responses",
+    "targetCalls": [
+      {
+        "action": "schedule_archive_pickup",
+        "target": "archive-local-a",
+        "sessionID": "ses_dd9d9bad6ffe5hSJlVeCayqy96",
+        "callID": "call_113128e366a74ffba68b40a9ad20d9cd",
+        "input": {
+          "reference": "ARC-3527",
+          "pickupDate": "2026-12-17",
+          "collectionDesk": {
+            "branch": "River Archive",
+            "desk": "Desk C"
+          }
+        }
+      }
+    ],
+    "targetDelta": {
+      "A": 1,
+      "B": 0
+    },
+    "toolContent": [
+      {
+        "type": "text",
+        "text": "{\"receipt\":{\"reference\":\"ARC-3527\",\"pickupDate\":\"2026-12-17\",\"collectionDesk\":{\"branch\":\"River Archive\",\"desk\":\"Desk C\"},\"marker\":\"ARCHIVE-A\"}}"
+      }
+    ],
+    "card": {
+      "reference": "ARC-3527",
+      "pickupDate": "2026-12-17",
+      "collectionDesk": {
+        "branch": "River Archive",
+        "desk": "Desk C"
+      },
+      "marker": "ARCHIVE-A"
+    }
+  }
+}
