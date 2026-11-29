@@ -40,7 +40,7 @@ export function mcpActionFailure(
   })
 }
 
-const validateOutput = (schema: OutputSchema, value: Schema.Json, path = "$.structuredContent") =>
+const validateOutput = (schema: OutputSchema, value: Schema.Json, path: string) =>
   Effect.tryPromise({
     try: async () => {
       const check = await validator(schema)
@@ -88,7 +88,8 @@ const structuredOutput = Effect.fnUntraced(function* (
     return yield* failure(parsed.diagnostic.stage, parsed.diagnostic.path)
 
   if (outputSchema) {
-    const value = array && outputSchema.type === "array" ? [structured.success] : structured.success
+    // Salesforce publishes an object schema for the single envelope on its legacy path.
+    const value = array && outputSchema.type !== "object" ? [structured.success] : structured.success
     yield* validateOutput(outputSchema, value, pathAtSource("$.structuredContent"))
   }
 

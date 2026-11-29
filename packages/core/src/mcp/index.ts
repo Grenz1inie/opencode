@@ -67,7 +67,7 @@ export type Tool = McpClient.Tool & {
   readonly action?: Mcp.ActionConfig
 }
 export type ToolResultContent = McpClient.CallToolContent
-export type ToolResult = McpClient.CallToolResult & { readonly outputSchema?: McpClient.Tool["outputSchema"] }
+export type ToolResult = McpClient.CallToolResult
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
 export type PromptResult = McpClient.GetPromptResult
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
@@ -1110,6 +1110,7 @@ export const layer = (options?: Options) =>
               args: input.args,
               sessionID: input.sessionID,
               ...(input.prontoInvocable ? { prontoInvocable: true } : {}),
+              ...(input.configuredOnly ? { listedOnly: true } : {}),
             })
           const failed = (owner: string) =>
             Effect.mapError(
@@ -1132,13 +1133,7 @@ export const layer = (options?: Options) =>
               tool: input.name,
               message: unavailable(server, target.entry.status),
             })
-          return yield* target.entry.connection.recovering(target.client, (connection) => {
-            if (!input.configuredOnly) return call(connection)
-
-            const tool = target.entry.connection.tools?.find((tool) => tool.name === input.name)
-            if (!tool) return Effect.fail(new Error("The configured server does not list this tool"))
-            return call(connection).pipe(Effect.map((result) => ({ ...result, outputSchema: tool.outputSchema })))
-          }).pipe(failed("server"))
+          return yield* target.entry.connection.recovering(target.client, call).pipe(failed("server"))
         }),
         instructions: Effect.fn("MCP.instructions")(function* () {
           return Array.from(entries)

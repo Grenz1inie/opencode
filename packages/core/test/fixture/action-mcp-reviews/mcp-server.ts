@@ -1,4 +1,5 @@
-import { Server, type Tool } from "@modelcontextprotocol/server"
+import { isJSONRPCRequest } from "@modelcontextprotocol/client"
+import { Server, type CallToolRequestParams, type Tool } from "@modelcontextprotocol/server"
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio"
 import { appendFileSync } from "node:fs"
 import { empty, markers, reviews } from "./data"
@@ -28,7 +29,7 @@ server.setRequestHandler("tools/list", async () => ({
   ],
 }))
 
-server.setRequestHandler("tools/call", async ({ params }) => {
+function call(params: CallToolRequestParams) {
   const args = params.arguments
   const report = args?.report
   const trace = process.env.MCP_REVIEW_TRACE
@@ -71,6 +72,18 @@ server.setRequestHandler("tools/call", async ({ params }) => {
     extra: "RAW_MCP_FIELD_33",
   }
   return { content: rawText(structuredContent), structuredContent, ...(report === "tool-error" && { isError: true }) }
-})
+}
 
-await server.connect(new StdioServerTransport())
+server.setRequestHandler("tools/call", async ({ params }) => call(params))
+const transport = new StdioServerTransport()
+await server.connect(transport)
+const receive = transport.onmessage
+transport.onmessage = (message) => {
+  // Pronto sends a legacy array at the wire boundary. The SDK server enforces object roots.
+  if (isJSONRPCRequest(message) && message.method === "tools/call" && message.params?.name === "read_invocable") {
+    const result = call(message.params as CallToolRequestParams)
+    void transport.send({ jsonrpc: "2.0", id: message.id, result })
+  } else {
+    receive?.(message)
+  }
+}

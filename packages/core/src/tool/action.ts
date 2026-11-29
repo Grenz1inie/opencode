@@ -1,7 +1,7 @@
 export * as ActionTool from "./action.js"
 
 import { ActionOutput, Widget } from "@opencode/flight-action"
-import type { Catalog, Definition } from "@opencode/plugin/action"
+import { McpTarget, type Catalog, type Definition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
@@ -30,12 +30,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
 }
 
 const Confirmation = Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })
-const readMcpTarget = Schema.decodeUnknownOption(Schema.Struct({
-  kind: Schema.Literal("mcp"),
-  server: Schema.NonEmptyString,
-  tool: Schema.NonEmptyString,
-  adapter: Schema.optionalKey(Schema.Literal("pronto-review-invocable")),
-}))
+const readMcpTarget = Schema.decodeUnknownOption(McpTarget)
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
 const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
@@ -195,17 +190,16 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       }
       const targetInput = bound ? { ...values, ...bound } : values
       const perform = Effect.gen(function* () {
-        const raw = yield* (typeof target === "function"
-          ? Effect.suspend(() => target(targetInput, targetContext)).pipe(Effect.mapError(targetFailure))
+        const raw = yield* typeof target === "function"
+          ? Effect.suspend(() => target(targetInput, targetContext)).pipe(
+              Effect.mapError(targetFailure),
+              Effect.catchDefect((cause) =>
+                Effect.die(cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError
+                  ? cause
+                  : targetFailure()),
+              ),
+            )
           : runMcpTarget(host.mcp, target, targetInput, targetContext)
-        ).pipe(
-          Effect.catchDefect((cause) => {
-            if (cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError)
-              return Effect.die(cause)
-
-            return Effect.die(targetFailure())
-          }),
-        )
         const value = yield* Schema.decodeUnknownEffect(output)(raw).pipe(
           Effect.mapError(({ issue }) => invalidOutputs(outputIssuePath(output.ast, firstIssuePath(issue)))),
           Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),

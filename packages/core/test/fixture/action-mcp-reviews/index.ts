@@ -1,4 +1,3 @@
-import { CustomerReviews } from "@opencode/flight-action"
 import type { Catalog, Definition } from "@opencode/plugin/action"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
@@ -59,7 +58,25 @@ const catalog: Catalog = {
   },
   renderers: { review: { type: "review-summary", output: "reviews", widget: "review/customer-reviews" } },
   widgets: {
-    "review/customer-reviews": { label: "Branch customer reviews", body: CustomerReviews.resource },
+    "review/customer-reviews": {
+      label: "Branch customer reviews",
+      body: {
+        definition: "tile/widget",
+        children: [
+          { definition: "tile/text", attributes: { text: "Branch reviews", variant: "h2" } },
+          { definition: "tile/text", attributes: { text: "Average: {!$attrs.averageRating}/5 ({!$attrs.reviewCount} reviews)" } },
+          {
+            definition: "tile/column",
+            meta: { forEach: "{!$attrs.items}", forItem: "$review" },
+            children: [
+              { definition: "tile/text", attributes: { text: "{!$review.customerName}", variant: "h4" } },
+              { definition: "tile/text", attributes: { text: "{!$review.orderDate} · {!$review.rating}/5" } },
+              { definition: "tile/text", attributes: { text: "{!$review.comments}" } },
+            ],
+          },
+        ],
+      },
+    },
     "audit/fields": {
       label: "Branch audit fields",
       body: {
@@ -72,7 +89,7 @@ const catalog: Catalog = {
     },
     "audit/invalid": {
       label: "Invalid audit widget",
-      body: { definition: "tile/text", attributes: { text: "{!$attrs.shared}", variant: "{!$attrs.userOnly}" } },
+      body: { definition: "tile/text", attributes: { text: "{!$attrs.shared}", emphasis: "{!$attrs.userOnly}" } },
     },
   },
 }

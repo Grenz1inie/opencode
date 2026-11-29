@@ -48,6 +48,9 @@ if (
 ) throw new Error("Pronto Invocable review resources do not match")
 
 const decodeOutput = Schema.decodeUnknownResult(acceptedOutput)
+const failureFlag = Schema.Struct({ isSuccess: Schema.Literal(false) })
+const envelopeFailed = Schema.is(failureFlag)
+const outputFailed = Schema.is(Schema.Struct({ outputValues: failureFlag }))
 const decodeEnvelope = Schema.decodeUnknownResult(Schema.Struct({
   actionName: Schema.optionalKey(Schema.String),
   isSuccess: Schema.Boolean,
@@ -118,17 +121,16 @@ type Invocable = { reviews: typeof wrapper.Type } | { diagnostic: ActionOutput.D
 
 export function invocable(value: unknown, outerPath = "$.structuredContent"): Invocable {
   const innerPath = outerPath + ".outputValues"
+  if (envelopeFailed(value)) return { diagnostic: { stage: "actionResult", path: outerPath + ".isSuccess" } }
+  if (outputFailed(value)) return { diagnostic: { stage: "actionResult", path: innerPath + ".isSuccess" } }
+
   const outer = decodeEnvelope(value)
   if (outer._tag === "Failure")
     return { diagnostic: { stage: "actionSchema", path: issuePath(outer.failure.issue, outerPath) } }
-  if (!outer.success.isSuccess)
-    return { diagnostic: { stage: "actionResult", path: outerPath + ".isSuccess" } }
 
   const inner = decodeResponse(outer.success.outputValues)
   if (inner._tag === "Failure")
     return { diagnostic: { stage: "actionSchema", path: issuePath(inner.failure.issue, innerPath) } }
-  if (!inner.success.isSuccess)
-    return { diagnostic: { stage: "actionResult", path: innerPath + ".isSuccess" } }
 
   const reviews = decodeOutput(inner.success.reviews)
   if (reviews._tag === "Failure")
