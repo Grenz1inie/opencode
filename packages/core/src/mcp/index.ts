@@ -67,7 +67,7 @@ export type Tool = McpClient.Tool & {
   readonly action?: Mcp.ActionConfig
 }
 export type ToolResultContent = McpClient.CallToolContent
-export type ToolResult = McpClient.CallToolResult
+export type ToolResult = McpClient.CallToolResult & { readonly outputSchema?: McpClient.Tool["outputSchema"] }
 export type Prompt = McpClient.Prompt & { readonly server: ServerName }
 export type PromptResult = McpClient.GetPromptResult
 /** Experimental: a skill entry a server lists through MCP Skills, a beta extension. */
@@ -201,6 +201,8 @@ export interface Interface extends State.Transformable<Editor> {
     readonly args?: Record<string, unknown>
     readonly sessionID?: Session.ID
     readonly prontoInvocable?: boolean
+    /** Resolve the listed tool on the configured server and return its declared output schema. */
+    readonly configuredOnly?: boolean
   }) => Effect.Effect<ToolResult, NotFoundError | ToolCallError>
   readonly instructions: () => Effect.Effect<ServerInstructions[]>
   readonly prompts: () => Effect.Effect<Prompt[]>
@@ -1121,7 +1123,7 @@ export const layer = (options?: Options) =>
           // An attached client owns the tools it lists, even when a configured server shares its name, and
           // owns its name outright when no configured server has it.
           const client = attached.get(server)?.at(-1)
-          if (client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
+          if (!input.configuredOnly && client && (client.tools.some((tool) => tool.name === input.name) || !entries.has(server)))
             return yield* call(client.client).pipe(failed("client"))
           const target = yield* connected(server)
           if (!target.client)
@@ -1130,7 +1132,13 @@ export const layer = (options?: Options) =>
               tool: input.name,
               message: unavailable(server, target.entry.status),
             })
-          return yield* target.entry.connection.recovering(target.client, call).pipe(failed("server"))
+          return yield* target.entry.connection.recovering(target.client, (connection) => {
+            if (!input.configuredOnly) return call(connection)
+
+            const tool = target.entry.connection.tools?.find((tool) => tool.name === input.name)
+            if (!tool) return Effect.fail(new Error("The configured server does not list this tool"))
+            return call(connection).pipe(Effect.map((result) => ({ ...result, outputSchema: tool.outputSchema })))
+          }).pipe(failed("server"))
         }),
         instructions: Effect.fn("MCP.instructions")(function* () {
           return Array.from(entries)

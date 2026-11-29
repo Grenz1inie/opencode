@@ -1,6 +1,8 @@
 import { ToolFailure } from "@opencode/ai/effect"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
+import type { McpTarget } from "@opencode/plugin/action"
 import type { ActionConfig } from "@opencode/schema/mcp"
+import type { Tool } from "@opencode/schema/tool"
 import { Effect, Schema } from "effect"
 import type { Mcp } from "../mcp/index.js"
 
@@ -38,6 +40,34 @@ export function mcpActionFailure(
   })
 }
 
+const validateOutput = (schema: OutputSchema, value: Schema.Json, path = "$.structuredContent") =>
+  Effect.tryPromise({
+    try: async () => {
+      const check = await validator(schema)
+      if (!check(value)) throw new Error("Invalid MCP output")
+    },
+    catch: () => mcpActionFailure("mcpSchema", path),
+  })
+
+export const runMcpTarget = Effect.fnUntraced(function* (
+  mcp: Pick<Mcp.Interface, "callTool">,
+  target: McpTarget,
+  args: Schema.JsonObject,
+  context: Tool.Context,
+) {
+  const source = `${target.server}/${target.tool}`
+  const result = yield* mcp.callTool({
+    server: target.server, name: target.tool, args, sessionID: context.sessionID, configuredOnly: true,
+  }).pipe(Effect.mapError(() => mcpActionFailure("call", source)))
+  if (result.isError) return yield* mcpActionFailure("call", source)
+
+  const path = source + " · $.structuredContent"
+  const output = decodeStructured(result.structured)
+  if (output._tag === "Failure") return yield* mcpActionFailure("structured", path)
+  if (result.outputSchema) yield* validateOutput(result.outputSchema, output.success, path)
+  return output.success
+})
+
 export const projectMcpAction = Effect.fnUntraced(function* (
   action: ActionConfig,
   outputSchema: Mcp.Tool["outputSchema"],
@@ -60,13 +90,7 @@ export const projectMcpAction = Effect.fnUntraced(function* (
 
   if (outputSchema) {
     const value = array && outputSchema.type === "array" ? [structured.success] : structured.success
-    yield* Effect.tryPromise({
-      try: async () => {
-        const check = await validator(outputSchema)
-        if (!check(value)) throw new Error("Invalid MCP output")
-      },
-      catch: () => mcpActionFailure("mcpSchema"),
-    })
+    yield* validateOutput(outputSchema, value)
   }
 
   if (parsed) {

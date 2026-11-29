@@ -7,18 +7,22 @@ import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
-import { Effect, Exit, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
+import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
 import { Form } from "../form.js"
 import type { KV } from "../kv.js"
+import type { Mcp } from "../mcp/index.js"
 import { Permission } from "../permission.js"
 import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionInput } from "./action-input.js"
+import { McpTool } from "./mcp.js"
+import { runMcpTarget } from "./mcp-action.js"
 import { normalizedName } from "./runtime.js"
 
 type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly enabled: Effect.Effect<boolean>
   readonly forms: Form.Interface
+  readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
@@ -26,6 +30,11 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
 }
 
 const Confirmation = Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })
+const readMcpTarget = Schema.decodeUnknownOption(Schema.Struct({
+  kind: Schema.Literal("mcp"),
+  server: Schema.NonEmptyString,
+  tool: Schema.NonEmptyString,
+}))
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
 const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
@@ -57,8 +66,9 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
 })
 
 const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Definition, host: Host) {
-  const target = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
-  if (typeof target !== "function") return yield* new Tool.Error({ message: `Unknown target "${definition.target}" at target` })
+  const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
+  const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
+  if (!target) return yield* new Tool.Error({ message: `Unknown or invalid target "${definition.target}" at target` })
   const available = definition.available
   if (available !== undefined && typeof available !== "function")
     return yield* new Tool.Error({ message: `Invalid availability condition for "${definition.name}" at available` })
@@ -77,6 +87,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
   )
   const presentation = resolveView(catalog, definition)
   const action = normalizedName(definition)
+  const permissions = typeof target === "function" ? [action] : [...new Set([action, McpTool.name(target.server, target.tool)])]
   const operations = yield* Schema.decodeUnknownEffect(ActionFollowup.Operations)(definition.followups ?? {}).pipe(
     Effect.mapError((error) => new Tool.Error({ message: `Invalid follow-up operations for "${definition.name}": ${error.message}` })),
   )
@@ -157,14 +168,14 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       }
       if (available && confirmation) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
-      const permission = { action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }
-      yield* host.permission.assert(permission)
+      const requests = permissions.map((action) => ({ action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }))
+      yield* Effect.forEach(requests, host.permission.assert, { discard: true })
       if (followup) yield* followup.check
       const current = available || (input.bind && !followup) ? yield* currentRequest(request) : request
       yield* requireAvailable(current)
       const bound = input.bind && !followup ? yield* input.bind(current) : undefined
       // A decision made in an open permission prompt cannot override a subsequent deny rule.
-      yield* host.assertNotDenied(permission).pipe(
+      yield* Effect.forEach(requests, host.assertNotDenied, { discard: true }).pipe(
         Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
       )
 
@@ -175,8 +186,10 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       }
       const targetInput = bound ? { ...values, ...bound } : values
       const perform = Effect.gen(function* () {
-        const raw = yield* Effect.suspend(() => target(targetInput, targetContext)).pipe(
-          Effect.mapError(targetFailure),
+        const raw = yield* (typeof target === "function"
+          ? Effect.suspend(() => target(targetInput, targetContext)).pipe(Effect.mapError(targetFailure))
+          : runMcpTarget(host.mcp, target, targetInput, targetContext)
+        ).pipe(
           Effect.catchDefect((cause) => {
             if (cause instanceof Form.CancelledError || cause instanceof Permission.DeclinedError)
               return Effect.die(cause)

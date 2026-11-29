@@ -305,6 +305,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
             assertNotDenied: permission.assertNotDenied,
             readSession: context.session.get,
             forms,
+            mcp,
           }),
       },
       terminal: {

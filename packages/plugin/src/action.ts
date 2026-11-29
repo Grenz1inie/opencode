@@ -70,9 +70,16 @@ export interface Definition {
 
 export type Target = (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<unknown, Tool.Error>
 
+/** Resolves the original tool name on a configured MCP server in the Action's Location. */
+export interface McpTarget {
+  readonly kind: "mcp"
+  readonly server: string
+  readonly tool: string
+}
+
 export interface Catalog {
   readonly actions: readonly Definition[]
-  readonly targets: Readonly<Record<string, Target>>
+  readonly targets: Readonly<Record<string, Target | McpTarget>>
   readonly types: Readonly<Record<string, Schema.Codec<Schema.Json, Schema.Json>>>
   /** Editors keyed by input type and then by channel, such as `lightningDesktopGenAi`. */
   readonly editors?: Readonly<Record<string, Readonly<Record<string, Editor>>>>
