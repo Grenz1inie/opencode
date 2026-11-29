@@ -65,6 +65,7 @@ import { Document, Info } from "@opencode/schema/config"
 import { ConfigCompaction } from "@opencode/schema/config/compaction"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Tool } from "@opencode/core/tool"
+import { ActionResult } from "@opencode/core/tool/action-result"
 import type { Info as ToolInfo } from "@opencode/schema/tool"
 import {
   InstructionStateTable,
@@ -1600,6 +1601,103 @@ describe("SessionRunnerLLM", () => {
       expect((yield* s.session.messages({ sessionID: id })).filter((message) => message.type === "user")).toHaveLength(1)
     }
     expect(childCalls).toHaveLength(4)
+  })
+
+  scenario("selects only a completed displayable Action result from the current session", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const session = yield* s.session.get(sessionID)
+    const pluginHost = host()
+    yield* ActionResult.Plugin.effect({
+      ...pluginHost,
+      location: new Location.Info({ ...pluginHost.location, ...session.location }),
+      tool: { ...pluginHost.tool, transform: tools.transform },
+    }).pipe(Effect.provide(permissionLayer({ assertNotDenied: () => Effect.void })))
+    const ids: string[] = []
+    yield* agents.registerSubagent("case-extension", {
+      name: "example.results",
+      version: "v1",
+      description: "Find saved results",
+      instructions: "Find the requested record",
+      actions: ["read_result"],
+    })
+    yield* agents.transform((editor) =>
+      editor.mountSubagents(Agent.defaultID, { "example.results": "v1" }),
+    )
+    yield* tools.transform((editor) =>
+      editor.add({
+        name: "read_result",
+        description: "Read a record",
+        input: Schema.Struct({ displayable: Schema.Boolean }),
+        options: { action: true, codemode: false },
+        execute: ({ displayable }, context) => Effect.sync(() => {
+          const id = ActionResult.referenceID(context)
+          ids.push(id)
+          return {
+            content: JSON.stringify({ resultId: id, outputs: { modelOnly: "MODEL-PROJECTION" } }),
+            metadata: {
+              actionResult: { id, types: displayable ? { label: "text" } : {} },
+              actionOutput: { outputs: displayable ? { label: "USER-RESULT" } : {} },
+              actionFollowup: true,
+            },
+          }
+        }),
+      }),
+    )
+    const route = TestLLM.text('{"kind":"route","target":"example.results"}', "route-results")
+    yield* s.llm.push(
+      route,
+      TestLLM.toolCall("call-result", "read_result", { displayable: true }),
+      TestLLM.toolCall("call-private", "read_result", { displayable: false }),
+      TestLLM.text("The records were read.", "read-done"),
+    )
+    yield* s.runPrompt("Find the two records")
+    expect(ids).toHaveLength(2)
+    const selector = s.requests[1]?.tools.filter((tool) => tool.type === "tool").find(({ name }) => name === "show_action_result")
+    expect(Object.keys(selector?.inputSchema.properties ?? {})).toEqual(["resultId"])
+
+    yield* s.llm.push(
+      route,
+      TestLLM.toolCall("call-unknown", "show_action_result", { resultId: "unknown" }),
+      TestLLM.toolCall("call-hidden", "show_action_result", { resultId: ids[1]! }),
+      TestLLM.toolCall("call-show", "show_action_result", { resultId: ids[0]! }),
+      TestLLM.text("The selected record is shown.", "shown"),
+    )
+    yield* s.runPrompt("Show this result")
+    const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    const toolsById = new Map(parts.flatMap((part) => part.type === "tool" ? [[part.id, part] as const] : []))
+    for (const id of ["call-unknown", "call-hidden"]) {
+      expect(toolsById.get(id)?.state).toMatchObject({
+        status: "error",
+        error: { message: "This Action result is unavailable for display in this session." },
+      })
+    }
+    const state = toolsById.get("call-show")?.state
+    expect(state).toMatchObject({
+      status: "completed",
+      metadata: {
+        actionResultSelection: {
+          id: ids[0],
+          result: { outputs: { label: "USER-RESULT" } },
+          origin: { messageID: expect.any(String), callID: "call-result", followup: true },
+        },
+      },
+    })
+    expect(JSON.stringify(s.requests)).not.toContain("USER-RESULT")
+    expect(JSON.stringify(state)).not.toContain("MODEL-PROJECTION")
+
+    yield* insertSession(otherSessionID)
+    yield* s.llm.push(
+      route,
+      TestLLM.toolCall("call-foreign", "show_action_result", { resultId: ids[0]! }),
+      TestLLM.text("The result is unavailable.", "no-result"),
+    )
+    yield* s.session.prompt({ sessionID: otherSessionID, text: "Show the result", resume: false })
+    yield* s.session.resume(otherSessionID)
+    expect(JSON.stringify(yield* s.session.messages({ sessionID: otherSessionID }))).toContain(
+      "This Action result is unavailable for display in this session.",
+    )
+    expect(ids).toHaveLength(2)
   })
 
   scenario("executes a tool renamed by a session context hook", function* (s) {

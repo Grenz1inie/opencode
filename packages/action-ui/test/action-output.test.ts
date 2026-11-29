@@ -27,3 +27,25 @@ test("keeps model values out of the metadata when nothing is displayable", () =>
   expect(result.metadata.actionOutput).toEqual({ outputs: {} })
   expect(JSON.parse(result.content)).toEqual({ note: "MODEL_ONLY" })
 })
+
+test("selects the Widget and field declared for a saved output type", () => {
+  const result = {
+    outputs: { record: { label: "stored label" } },
+    view: { id: "example/table", label: "Table", body: { definition: "tile/widget" } },
+  }
+  const card = {
+    id: "action-result-1",
+    types: { record: "table-record" },
+    renderer: { type: "table-record", output: "record", widget: "example/table" },
+    result,
+    origin: { messageID: "msg_origin", callID: "call_origin", followup: true },
+  }
+  expect(ActionOutput.selectedPresentation(card)).toEqual({
+    ...result,
+    view: { ...result.view, output: "record" },
+  })
+  expect(ActionOutput.selectedPresentation({ ...card, types: { record: "badge-record" } })).toBeUndefined()
+  expect(ActionOutput.selectedPresentation({ ...card, renderer: { ...card.renderer, widget: "example/badge" } }))
+    .toBeUndefined()
+  expect(ActionOutput.selectedPresentation({ ...card, result: { ...result, outputs: {} } })).toBeUndefined()
+})

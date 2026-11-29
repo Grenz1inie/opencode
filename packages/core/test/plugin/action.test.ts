@@ -192,6 +192,26 @@ scoped.live("keeps input collection and confirmation on the same subagent call",
   }),
 )
 
+scoped.live("provides a saved result ID with the scoped Action's model projection", () =>
+  Effect.gen(function* () {
+    const { forms, invoke } = yield* prepareScopedReview()
+    const approval = yield* openForm(invoke({ sampleID: "CAL-58", purpose: "Inspect the receipt" }))
+    yield* forms.reply({ id: approval.form.id, answer: { confirmed: true } })
+    const result = yield* Fiber.join(approval.fiber)
+    const shownToModel = result.content[0]
+    expect(shownToModel?.type).toBe("text")
+    if (shownToModel?.type !== "text") return
+    const outputs = { receipt: { sampleID: "CAL-58", marker: "reviewed" } }
+    expect(result.output).toEqual(outputs)
+    expect(JSON.parse(shownToModel.text)).toEqual({ resultId: expect.any(String), outputs })
+    expect(result.metadata?.actionResult).toEqual({
+      id: JSON.parse(shownToModel.text).resultId,
+      types: { receipt: "receipt", note: "sampleId" },
+    })
+    expect(result.metadata?.actionOutput.outputs).toEqual({ ...outputs, note: "ok" })
+  }),
+)
+
 scoped.live("keeps the bound input that was ready when confirmation opened", () =>
   Effect.gen(function* () {
     const { forms, host, invoke, received } = yield* prepareScopedReview()
