@@ -1426,6 +1426,83 @@ describe("SessionRunnerLLM", () => {
     expect(names).not.toContain("remote_record")
   })
 
+  scenario("hands a completed Action to another role in the same user request", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const calls: string[] = []
+    yield* agents.registerSubagent("case-extension", {
+      name: "example.lookup",
+      version: "v1",
+      description: "Find a case",
+      instructions: "Private lookup instructions",
+      actions: ["load_case"],
+      handoffs: [{
+        action: "load_case",
+        target: "example.approve",
+        when: { field: "review", equals: true },
+        store: { lastCase: "id" },
+        bind: { record: "id" },
+      }],
+    })
+    yield* agents.registerSubagent("case-extension", {
+      name: "example.approve",
+      version: "v1",
+      description: "Approve a case",
+      instructions: "Private approval instructions",
+      actions: ["approve_case"],
+    })
+    yield* agents.transform((editor) =>
+      editor.mountSubagents(Agent.defaultID, { "example.lookup": "v1", "example.approve": "v1" }),
+    )
+    yield* tools.transform((editor) => {
+      editor.add({
+        name: "load_case",
+        description: "Find the case",
+        input: Schema.Struct({}),
+        output: Schema.Struct({ id: Schema.String, review: Schema.Boolean }),
+        options: { action: true, codemode: false },
+        execute: () => Effect.sync(() => {
+          calls.push("lookup")
+          return { output: { id: "CASE-56", review: true } }
+        }),
+      })
+      editor.add({
+        name: "approve_case",
+        description: "Approve the selected case",
+        input: Schema.Struct({ record: Schema.String }),
+        options: { action: true, actionInputs: ["record"], codemode: false },
+        execute: ({ record }) => Effect.sync(() => {
+          calls.push("approval:" + record)
+          return { content: "Approved " + record }
+        }),
+      })
+    })
+
+    yield* s.llm.push(
+      TestLLM.text('{"kind":"route","target":"example.lookup"}', "route-lookup"),
+      TestLLM.toolCall("call-lookup", "load_case", {}),
+      TestLLM.toolCall("call-approval", "approve_case", {}),
+      TestLLM.text("Case handled", "case-done"),
+    )
+    yield* s.runPrompt("Find the case and handle it")
+    expect(calls).toEqual(["lookup", "approval:CASE-56"])
+    expect((yield* s.session.get(sessionID)).metadata).toMatchObject({ lastCase: "CASE-56" })
+    expect(s.requests).toHaveLength(4)
+    const recipient = s.requests[2]!
+    expect(recipient.tools.map((tool) => tool.name)).toContain("approve_case")
+    expect(recipient.tools.map((tool) => tool.name)).not.toContain("load_case")
+    const instructions = recipient.system.map((part) => part.text).join("\n")
+    expect(instructions).toContain("Private approval instructions")
+    expect(instructions).not.toContain("Private lookup instructions")
+    expect((yield* s.messages).filter((message) => message.type === "user")).toHaveLength(1)
+
+    yield* s.llm.push(TestLLM.text('{"kind":"chat"}', "route-new"), TestLLM.text("Hello", "hello"))
+    yield* s.runPrompt("An unrelated hello")
+    expect(s.requests[4]?.system.some((part) => part.text.includes("Route this user request"))).toBe(true)
+    expect(s.requests[5]?.tools.map((tool) => tool.name)).not.toContain("approve_case")
+    expect(calls).toEqual(["lookup", "approval:CASE-56"])
+  })
+
   scenario("executes a tool renamed by a session context hook", function* (s) {
     const hooks = yield* PluginHooks.Service
     yield* hooks.register("session", "context", (event) =>
