@@ -169,7 +169,7 @@ export const Plugin = {
         messageID,
         request: {
           sessionID,
-          agent: session.agent ?? message.agent,
+          agent: saved.subagent ? message.agent : session.agent ?? message.agent,
           sessionMetadata: session.metadata,
           ...(saved.subagent && { subagent: saved.subagent }),
         },

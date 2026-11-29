@@ -30,7 +30,11 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
-  readonly publishActions: (publication: ActionPublication) => Effect.Effect<unknown, never, Scope.Scope>
+  readonly publishActions: (
+    publication: ActionPublication,
+    tools: readonly Tool.Info[],
+    active: () => boolean,
+  ) => Effect.Effect<unknown, never, Scope.Scope>
   readonly subagentActions: (context: Tool.RequestContext) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
@@ -79,12 +83,6 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   let registered = true
   yield* Scope.addFinalizer(scope, Effect.sync(() => { registered = false }))
   const active = () => registered && enabled.value
-  yield* host.tool.transform((editor) => {
-    if (!enabled.value) return
-    tools.forEach((tool) => {
-      if (tool) editor.add(tool)
-    })
-  }).pipe(Scope.provide(scope))
   const restored = new WeakMap<ActionCopy, Tool.Info>()
   const matches = (copy: ActionCopy) => isDeepStrictEqual(definitions.get(copy.definition.name), copy)
   yield* host.publishActions({
@@ -103,7 +101,7 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
       restored.set(copy, tool)
       return tool
     }),
-  }).pipe(Scope.provide(scope))
+  }, tools.filter((tool) => tool !== undefined), active).pipe(Scope.provide(scope))
 
   return { dispose: Scope.close(scope, Exit.void) }
 })

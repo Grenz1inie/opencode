@@ -307,7 +307,12 @@ export const make = Effect.fn("PluginHost.make")(function* (
               event: context.event,
               permission: context.permission,
               owner: pluginID,
-              publishActions: agents.registerActionCatalog,
+              publishActions: (publication, declared, active) => Effect.gen(function* () {
+                yield* tools.transform((editor) => {
+                  if (active()) editor.addActions(publication, declared)
+                })
+                yield* agents.registerActionCatalog(publication)
+              }),
               subagentActions: Effect.fnUntraced(function* (request) {
                 const selected = request.subagent
                 if (!(yield* subagentsEnabled)) return selected ? [] : undefined

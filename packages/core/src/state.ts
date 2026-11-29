@@ -170,6 +170,8 @@ export interface Interface<State, Editor> extends Transformable<Editor> {
    * value and never touches earlier ones, so callers may retain what they read.
    */
   readonly get: () => State
+  /** Replays the same registrations against a caller's initial values without replacing the shared state. */
+  readonly project: (initialize: (value: State) => void) => State
   /** Marks a changed read-time dependency without scheduling another notification. */
   readonly invalidate: () => void
   /** Changes synchronously, including batched edits and grouped-registration removal. */
@@ -188,11 +190,11 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
     version++
   }
 
-  const get = () => {
-    if (closed || !dirty) return state
+  const rebuild = (initialize?: (value: State) => void) => {
     while (true) {
       const started = version
       const next = options.initial()
+      initialize?.(next)
       const editor = options.editor(next)
       for (const transform of transforms) {
         try {
@@ -206,10 +208,14 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
       }
       if (version !== started) continue
       // Ungrouped failures still propagate; grouped failures restart from a fresh candidate.
-      state = next
-      dirty = false
-      return state
+      return next
     }
+  }
+  const get = () => {
+    if (closed || !dirty) return state
+    state = rebuild()
+    dirty = false
+    return state
   }
 
   // One stable value per State, so a batch's notification Set holds it at most once.
@@ -238,6 +244,7 @@ export function create<State, Editor>(options: Options<State, Editor>): Interfac
 
   return {
     get,
+    project: (initialize) => closed ? state : rebuild(initialize),
     invalidate,
     revision: () => version,
     transform: Effect.fn("State.transform")(function* (update) {

@@ -44,6 +44,11 @@ export interface ActionPublication {
   readonly restore: (copy: ActionCopy) => Effect.Effect<Tool.Info, Tool.Error>
 }
 
+export interface AdoptedAction {
+  readonly publication: ActionPublication
+  readonly tool: Tool.Info
+}
+
 export function captureAction(provider: string, definition: Definition) {
   return Option.getOrUndefined(decode({
     provider,

@@ -9,7 +9,7 @@ import { Bus } from "./bus.js"
 import { KV } from "./kv.js"
 import { Location } from "./location.js"
 import { State } from "./state.js"
-import { ActionCopy, type ActionPublication } from "./tool/action-copy.js"
+import { ActionCopy, type ActionPublication, type AdoptedAction } from "./tool/action-copy.js"
 
 export const ID = Agent.ID
 export type ID = typeof ID.Type
@@ -47,6 +47,7 @@ const decodeAdoption = Schema.decodeUnknownOption(Adoption)
 type Mount = {
   readonly definition: Agent.BusinessSubagent
   readonly copies: Readonly<Record<string, ActionCopy>>
+  readonly unavailable: readonly string[]
 }
 
 type Data = {
@@ -80,7 +81,7 @@ export interface Interface extends State.Transformable<Editor> {
     definition: Agent.BusinessSubagent,
   ) => Effect.Effect<State.Registration, never, Scope.Scope>
   readonly registerActionCatalog: (publication: ActionPublication) => Effect.Effect<State.Registration, never, Scope.Scope>
-  readonly businessActionTools: (request: Tool.RequestContext) => Effect.Effect<ReadonlyMap<string, Tool.Info | undefined>>
+  readonly businessActionTools: (request: Tool.RequestContext) => Effect.Effect<ReadonlyMap<string, AdoptedAction | undefined>>
   readonly businessSubagents: (id: ID) => Effect.Effect<readonly Agent.BusinessSubagent[]>
   readonly businessRouting: (id: ID) => Effect.Effect<BusinessRouting | undefined>
   readonly businessSubagent: (id: ID) => Effect.Effect<Agent.BusinessSubagent | undefined>
@@ -133,14 +134,17 @@ const layer = Layer.effect(
           if (eligible.length === 0) return { version }
 
           // A later version keeps the publisher eligible without changing an adopted definition.
-          const source =
-            saved?.definition.version === version ? saved : eligible.find((entry) => entry.definition.version === version)
+          const publishedVersion = eligible.find((entry) => entry.definition.version === version)
+          const source = saved?.definition.version === version ? saved : publishedVersion
           if (!source) return { version }
           const definition = typeof mount === "string" ? source.definition : { ...source.definition, ...mount }
           const existing = source.actions ?? {}
-          if (!options?.adopt) return { version, definition, copies: existing }
+          const unavailable = publishedVersion ? [] : source.definition.actions.filter((name) => !Object.hasOwn(existing, name))
+          if (!options?.adopt) return { version, definition, copies: existing, unavailable }
 
-          const additions = Array.fromIterable(new Set([...source.definition.actions, ...definition.actions])).flatMap((name) => {
+          // A role that is no longer published cannot adopt a different version's Action under an old reference.
+          const names = new Set([...source.definition.actions, ...definition.actions].filter((name) => !unavailable.includes(name)))
+          const additions = Array.fromIterable(names).flatMap((name) => {
             if (Object.hasOwn(existing, name)) return []
             const owner = data.actionCatalogs.findLast((catalog) => catalog.definitions.has(name))
             const action = owner?.definitions.get(name)
@@ -154,7 +158,7 @@ const layer = Layer.effect(
               Effect.uninterruptible,
             )
           }
-          return { version, definition, copies: adopted.actions ?? {} }
+          return { version, definition, copies: adopted.actions ?? {}, unavailable }
         }),
       )
     const notifyAgents = State.changes(list, () => bus.publish(Agent.Event.Updated, {}).pipe(Effect.asVoid))
@@ -245,11 +249,14 @@ const layer = Layer.effect(
         const mount = selection
           ? mounts.find(({ definition }) => definition.name === selection.name && definition.version === selection.version)
           : mounts.length === 1 ? mounts[0] : undefined
-        const tools = new Map<string, Tool.Info | undefined>()
+        const tools = new Map<string, AdoptedAction | undefined>()
         if (!mount) return tools
 
         for (const name of mount.definition.actions) {
-          if (!Object.hasOwn(mount.copies, name)) continue
+          if (!Object.hasOwn(mount.copies, name)) {
+            if (mount.unavailable.includes(name)) tools.set(name, undefined)
+            continue
+          }
           const copy = mount.copies[name]
           const sources = state.get().actionCatalogs.filter((catalog) =>
             catalog.provider === copy.provider && catalog.provides(copy.definition.target),
@@ -263,10 +270,13 @@ const layer = Layer.effect(
             target: copy.definition.target,
             reason,
           }).pipe(Effect.as(undefined))
-          const tool = yield* publisher
-            ? publisher.restore(copy).pipe(Effect.catch((error) => unavailable(error.message)))
+          const action = yield* publisher
+            ? publisher.restore(copy).pipe(
+                Effect.map((tool) => ({ publication: publisher, tool })),
+                Effect.catch((error) => unavailable(error.message)),
+              )
             : unavailable(sources.length === 0 ? "Target is not registered" : "Target has multiple registrations")
-          tools.set(name, tool)
+          tools.set(name, action)
         }
         return tools
       }),
