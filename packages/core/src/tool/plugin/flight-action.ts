@@ -65,7 +65,7 @@ export const Plugin = {
       callID: string,
       attempt: FlightAction.Attempt = "search",
     ) {
-      yield* Effect.logDebug("Flight search target invoked", { callID, ...input, attempt })
+      yield* Effect.logDebug("Flight search target invoked", { callID, target: FlightAction.definition.target, ...input, attempt })
       return yield* Effect.try({
         try: () => FlightAction.run(input, { attempt }),
         catch: (error) => new ToolFailure({ message: "Flight search failed", error, metadata: { flightFailure: input } }),
@@ -78,7 +78,7 @@ export const Plugin = {
     ) {
       const answer = yield* forms.ask({
         sessionID,
-        title: "Change flight date",
+        title: FlightAction.followups[FlightAction.changeDate.node].label,
         metadata: {
           kind: "action",
           operation: "reschedule",
@@ -165,22 +165,31 @@ export const Plugin = {
               const key = cardKey(card)
               const previous = yield* read(key)
               const view = previous ? FlightAction.bind(previous.outputs).view : source.view
+              const registered = FlightAction.followup(operation)
               const request = view && FlightAction.reschedule(view, operation)
               const failed = previous ? Option.getOrUndefined(readFailure(previous.failure)) : source.failure
-              const retry = FlightAction.isRetry(operation) ? failed : undefined
-              if (revision !== (previous?.revision ?? card.callID) || (!request && !retry))
+              const retry = registered?.kind === "retry" ? failed : undefined
+              if (!registered || revision !== (previous?.revision ?? card.callID) || (!request && !retry))
                 return yield* Effect.fail(
                   call.error("Unavailable", "This action is unavailable for the current flight result.", null),
                 )
 
+              const access = {
+                sessionID: source.sessionID,
+                agent: source.agent,
+                source: { type: "tool" as const, messageID: card.messageID, id: card.callID },
+              }
+              const checkAccess = permission.assertNotDenied({ ...access, action: name, resources: ["*"], save: ["*"] }).pipe(
+                Effect.mapError((error) => call.error("Unavailable", error.message, null)),
+              )
+              yield* checkAccess
+
               const input = retry ?? (request && (yield* askDate(source.sessionID, request)))
               if (!input) return null
 
-              const attempt = retry ? "retry" : "reschedule"
+              const attempt = registered.attempt
               const permitted = yield* permit({
-                sessionID: source.sessionID,
-                agent: source.agent,
-                source: { type: "tool", messageID: card.messageID, id: card.callID },
+                ...access,
                 metadata: { operation: attempt, input },
               }).pipe(
                 Effect.as(true),
@@ -195,6 +204,14 @@ export const Plugin = {
                 ),
               )
               if (!permitted) return null
+
+              const current = yield* original(card)
+              const latest = yield* read(key)
+
+              if (!enabled() || !current || current.agent !== source.agent || revision !== (latest?.revision ?? card.callID))
+                return yield* Effect.fail(call.error("Unavailable", "This action is unavailable for the current flight result.", null))
+
+              yield* checkAccess
 
               const callID = crypto.randomUUID()
               return yield* Effect.gen(function* () {
