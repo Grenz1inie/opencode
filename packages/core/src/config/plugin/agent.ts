@@ -27,11 +27,12 @@ const legacySources = [
 const sourceDirectories = ["agent", "agents", "mode", "modes"] as const
 const decodeAgent = SchemaParser.decodeUnknownResult(ConfigAgent.Info)
 const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
+const decodeSubagentPins = SchemaParser.decodeUnknownResult(ConfigAgent.Info.fields.subagents)
 const formatIssue = SchemaIssue.makeFormatterDefault()
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
 // Fields only V2 understands. A file that uses any of them is read as V2, whatever else it contains.
-const nativeKeys = ["permissions", "request", "system", "disabled", "subagents"]
+const nativeKeys = ["permissions", "request", "system", "disabled"]
 
 export const Plugin = define({
   id: "opencode.config.agent",
@@ -168,9 +169,15 @@ const decode = Effect.fnUntraced(function* (
     yield* Effect.logWarning("ignored unsupported agent fields", { path: file.filepath, fields: unsupported })
   // Native files join a legacy model + variant without sending request/permissions through migration.
   const decoded = legacy
-    ? Result.map(
+    ? Result.flatMap(
         decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
-        ConfigMigrateV1.migrateAgent,
+        (value) => {
+          const agent = ConfigMigrateV1.migrateAgent(value)
+          if (!Object.hasOwn(markdown.data, "subagents")) return Result.succeed(agent)
+          return Result.map(decodeSubagentPins(markdown.data.subagents), (subagents) =>
+            ConfigAgent.Info.make({ ...agent, subagents }),
+          )
+        },
       )
     : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
   if (Result.isFailure(decoded)) {

@@ -90,12 +90,29 @@ it.live("resolves an installed specialist only for hosts that pin the exact name
   }),
 )
 
-it.live("runs a specialist-only Action once for a mounted host and rejects it on unmounted hosts", () =>
+it.live("runs a mounted specialist's Action once and keeps other hosts and stale tool lists from invoking it", () =>
   Effect.gen(function* () {
     const { plugins, host, configPlugin } = yield* setup()
     const tools = yield* Tool.Service
     const inputs: Schema.JsonObject[] = []
+    const shared = { ...action, name: "shared_inspection" }
     yield* host.session.create({ id: sessionID })
+    const invoke = Effect.fnUntraced(function* (host: string) {
+      const agent = Agent.ID.make(host)
+      const snapshot = yield* tools.snapshot(undefined, { context: { sessionID, agent } })
+      const result = yield* snapshot.execute({
+        sessionID,
+        agent,
+        messageID,
+        call: { type: "tool-call", id: "call_inspect", name: action.name, input: { instrument: "CAL-82" } },
+      }).pipe(Effect.result)
+      return { exposed: snapshot.definitions.some((item) => item.name === action.name), result }
+    })
+
+    const uninstalled = yield* invoke("host-a")
+    expect(uninstalled.exposed).toBe(false)
+    expect(uninstalled.result._tag).toBe("Failure")
+
     yield* plugins.activate([
       configPlugin,
       {
@@ -104,7 +121,7 @@ it.live("runs a specialist-only Action once for a mounted host and rejects it on
         effect: Effect.fnUntraced(function* (ctx) {
           yield* ctx.experimental.subagent.register(specialist)
           yield* ctx.experimental.action.register({
-            actions: [{ ...action, scope: "subagent" }],
+            actions: [{ ...action, scope: "subagent" }, shared],
             types: { text: Schema.NonEmptyString },
             targets: {
               [action.target]: (input) =>
@@ -119,18 +136,6 @@ it.live("runs a specialist-only Action once for a mounted host and rejects it on
     ])
     yield* plugins.awaitActivation
 
-    const invoke = Effect.fnUntraced(function* (host: string) {
-      const agent = Agent.ID.make(host)
-      const snapshot = yield* tools.snapshot(undefined, { context: { sessionID, agent } })
-      const result = yield* snapshot.execute({
-        sessionID,
-        agent,
-        messageID,
-        call: { type: "tool-call", id: "call_inspect", name: action.name, input: { instrument: "CAL-82" } },
-      }).pipe(Effect.result)
-      return { exposed: snapshot.definitions.some((item) => item.name === action.name), result }
-    })
-
     for (const agent of ["host-none", "host-missing", "host-version"]) {
       const read = yield* invoke(agent)
       expect(read.exposed).toBe(false)
@@ -142,5 +147,19 @@ it.live("runs a specialist-only Action once for a mounted host and rejects it on
     expect(mounted.exposed).toBe(true)
     expect(mounted.result).toMatchObject({ _tag: "Success", success: { output: { marker: "verified-CAL-82" } } })
     expect(inputs).toEqual([{ instrument: "CAL-82" }])
+
+    const agent = Agent.ID.make("host-none")
+    const old = yield* tools.snapshot(undefined, { context: { sessionID, agent } })
+    expect(old.definitions.map((item) => item.name)).toContain(shared.name)
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => editor.mountSubagents(agent, { [specialist.name]: specialist.version }))
+    const stale = yield* old.execute({
+      sessionID,
+      agent,
+      messageID,
+      call: { type: "tool-call", id: "call_stale", name: shared.name, input: { instrument: "CAL-83" } },
+    }).pipe(Effect.flip)
+    expect(stale.message).toContain(shared.name)
+    expect(inputs).toHaveLength(1)
   }),
 )

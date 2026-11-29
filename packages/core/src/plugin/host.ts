@@ -307,10 +307,10 @@ export const make = Effect.fn("PluginHost.make")(function* (
               event: context.event,
               permission: context.permission,
               owner: pluginID,
-              subagentActionAllowed: (agent, action) =>
+              subagentActions: (agent) =>
                 subagentsEnabled.pipe(
                   Effect.flatMap((enabled) => (enabled ? agents.businessSubagent(agent) : Effect.undefined)),
-                  Effect.map((subagent) => subagent?.actions.includes(action) ?? false),
+                  Effect.map((subagent) => subagent?.actions),
                 ),
               storage: kv,
               assertNotDenied: permission.assertNotDenied,

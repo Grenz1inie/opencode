@@ -28,7 +28,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
-  readonly subagentActionAllowed: (agent: Tool.Context["agent"], name: string) => Effect.Effect<boolean>
+  readonly subagentActions: (agent: Tool.Context["agent"]) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
   readonly readSession: Context["session"]["get"]
@@ -153,28 +153,27 @@ const compile = Effect.fnUntraced(function* (
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
-  const inScope =
-    definition.scope === "subagent"
-      ? (request: Tool.RequestContext) => host.subagentActionAllowed(request.agent, definition.name)
-      : undefined
-  const discover = inScope
+  const requiresMount = definition.scope === "subagent"
+  const inScope = (request: Tool.RequestContext) =>
+    host.subagentActions(request.agent).pipe(
+      Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount),
+    )
+  const discover = requiresMount
     ? (request: Tool.RequestContext) =>
         inScope(request).pipe(Effect.flatMap((allowed) => (allowed && available ? available(request) : Effect.succeed(allowed))))
     : available
   const requireScope = (request: Tool.RequestContext) =>
-    inScope
-      ? inScope(request).pipe(
-          Effect.flatMap((allowed) =>
-            allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" requires a matching subagent mount` }),
-          ),
-        )
-      : Effect.void
+    inScope(request).pipe(
+      Effect.flatMap((allowed) =>
+        allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" is outside the host's subagent scope` }),
+      ),
+    )
 
   const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
       const request = { sessionID: context.sessionID, agent: context.agent }
       const followup = ActionFollowupRuntime.attempt(context)
-      yield* requireScope(request)
+      if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const values = yield* Effect.gen(function* () {
         if (!followup) return yield* input.prepare(rawInput, context)
