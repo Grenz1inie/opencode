@@ -100,7 +100,9 @@ export function createElicitationDock(input: {
             isFormInvalidAnswerError(error) &&
             error.id === request.id
               ? elicitationFields(request.fields).find(
-                  (field) => (field.type === "string" || field.type === "multiselect") && message.endsWith(`: ${field.key}`),
+                  (field) =>
+                    ((field.type === "string" || field.type === "multiselect") && message.endsWith(`: ${field.key}`)) ||
+                    (field.type === "multiselect" && message.startsWith(`Invalid Action input: ${field.key}.`)),
                 )?.key
               : undefined
 

@@ -167,11 +167,7 @@ function applyAnswers(
 ): Effect.Effect<Schema.JsonObject, string> {
   const invalid = controls.find(({ field }) => !acceptsChoice(field, own(answer, field.key)))
   if (invalid) return Effect.fail(diagnostic(invalid.path).message)
-  return Effect.succeed(controls.reduce(
-    (input, { field, path }) =>
-      write(input, path, own(answer, field.key) ?? (field.type === "multiselect" ? [] : undefined)),
-    draft,
-  ))
+  return Effect.succeed(controls.reduce((input, { field, path }) => write(input, path, own(answer, field.key)), draft))
 }
 
 function inputCodec(catalog: Catalog, name: string) {

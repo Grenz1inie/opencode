@@ -663,18 +663,22 @@ test("shows a rejected Action choice beside its native field", async ({ page }) 
         type: "multiselect",
         title: "Notifications",
         required: true,
-        options: [{ value: "email", label: "Email notification" }],
+        options: [
+          { value: "email", label: "Email notification" },
+          { value: "sms", label: "Text notification" },
+        ],
       },
     ],
   }
 
   const replies: unknown[] = []
   await mockServer(page, {
-    forms: () => (replies.length > 2 ? [] : [form]),
+    forms: () => (replies.length > 3 ? [] : [form]),
     onFormReply: (reply) => {
       replies.push(reply.body)
       if (replies.length === 1) return "Missing required form field: delivery.method"
       if (replies.length === 2) return "Missing required form field: delivery.channels"
+      if (replies.length === 3) return "Invalid Action input: delivery.channels.0"
     },
   })
 
@@ -698,11 +702,19 @@ test("shows a rejected Action choice beside its native field", async ({ page }) 
   await expect(dock.getByRole("checkbox", { name: "Email notification", exact: true })).toBeChecked()
   await expect(alert).toHaveCount(0)
   await submit.click()
+  await expect(alert).toHaveText("Invalid Action input: delivery.channels.0")
+
+  await dock.getByText("Email notification", { exact: true }).click()
+  await dock.getByText("Text notification", { exact: true }).click()
+  await expect(dock.getByRole("checkbox", { name: "Text notification", exact: true })).toBeChecked()
+  await expect(alert).toHaveCount(0)
+  await submit.click()
   await expect(dock).toHaveCount(0)
   expect(replies).toEqual([
     { answer: {} },
     { answer: { "delivery.method": "standard" } },
     { answer: { "delivery.method": "standard", "delivery.channels": ["email"] } },
+    { answer: { "delivery.method": "standard", "delivery.channels": ["sms"] } },
   ])
 })
 

@@ -458,6 +458,7 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
             reference: Schema.NonEmptyString,
             method: Schema.String,
             channels: Schema.Array(Schema.String),
+            extras: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
           }),
         },
         editors: {
@@ -468,6 +469,7 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
               fields: [
                 { path: ["method"], type: "select", title: "Delivery method", required: true, options: methods },
                 { path: ["channels"], type: "multiselect", title: "Notices", required: true, options: channels },
+                { path: ["extras"], type: "multiselect", title: "Optional notices", options: channels },
               ],
             },
           },
@@ -492,6 +494,7 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
     expect(form.fields).toEqual([
       { key: "choice.method", title: "Delivery method", type: "string", required: true, options: methods, default: "standard" },
       { key: "choice.channels", title: "Notices", type: "multiselect", required: true, options: channels, default: ["sms"] },
+      { key: "choice.extras", title: "Optional notices", type: "multiselect", required: false, options: channels },
     ])
     expect(received).toEqual([])
 
@@ -515,6 +518,7 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
     expect(outside.form.fields).toEqual([
       expect.not.objectContaining({ default: "unknown" }),
       expect.objectContaining({ default: ["email"] }),
+      expect.objectContaining({ key: "choice.extras" }),
     ])
     expect(received).toHaveLength(1)
     yield* forms.reply({ id: outside.form.id, answer })
