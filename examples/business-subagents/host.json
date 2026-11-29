@@ -19,7 +19,7 @@
       "subagents": {
         "demo.lookup": {
           "version": "v1",
-          "instructions": "For a lookup, use the date given and show the requested card with show_action_result. For a quote, call demo_quote with the host-bound reference. For a desk visit use demo_schedule, including known desk fields and omitting unknown fields. Reply in Chinese."
+          "instructions": "For a lookup, use the date given. If it is missing, call the lookup anyway without a date so OpenCode can collect it in a form. A resultId from the lookup means all required inputs were collected and the lookup succeeded. Show the requested card with show_action_result and do not ask for the date again. For a quote, call demo_quote with the host-bound reference. For a desk visit use demo_schedule, including known desk fields and omitting unknown fields. Reply in Chinese."
         },
         "demo.review": "v1"
       },
