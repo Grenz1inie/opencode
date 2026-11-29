@@ -67,6 +67,7 @@ export interface Loaded {
   readonly messages: ReadonlyArray<SessionMessage.Info>
   readonly tools: Tool.Snapshot
   readonly businessInstructions?: string
+  readonly advanceBusiness?: SessionBusinessRouting.Advance
 }
 
 /**
@@ -291,6 +292,7 @@ const layer = Layer.effect(
         messages,
         tools,
         ...(routed?.instructions && { businessInstructions: routed.instructions }),
+        ...(routed?.advance && { advanceBusiness: routed.advance }),
       }
     })
 

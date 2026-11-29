@@ -318,6 +318,7 @@ const layer = Layer.effect(
               executeTool: (call) => plugins.awaitActivation.pipe(Effect.andThen(prepared.executeTool(call))),
             },
             ...(endsTurnTool === undefined ? {} : { endsTurnTool }),
+            ...(loaded.advanceBusiness && { advanceBusiness: loaded.advanceBusiness }),
             retryAttempt,
             retry: (cause, error, proposed) =>
               retry.decide({

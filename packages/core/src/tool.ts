@@ -114,6 +114,8 @@ export interface CheckInput {
 /** A local execution result after hooks and content normalization. */
 export interface NormalizedResult extends Tool.Result {
   readonly content: ReadonlyArray<Tool.Content>
+  /** The registered Action this execution actually used, if any. */
+  readonly action?: string
 }
 
 export interface Snapshot {
@@ -232,6 +234,7 @@ const layer = Layer.effect(
       yield* hooks.trigger("tool", "execute.after", afterEvent)
       const afterContent = yield* normalizeImages(normalizeContent(afterEvent.result.content, afterEvent.result.output))
       return {
+        ...(tool.options?.action && { action: tool.name }),
         ...(afterEvent.result.output === undefined ? {} : { output: afterEvent.result.output }),
         content: afterContent,
         ...(afterEvent.result.metadata === undefined ? {} : { metadata: afterEvent.result.metadata }),

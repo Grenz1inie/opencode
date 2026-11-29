@@ -6,6 +6,7 @@ import type { ConfigAgent } from "@opencode/schema/config/agent"
 import type { SessionMessage } from "@opencode/schema/session-message"
 import { TextBoundary } from "@opencode/util/text-boundary"
 import { Effect, Option, Result, Schema } from "effect"
+import { Agent as CoreAgent } from "../agent.js"
 import { Bus } from "../bus.js"
 import { Form } from "../form.js"
 import { KV } from "../kv.js"
@@ -17,6 +18,7 @@ import { SessionEvent } from "./event.js"
 import { SessionModelRequest } from "./model-request.js"
 import type { SessionRunnerModel } from "./runner/model.js"
 import type { SessionSchema } from "./schema.js"
+import { SessionStore } from "./store.js"
 import { SessionUsage } from "./usage.js"
 
 const Clarify = Schema.Struct({ kind: Schema.Literal("clarify") })
@@ -26,6 +28,7 @@ const Decision = Schema.Union([
     kind: Schema.Literal("selected"),
     selection: Agent.BusinessSubagentSelection,
     stepError: Schema.optionalKey(Schema.String),
+    transferred: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ kind: Schema.Literal("unavailable"), target: Schema.String }),
   Clarify,
@@ -53,10 +56,19 @@ export interface Routes {
   readonly rules: readonly ConfigAgent.SubagentRoute[]
 }
 
+export interface Step {
+  readonly assistantMessage: SessionMessage.ID
+  readonly actions: readonly { readonly name: string; readonly call: string; readonly output: unknown }[]
+  readonly completed: boolean
+}
+
+export type Advance = (step: Step) => Effect.Effect<boolean>
+
 type Routed = {
   readonly selection?: Agent.BusinessSubagentSelection
   readonly definition?: Agent.BusinessSubagent
   readonly instructions?: string
+  readonly advance?: Advance
 }
 
 export const cacheKey = (sessionID: SessionSchema.ID) => "opencode.business-subagent:" + sessionID
@@ -67,6 +79,8 @@ export const make = Effect.gen(function* () {
   const bus = yield* Bus.Service
   const storage = yield* KV.Service
   const tools = yield* Tool.Service
+  const agents = yield* CoreAgent.Service
+  const sessions = yield* SessionStore.Service
 
   return Effect.fn("SessionBusinessRouting.select")(function* (
     input: Routes & {
@@ -86,13 +100,78 @@ export const make = Effect.gen(function* () {
       directory: input.session.location.directory,
       ...(workspace === undefined ? {} : { workspace }),
     }
+    const save = (decision: Decision) => storage.set(address, { ...scope, decision })
+    const routed = (decision: Decision): Routed => {
+      const route = resolve(decision, input.candidates)
+      const definition = route.definition
+      const handoffs = definition?.handoffs
+      if (decision.kind !== "selected" || decision.transferred || !definition || !handoffs?.length) return route
+      return {
+        ...route,
+        advance: Effect.fn("SessionBusinessRouting.handoff")(function* (step) {
+          let metadata: Schema.JsonObject = {}
+          let next: Extract<Decision, { kind: "selected" }> | undefined
+          for (const rule of handoffs) {
+            const source = step.actions.find(({ name }) => name === rule.action && definition.actions.includes(name))
+            if (!source) continue
+            const output = Option.getOrUndefined(decodeOutput(source.output))
+            if (!output) continue
+            metadata = { ...metadata, ...bindFields(rule.store, output) }
+            const matched = Object.hasOwn(output, rule.when.field) && output[rule.when.field] === rule.when.equals
+            const trace = {
+              session: input.session.id,
+              ...scope,
+              assistantMessage: step.assistantMessage,
+              source: decision.selection.name,
+              action: rule.action,
+              call: source.call,
+              target: rule.target,
+            }
+            yield* Effect.logInfo("Business subagent handoff condition", { ...trace, matched })
+            if (!matched) continue
+            const mounted = yield* agents.businessSubagents(input.host)
+            const target = mounted.find(({ name }) => name === rule.target && name !== decision.selection.name)
+            if (!target) {
+              yield* Effect.logWarning("Business subagent handoff target is unavailable", trace)
+              continue
+            }
+            next = {
+              kind: "selected",
+              selection: { name: target.name, version: target.version, bindings: bindFields(rule.bind, output) },
+              transferred: true,
+            }
+            break
+          }
+          if (Object.keys(metadata).length > 0) {
+            const current = yield* sessions.get(input.session.id)
+            if (!current || current.location.directory !== scope.directory || current.location.workspaceID !== workspace)
+              return false
+            yield* bus.publish(
+              SessionEvent.MetadataUpdated,
+              { sessionID: current.id, metadata: { ...current.metadata, ...metadata } },
+              next && { commit: () => save(next!) },
+            )
+          } else if (next) {
+            yield* save(next)
+          }
+          if (!next) return false
+          yield* Effect.logInfo("Business subagent handed off", {
+            session: input.session.id,
+            ...scope,
+            source: decision.selection.name,
+            target: next.selection.name,
+          })
+          return true
+        }),
+      }
+    }
     if (
       saved?.userMessage === scope.userMessage &&
       saved.host === scope.host &&
       saved.directory === scope.directory &&
       saved.workspace === scope.workspace
     )
-      return resolve(saved.decision, input.candidates)
+      return routed(saved.decision)
 
     const metadata = input.session.metadata ?? {}
     const rule = input.rules.find(
@@ -192,17 +271,16 @@ export const make = Effect.gen(function* () {
       }
       return { decision: { kind: "clarify" }, usage }
     })
-    const save = storage.set(address, { ...scope, decision })
     if (usage) {
       yield* bus.publish(
         SessionEvent.UsageRecorded,
         { sessionID: input.session.id, source: "generate", ...usage },
-        { commit: () => save },
+        { commit: () => save(decision) },
       )
     } else {
-      yield* save
+      yield* save(decision)
     }
-    return resolve(decision, input.candidates)
+    return routed(decision)
   })
 })
 
