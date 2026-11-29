@@ -90,8 +90,8 @@ export const lookupCatalog = (version: Version) =>
           date: { type: "lightning__dateType", title: "查询日期", is_required: true, is_user_input: true },
         },
         outputs: {
-          id: { type: "lightning__textType" },
-          needsApproval: { type: "lightning__booleanType" },
+          id: { type: "demoText" },
+          needsApproval: { type: "demoBoolean" },
           receipt: { type: "demoLookupReceipt", is_displayable: true, filter_from_agent: true },
         },
         followups: { "change-date": { kind: "edit", field: "date", label: "改查询日期" } },
@@ -102,7 +102,7 @@ export const lookupCatalog = (version: Version) =>
         target: "demo.quote",
         scope: "subagent",
         inputs: { reference: text },
-        outputs: { amount: { type: "lightning__numberType" } },
+        outputs: { amount: { type: "demoAmount" } },
       },
       {
         name: "demo_schedule",
@@ -132,6 +132,9 @@ export const lookupCatalog = (version: Version) =>
     // v2 publishes a new declaration. Existing v1 adoptions still need the callback and target.
     actionHooks: { demo_lookup: { available } },
     types: {
+      demoText: Schema.String,
+      demoBoolean: Schema.Boolean,
+      demoAmount: Schema.Number,
       demoLookupReceipt: lookupReceipt,
       demoDesk: Schema.Struct({ branch: Schema.String, desk: Schema.String }),
     },

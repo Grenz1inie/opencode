@@ -41,7 +41,7 @@ export const reviewCatalog = {
       inputs: { record: { type: "lightning__textType", is_required: true } },
       confirmation: { title: "确认审批", message: "批准这条模拟记录？" },
       outputs: {
-        status: { type: "lightning__textType" },
+        status: { type: "demoText" },
         receipt: { type: "demoApprovalReceipt", is_displayable: true, filter_from_agent: true },
       },
       renderer: "demo/review",
@@ -52,7 +52,7 @@ export const reviewCatalog = {
       target: "demo.flag",
       invocation: "rule",
       inputs: { amount: { type: "lightning__numberType", is_required: true } },
-      outputs: { status: { type: "lightning__textType" } },
+      outputs: { status: { type: "demoText" } },
     },
   ],
   targets: {
@@ -64,7 +64,11 @@ export const reviewCatalog = {
     ),
     "demo.flag": trace("demo_flag_quote", () => Effect.succeed({ status: "报价已标记复核" })),
   },
-  types: { demoApprovalReceipt: Schema.Struct({ label: Schema.String, record: Schema.String }) },
+  types: {
+    demoText: Schema.String,
+    demoText: Schema.String,
+    demoApprovalReceipt: Schema.Struct({ label: Schema.String, record: Schema.String }),
+  },
   renderers: { "demo/review": { type: "demoApprovalReceipt", output: "receipt", widget: "demo/approval-card" } },
   widgets: {
     "demo/approval-card": {

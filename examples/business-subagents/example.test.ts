@@ -100,3 +100,14 @@ test("the schedule Editor submits the complete named input", () => {
   })
   expect(() => Schema.decodeUnknownSync(catalog.types.demoDesk)({ desk: "A 台" })).toThrow()
 })
+
+test("each Action output names a type registered by its plugin", () => {
+  for (const catalog of [lookupCatalog("v1"), reviewCatalog]) {
+    for (const action of catalog.actions) {
+      for (const output of Object.values(action.outputs)) {
+        if (!output) continue
+        expect(Object.hasOwn(catalog.types, output.type)).toBe(true)
+      }
+    }
+  }
+})
