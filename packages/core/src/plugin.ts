@@ -24,7 +24,7 @@ const layer = Layer.effect(
     // One slot per requested definition in activation order, including ones whose setup failed, so
     // the prefix diff below stays index-aligned and a failed revision is not retried until it changes.
     const active = new Map<Plugin.ID, Slot>()
-    const actionResources: ActionTool.Resources = new Set()
+    const actionResources = Effect.succeed<ActionTool.Resources>(new Set())
     const lock = Semaphore.makeUnsafe(1)
     const ready = yield* Latch.make(true)
     const pending = new Set<object>()
@@ -78,7 +78,7 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const host = yield* PluginHost.make({ list }, plugin.id, actionResources).pipe(Effect.provideContext(hostContext))
+      const host = yield* PluginHost.make({ list, actionResources }, plugin.id).pipe(Effect.provideContext(hostContext))
       const exit = yield* Effect.suspend(() => plugin.effect(host)).pipe(
         grouped,
         inherit,
@@ -269,6 +269,7 @@ const layer = Layer.effect(
 
     return Service.of({
       activate,
+      actionResources,
       close,
       awaitActivation: ready.await,
       hold,

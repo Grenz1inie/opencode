@@ -725,6 +725,39 @@ it.live("prefers the Action and Widget catalogs for their own resource names", (
   }),
 )
 
+it.live("stops resolving resources from a disposed catalog on a captured Action", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const host = yield* PluginHost.make(plugins, "resource-registration")
+    const targets = {
+      [definition.target]: (input: Schema.JsonObject) =>
+        Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "owned" }, note: "user-only" }),
+    }
+    const registration = yield* host.experimental.action.register({
+      actions: [definition],
+      types,
+      targets,
+      widgets: { [definition.widget]: view },
+    })
+    const shared = { ...definition, name: "inspect_shared_receipt" }
+    yield* plugins.activate([extension("resource-client", { actions: [shared], types, targets })])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const saved = yield* execute(snapshot, input)
+    expect(saved.metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
+    expect((yield* execute(snapshot, input, shared.name)).metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
+
+    yield* registration.dispose
+    const missing = { stage: "widget", path: `widgets.${definition.widget}` }
+    const current = yield* execute(snapshot, input)
+    expect(current.metadata?.actionDiagnostic).toEqual(missing)
+    expect(current.metadata?.actionOutput).not.toHaveProperty("view")
+    expect((yield* execute(snapshot, input, shared.name)).metadata?.actionDiagnostic).toEqual(missing)
+    expect(saved.metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
+  }),
+)
+
 it.live("skips Actions with unresolved references and rejects invalid results from a registered target", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service

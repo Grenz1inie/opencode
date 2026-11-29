@@ -40,8 +40,9 @@ const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
 const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
 
 export const register = Effect.fn("ActionTool.register")(function* (catalog: Catalog, host: Host) {
+  const resources = { widgets: catalog.widgets, components: catalog.components }
   const tools = yield* Effect.forEach(catalog.actions, (definition) =>
-    compile(catalog, definition, host).pipe(
+    compile(catalog, definition, host, resources).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Skipping invalid Action registration", {
           action: definition.name,
@@ -52,8 +53,7 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   )
   const owner = yield* Scope.Scope
   const scope = yield* Scope.fork(owner)
-  if (catalog.widgets || catalog.components) {
-    const resources = { widgets: catalog.widgets, components: catalog.components }
+  if (resources.widgets || resources.components) {
     yield* Effect.acquireRelease(
       Effect.sync(() => host.resources.add(resources)),
       () => Effect.sync(() => {
@@ -74,7 +74,12 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   return { dispose: Scope.close(scope, Exit.void) }
 })
 
-const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Definition, host: Host) {
+const compile = Effect.fnUntraced(function* (
+  catalog: Catalog,
+  definition: Definition,
+  host: Host,
+  resources: ResourceCatalog,
+) {
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
   if (!target) return yield* new Tool.Error({ message: `Unknown or invalid target "${definition.target}" at target` })
@@ -203,7 +208,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       }
       const targetInput = bound ? { ...values, ...bound } : values
       const perform = Effect.gen(function* () {
-        const presentation = resolveView(catalog, definition, host.resources)
+        const presentation = resolveView(catalog, definition, host.resources, resources)
         const raw = yield* typeof target === "function"
           ? Effect.suspend(() => target(targetInput, targetContext)).pipe(
               Effect.mapError(targetFailure),
@@ -294,7 +299,7 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   return Result.succeed({ widget: renderer.widget, ...(output !== undefined && { output }) })
 }
 
-function resolveView(catalog: Catalog, definition: Definition, resources: Resources): {
+function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): {
   view?: ActionOutput.View
   diagnostic?: ActionOutput.Diagnostic
 } {
@@ -304,8 +309,8 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   const { widget, output } = reference.success
   if (widget === undefined) return {}
   const active = Array.from(resources)
-  const owner = catalog.widgets && Object.hasOwn(catalog.widgets, widget)
-    ? catalog
+  const owner = resources.has(local) && local.widgets && Object.hasOwn(local.widgets, widget)
+    ? local
     : active.findLast((entry) => entry.widgets && Object.hasOwn(entry.widgets, widget))
   const resource = owner?.widgets?.[widget]
   const path = `widgets.${widget}`
