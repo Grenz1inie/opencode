@@ -1,3 +1,4 @@
+import { resolveExternalURL } from "@opencode/util/external-url"
 import { createBrowserDraftStore } from "@/runtime/persistence/drafts"
 import { basePath } from "./base-path"
 import type { Platform } from "./platform"
@@ -8,11 +9,9 @@ export function createWebPlatform(version: string) {
     draftStore: createBrowserDraftStore(),
     version,
     openExternal(value) {
-      if (!URL.canParse(value)) return
-      const url = new URL(value)
+      const url = resolveExternalURL(value)
 
-      if (url.protocol !== "http:" && url.protocol !== "https:" && url.protocol !== "mailto:") return
-      window.open(url.href, "_blank", "noopener,noreferrer")
+      if (url) window.open(url, "_blank", "noopener,noreferrer")
     },
     restart: async () => window.location.reload(),
     async notify(title, description, onClick) {

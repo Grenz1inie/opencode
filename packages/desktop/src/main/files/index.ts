@@ -3,11 +3,11 @@ export * as DesktopFiles from "./index"
 import { execFile, spawn } from "node:child_process"
 import { app, clipboard, dialog, nativeImage, shell, webContents } from "electron"
 import { Context, Effect, FileSystem, Layer, Path } from "effect"
+import { resolveExternalURL } from "@opencode/util/external-url"
 import type { DirectoryPickerOptions, FilePickerOptions, SaveFilePickerOptions } from "../../shared/ipc-contract"
 import { scoped } from "../native/logging"
 import { nativeT } from "../native/translations"
 import { assertAttachmentBudget, createPickedFileAuthorizations, readAttachment } from "./attachment-picker"
-import { resolveExternalURL } from "./external-url"
 import { pickerStarts } from "./picker-start"
 
 export type Interface = ReturnType<typeof make>

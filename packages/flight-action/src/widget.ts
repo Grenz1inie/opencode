@@ -49,7 +49,7 @@ export function operation(widget: string, node: Rendered): Operation | undefined
 }
 
 export class BindingError extends Error {
-  constructor(readonly resource: string, readonly path: string, reason: string) {
+  constructor(readonly resource: string, readonly path: string, reason: string, readonly action?: string) {
     super(`${resource} · ${path}: ${reason}`)
   }
 }
@@ -154,7 +154,8 @@ function prepareClicks(resource: string, path: string, value: unknown, allowed: 
   const clicks = Option.getOrUndefined(decodeActions(value))?.click
   if (!clicks) throw new BindingError(resource, attribute, "Invalid click interaction")
   const unsupported = allowed === true ? -1 : clicks.findIndex((click) => !allowed.includes(click.definition))
-  if (unsupported >= 0) throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction")
+  if (unsupported >= 0)
+    throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction", clicks[unsupported]?.definition)
   return clicks
 }
 

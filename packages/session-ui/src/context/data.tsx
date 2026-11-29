@@ -8,6 +8,7 @@ import type {
 import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
+import type { WidgetActionHost } from "../tools/widget-action-host"
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
 
@@ -92,6 +93,7 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     flightReschedule?: FlightRescheduleHost
+    widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
     toolFile?: ToolFileSource
@@ -126,6 +128,9 @@ export const {
       shellOutput: props.shellOutput,
       get flightReschedule() {
         return props.flightReschedule
+      },
+      get widgetActions() {
+        return props.widgetActions
       },
       get turnDiff() {
         return props.turnDiff
