@@ -34,13 +34,14 @@ it.live("restores a legacy flight revision with read-only controls after a permi
     const input = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }
     const first = FlightAction.run(input).tool
 
-    yield* bus.publish(SessionEvent.Step.Started, {
+    const append = (messageID: SessionMessage.ID) => bus.publish(SessionEvent.Step.Started, {
       sessionID,
-      assistantMessageID,
+      assistantMessageID: messageID,
       agent: Agent.defaultID,
       model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") },
       started: 0,
     })
+    yield* append(assistantMessageID)
     yield* bus.publish(SessionEvent.Tool.Input.Started, {
       sessionID,
       assistantMessageID,
@@ -67,5 +68,14 @@ it.live("restores a legacy flight revision with read-only controls after a permi
     expect(yield* client.get(card)).toEqual({ ...previous, available: false })
     expect(yield* client.change({ card, revision: previous.revision, operation: FlightAction.changeDate }).pipe(Effect.flip))
       .toMatchObject({ type: "PermissionDenied" })
+
+    const deliveredLater = SessionMessage.ID.make("msg_000000000000")
+    expect(deliveredLater < assistantMessageID).toBe(true)
+    yield* append(deliveredLater)
+    yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID: deliveredLater } })
+    expect(yield* client.get(card)).toEqual({ ...previous, available: false })
+
+    yield* bus.publish(SessionEvent.RevertEvent.Staged, { sessionID, revert: { messageID: assistantMessageID } })
+    expect(yield* client.get(card).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
   }),
 )

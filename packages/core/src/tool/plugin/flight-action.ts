@@ -126,9 +126,9 @@ export const Plugin = {
       const messageID = Option.getOrUndefined(readMessageID(card.messageID))
       if (!sessionID || !messageID) return
       const session = yield* ownedSession(sessionID)
-      if (!session || (session.revert && messageID >= session.revert.messageID)) return
+      if (!session) return
 
-      const message = yield* sessions.message({ sessionID, messageID })
+      const message = yield* sessions.message({ sessionID, messageID, before: session.revert?.messageID })
       if (message?.type !== "assistant") return
       const agent = session.agent ?? message.agent
 

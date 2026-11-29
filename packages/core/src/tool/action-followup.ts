@@ -146,11 +146,10 @@ export const Plugin = {
       if (
         !session ||
         session.location.directory !== ctx.location.directory ||
-        session.location.workspaceID !== ctx.location.workspaceID ||
-        (session.revert && messageID >= session.revert.messageID)
+        session.location.workspaceID !== ctx.location.workspaceID
       ) return
 
-      const message = yield* sessions.message({ sessionID, messageID })
+      const message = yield* sessions.message({ sessionID, messageID, before: session.revert?.messageID })
 
       if (message?.type !== "assistant") return
 
@@ -237,7 +236,11 @@ export const Plugin = {
       if (saved.status === "unconfirmed") return visible(saved, [])
 
       // Return the saved card within the client's read deadline even if a plugin condition stalls.
-      const operations = yield* readOperations(card, original).pipe(
+      const runtime = yield* Effect.context()
+      const operations = yield* Effect.callback<ActionFollowup.Result["operations"]>((resume) => {
+        const interrupt = Effect.runCallbackWith(runtime)(readOperations(card, original), { onExit: resume })
+        return Effect.sync(interrupt)
+      }).pipe(
         Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed([]) }),
       )
       return visible(saved, operations)
