@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { ActionOutput, Widget } from "@opencode/action-ui"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
@@ -626,6 +627,50 @@ it.live("resolves a Widget from a plugin loaded after its consumer", () =>
 
     yield* plugins.activate([consumer])
     expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
+  }),
+)
+
+it.live("renders a local Widget with a component registered by another plugin", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const component = "library/status"
+    const consumer = extension("component-consumer", {
+      actions: [definition],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+      widgets: {
+        [definition.widget]: {
+          label: "Consumer receipt",
+          body: { definition: component, attributes: { label: "{!$attrs.receipt.sampleID}" } },
+        },
+      },
+    })
+    const producer = extension("component-producer", {
+      actions: [],
+      types: {},
+      targets: {},
+      components: { [component]: { renderer: "badge", attributes: { label: { required: true } } } },
+    })
+    const decode = Schema.decodeUnknownSync(Schema.Struct({ view: ActionOutput.View, outputs: Schema.JsonObject }))
+    const render = (value: unknown) => {
+      const { view, outputs } = decode(value)
+      return Widget.render(view.id, view.body, outputs, view.components)
+    }
+
+    yield* plugins.activate([consumer, producer])
+    const snapshot = yield* tools.snapshot()
+    const result = yield* execute(snapshot, { sampleID: "consumer-49" })
+    const saved = JSON.stringify(decode(result.metadata?.actionOutput))
+    expect(render(JSON.parse(saved))).toMatchObject({ renderer: "badge", attributes: { label: "consumer-49" } })
+
+    yield* plugins.activate([consumer])
+    const next = yield* execute(snapshot, { sampleID: "consumer-50" })
+    expect(() => render(next.metadata?.actionOutput)).toThrow("Unregistered component")
+    expect(render(JSON.parse(saved))).toMatchObject({ renderer: "badge", attributes: { label: "consumer-49" } })
   }),
 )
 

@@ -52,7 +52,7 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   )
   const owner = yield* Scope.Scope
   const scope = yield* Scope.fork(owner)
-  if (catalog.widgets) {
+  if (catalog.widgets || catalog.components) {
     const resources = { widgets: catalog.widgets, components: catalog.components }
     yield* Effect.acquireRelease(
       Effect.sync(() => host.resources.add(resources)),
@@ -303,18 +303,20 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
 
   const { widget, output } = reference.success
   if (widget === undefined) return {}
+  const active = Array.from(resources)
   const owner = catalog.widgets && Object.hasOwn(catalog.widgets, widget)
     ? catalog
-    : Array.from(resources).findLast((entry) => entry.widgets && Object.hasOwn(entry.widgets, widget))
+    : active.findLast((entry) => entry.widgets && Object.hasOwn(entry.widgets, widget))
   const resource = owner?.widgets?.[widget]
   const path = `widgets.${widget}`
   if (!owner || !resource) return { diagnostic: { stage: "widget", path } }
   const decoded = decodeView({ id: widget, label: resource.label, body: resource.body, ...(output !== undefined && { output }) })
   if (Result.isFailure(decoded))
     return { diagnostic: { stage: "widget", path: [path, ...firstIssuePath(decoded.failure.issue)].map(String).join(".") } }
-  if (!owner.components) return { view: decoded.success }
-
-  const selected = Widget.selectComponents(decoded.success.body, owner.components)
+  const componentsByName = Object.fromEntries(
+    [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
+  )
+  const selected = Widget.selectComponents(decoded.success.body, componentsByName)
   if (Object.keys(selected).length === 0) return { view: decoded.success }
 
   // A saved result must be renderable after its producing plugin is unloaded.

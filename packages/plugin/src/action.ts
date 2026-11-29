@@ -90,12 +90,13 @@ export interface Catalog {
   /** Editors keyed by input type and then by channel, such as `lightningDesktopGenAi`. */
   readonly editors?: Readonly<Record<string, Readonly<Record<string, Editor>>>>
   readonly renderers?: Readonly<Record<string, Renderer>>
+  /** Widgets available by name in this Location. An Action prefers its own catalog's Widget. */
   readonly widgets?: Readonly<Record<string, WidgetResource.Definition>>
-  /** Component definitions shared by Widgets in this catalog. Built-in nodes keep their definitions. */
+  /** Components shared in this Location. A Widget prefers its own catalog's components. Built-in nodes keep their definitions. */
   readonly components?: WidgetResource.Components
 }
 
 export interface ExperimentalActionDomain {
-  /** Adds the catalog to this Location for the lifetime of the plugin's scope. */
+  /** Adds the catalog to this Location until disposal. Shared resource names use the latest active registration. */
   readonly register: (catalog: Catalog) => Effect.Effect<Registration, never, Scope.Scope>
 }
