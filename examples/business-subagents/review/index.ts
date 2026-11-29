@@ -1,4 +1,4 @@
-import type { Catalog, Target } from "@opencode/plugin/action"
+import type { Catalog, Definition, Target } from "@opencode/plugin/action"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 
@@ -31,30 +31,32 @@ export const reviewRole = {
   actions: ["demo_approve"],
 }
 
+const actions: readonly Definition[] = [
+  {
+    name: "demo_approve",
+    description: "Approve the bound case. OpenCode asks the user to confirm.",
+    target: "demo.approve",
+    scope: "subagent",
+    inputs: { record: { type: "lightning__textType", is_required: true } },
+    confirmation: { title: "确认审批", message: "批准这条模拟记录？" },
+    outputs: {
+      status: { type: "demoText" },
+      receipt: { type: "demoApprovalReceipt", is_displayable: true, filter_from_agent: true },
+    },
+    renderer: "demo/review",
+  },
+  {
+    name: "demo_flag_quote",
+    description: "Flag a demo quote of at least 100 for review.",
+    target: "demo.flag",
+    invocation: "rule",
+    inputs: { amount: { type: "lightning__numberType", is_required: true } },
+    outputs: { status: { type: "demoText" } },
+  },
+]
+
 export const reviewCatalog = {
-  actions: [
-    {
-      name: "demo_approve",
-      description: "Approve the bound case. OpenCode asks the user to confirm.",
-      target: "demo.approve",
-      scope: "subagent",
-      inputs: { record: { type: "lightning__textType", is_required: true } },
-      confirmation: { title: "确认审批", message: "批准这条模拟记录？" },
-      outputs: {
-        status: { type: "demoText" },
-        receipt: { type: "demoApprovalReceipt", is_displayable: true, filter_from_agent: true },
-      },
-      renderer: "demo/review",
-    },
-    {
-      name: "demo_flag_quote",
-      description: "Flag a demo quote of at least 100 for review.",
-      target: "demo.flag",
-      invocation: "rule",
-      inputs: { amount: { type: "lightning__numberType", is_required: true } },
-      outputs: { status: { type: "demoText" } },
-    },
-  ],
+  actions,
   targets: {
     "demo.approve": trace("demo_approve", (input) =>
       Effect.succeed({
@@ -65,7 +67,6 @@ export const reviewCatalog = {
     "demo.flag": trace("demo_flag_quote", () => Effect.succeed({ status: "报价已标记复核" })),
   },
   types: {
-    demoText: Schema.String,
     demoText: Schema.String,
     demoApprovalReceipt: Schema.Struct({ label: Schema.String, record: Schema.String }),
   },

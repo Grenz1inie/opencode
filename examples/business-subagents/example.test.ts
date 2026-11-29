@@ -20,8 +20,8 @@ const context = {
 test("both hosts pin the same author version and delegate a bound quote", () => {
   const a = host.agents["sample-a"]
   const b = host.agents["sample-b"]
-  expect(a?.subagents?.[lookupRole("v1").name]).toMatchObject({ version: "v1" })
-  expect(b?.subagents?.[lookupRole("v1").name]).toBe("v1")
+  expect(a.subagents["demo.lookup"]).toMatchObject({ version: "v1" })
+  expect(b.subagents["demo.lookup"]).toBe("v1")
   expect(a?.subagent_routes).toEqual([
     {
       target: "demo.lookup",
@@ -43,7 +43,7 @@ test("installing v2 keeps the v1 target available to other host adoptions", asyn
   expect(lookupRole("v2").actions).toContain("demo_lookup_v2")
   expect(current.actions.map(({ name }) => name)).not.toContain("demo_lookup")
   const previous = first.actions.find(({ name }) => name === "demo_lookup")
-  if (!previous) throw new Error("Missing v1 declaration")
+  if (previous?.target !== "demo.lookup-v1") throw new Error("Missing v1 target")
   const run = current.targets[previous.target]
   const output = await Effect.runPromise(run({ reference: "CASE-01", date: "2026-12-05" }, context))
   expect(output).toMatchObject({ needsApproval: false, receipt: { label: "查询回执 v1" } })
@@ -72,6 +72,7 @@ test("handoff binds the generated record and approval uses a different Widget", 
   const second = reviewCatalog.renderers["demo/review"]
   expect(first.type).not.toBe(second.type)
   expect(first.widget).not.toBe(second.widget)
+  if (first.widget !== "demo/lookup-card") throw new Error("Missing lookup Widget mapping")
   const rendered = Widget.render(
     first.widget,
     lookup.widgets[first.widget].body,
@@ -105,7 +106,6 @@ test("each Action output names a type registered by its plugin", () => {
   for (const catalog of [lookupCatalog("v1"), reviewCatalog]) {
     for (const action of catalog.actions) {
       for (const output of Object.values(action.outputs)) {
-        if (!output) continue
         expect(Object.hasOwn(catalog.types, output.type)).toBe(true)
       }
     }

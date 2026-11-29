@@ -1,4 +1,4 @@
-import type { Catalog, Target } from "@opencode/plugin/action"
+import type { Catalog, Definition, Target } from "@opencode/plugin/action"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
 
@@ -74,50 +74,51 @@ export const lookupRole = (version: Version) => ({
   ],
 })
 
-export const lookupCatalog = (version: Version) =>
-  ({
-    actions: [
-      {
-        name: lookupName(version),
-        description:
-          "Look up a case using its reference and YYYY-MM-DD date. Omit date if the user has not supplied one.",
-        target: lookupTarget(version),
-        scope: "subagent",
-        available,
-        renderer: "demo/lookup",
-        inputs: {
-          reference: text,
-          date: { type: "lightning__dateType", title: "查询日期", is_required: true, is_user_input: true },
-        },
-        outputs: {
-          id: { type: "demoText" },
-          needsApproval: { type: "demoBoolean" },
-          receipt: { type: "demoLookupReceipt", is_displayable: true, filter_from_agent: true },
-        },
-        followups: { "change-date": { kind: "edit", field: "date", label: "改查询日期" } },
+export const lookupCatalog = (version: Version) => {
+  const actions: readonly Definition[] = [
+    {
+      name: lookupName(version),
+      description:
+        "Look up a case using its reference and YYYY-MM-DD date. Omit date if the user has not supplied one.",
+      target: lookupTarget(version),
+      scope: "subagent",
+      available,
+      renderer: "demo/lookup",
+      inputs: {
+        reference: text,
+        date: { type: "lightning__dateType", title: "查询日期", is_required: true, is_user_input: true },
       },
-      {
-        name: "demo_quote",
-        description: "Get the numeric quote for the case reference supplied by the host.",
-        target: "demo.quote",
-        scope: "subagent",
-        inputs: { reference: text },
-        outputs: { amount: { type: "demoAmount" } },
+      outputs: {
+        id: { type: "demoText" },
+        needsApproval: { type: "demoBoolean" },
+        receipt: { type: "demoLookupReceipt", is_displayable: true, filter_from_agent: true },
       },
-      {
-        name: "demo_schedule",
-        description:
-          "Schedule a desk visit. Include known desk fields in the nested desk object and leave unknown fields out.",
-        target: "demo.schedule",
-        scope: "subagent",
-        inputs: {
-          reference: text,
-          desk: { type: "demoDesk", is_required: true, is_user_input: true },
-          site: { ...text, bind: ({ sessionMetadata }) => Effect.succeed(sessionMetadata?.site ?? "demo-site") },
-        },
-        outputs: { booking: { type: "demoDesk" } },
+      followups: { "change-date": { kind: "edit", field: "date", label: "改查询日期" } },
+    },
+    {
+      name: "demo_quote",
+      description: "Get the numeric quote for the case reference supplied by the host.",
+      target: "demo.quote",
+      scope: "subagent",
+      inputs: { reference: text },
+      outputs: { amount: { type: "demoAmount" } },
+    },
+    {
+      name: "demo_schedule",
+      description:
+        "Schedule a desk visit. Include known desk fields in the nested desk object and leave unknown fields out.",
+      target: "demo.schedule",
+      scope: "subagent",
+      inputs: {
+        reference: text,
+        desk: { type: "demoDesk", is_required: true, is_user_input: true },
+        site: { ...text, bind: ({ sessionMetadata }) => Effect.succeed(sessionMetadata?.site ?? "demo-site") },
       },
-    ],
+      outputs: { booking: { type: "demoDesk" } },
+    },
+  ]
+  return {
+    actions,
     targets: {
       "demo.lookup-v1": lookup("v1"),
       "demo.lookup-v2": lookup("v2"),
@@ -203,7 +204,8 @@ export const lookupCatalog = (version: Version) =>
         },
       },
     },
-  }) satisfies Catalog
+  } satisfies Catalog
+}
 
 const version: Version = "v1"
 
