@@ -31,11 +31,12 @@ const formatIssue = SchemaIssue.makeFormatterDefault()
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
 // Fields only V2 understands. A file that uses any of them is read as V2, whatever else it contains.
-const nativeKeys = ["permissions", "request", "system", "disabled"]
+const nativeKeys = ["permissions", "request", "system", "disabled", "subagents"]
 
 export const Plugin = define({
   id: "opencode.config.agent",
   effect: Effect.fn(function* (ctx) {
+    const agents = yield* Agent.Service
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
@@ -60,7 +61,7 @@ export const Plugin = define({
       load,
       reload: ctx.agent.reload(),
     })
-    yield* ctx.agent.transform((editor) => {
+    yield* agents.transform((editor) => {
       const permissions = expandPermissions(
         loaded.documents.flatMap((document) => document.info.permissions ?? []),
         global.home,
@@ -80,6 +81,7 @@ export const Plugin = define({
           }
 
           const exists = editor.get(agentID) !== undefined
+          if (item.subagents !== undefined) editor.mountSubagents(agentID, item.subagents)
           editor.update(agentID, (agent) => {
             if (!exists) agent.permissions.push(...permissions)
             if (item.model !== undefined)

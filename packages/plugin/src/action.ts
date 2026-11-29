@@ -53,6 +53,8 @@ export interface Definition {
   readonly name: string
   readonly description: string
   readonly target: string
+  /** Restrict this Action to a mounted business subagent that declares it. */
+  readonly scope?: "subagent"
   readonly widget?: string
   /** Selects a registered renderer for a displayable output type and takes precedence over the direct Widget. */
   readonly renderer?: string

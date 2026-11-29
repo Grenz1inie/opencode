@@ -166,6 +166,8 @@ const layer = Layer.effect(
       yield* mcpTools.flush
       const agent = yield* agents.select(session.agent)
       if (!agent.info) return yield* new AgentNotFoundError({ sessionID: session.id, agent: session.agent ?? agent.id })
+      // A single mounted specialist supplies instructions and Actions without changing the session's host identity.
+      const subagent = (yield* flags.enabled("action_subagents")) ? yield* agents.businessSubagent(agent.id) : undefined
       // Session permissions narrow discovery the same way they narrow the tool snapshot.
       const policy = Permission.Policy.fromRules(agent.info.permissions, session.permissions ?? [])
       const [selected, hasWebSearch, fullCodeMode, opencodeApi, codeModeAgents] = yield* Effect.all(
@@ -182,6 +184,7 @@ const layer = Layer.effect(
       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
       const tools = yield* registry.snapshot(policy, {
         context: { sessionID: session.id, agent: agent.id, sessionMetadata: session.metadata },
+        ...(subagent && { actions: new Set(subagent.actions) }),
         services,
         api: Context.make(CodeModeApi.Service, opencodeApi ? api : CodeModeApi.disabled).pipe(
           Context.add(Location.Service, location),
@@ -226,7 +229,9 @@ const layer = Layer.effect(
           loaded.cwd,
           loaded.entries,
           // Last: it changes whenever the user switches agents, so the sources above stay cached.
-          AgentInstructions.make(agent.info),
+          AgentInstructions.make(
+            subagent ? { ...agent.info, name: Agent.Name.make(subagent.name), instructions: subagent.instructions } : agent.info,
+          ),
         ]),
         tools,
       }

@@ -5,11 +5,12 @@ import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { Flag } from "@opencode/core/flag"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
-import { AbsolutePath } from "@opencode/core/schema"
 import { Tool } from "@opencode/core/tool"
 import { Document, Info } from "@opencode/schema/config"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
+import { FSUtil } from "@opencode/util/fs-util"
+import { Global } from "@opencode/util/global"
 import { Effect, Layer, Schema } from "effect"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
@@ -23,7 +24,6 @@ const specialist = {
   actions: ["inspect_calibration"],
 }
 const newer = { ...specialist, version: "v2", instructions: "Use the revision two instructions." }
-const caller = { ...ConfigAgentPlugin.Plugin, revision: "1" }
 const sessionID = Session.ID.make("ses_inspection")
 const messageID = SessionMessage.ID.make("msg_inspection")
 const action = {
@@ -37,11 +37,15 @@ const action = {
 const setup = Effect.fnUntraced(function* () {
   const plugins = yield* Plugin.Service
   const config = yield* Config.Test
+  const services = yield* Effect.context<Agent.Service | Config.Service | FSUtil.Service | Global.Service>()
+  const configPlugin = {
+    id: ConfigAgentPlugin.Plugin.id,
+    revision: "1",
+    effect: (host) => ConfigAgentPlugin.Plugin.effect(host).pipe(Effect.provide(services)),
+  } satisfies Plugin.Generation
   yield* config.setEntries([
     new Document({
       type: "document",
-      path: AbsolutePath.make("/workspace/opencode.json"),
-      source: "project",
       info: Schema.decodeUnknownSync(Info)({
         agents: {
           "host-a": { subagents: { [specialist.name]: "v1" } },
@@ -54,19 +58,19 @@ const setup = Effect.fnUntraced(function* () {
     }),
   ])
   const host = yield* PluginHost.make(plugins, "observer")
-  yield* plugins.activate([caller])
+  yield* plugins.activate([configPlugin])
   yield* plugins.awaitActivation
-  return { plugins, host }
+  return { plugins, host, configPlugin }
 })
 
 it.live("resolves an installed specialist only for hosts that pin the exact name and version", () =>
   Effect.gen(function* () {
-    const { plugins, host } = yield* setup()
+    const { plugins, host, configPlugin } = yield* setup()
     const subagents = host.experimental.subagent
     expect(yield* subagents.list({ agentID: "host-a" })).toEqual([])
 
     yield* plugins.activate([
-      caller,
+      configPlugin,
       {
         id: "instrument-extension",
         revision: "1",
@@ -88,12 +92,12 @@ it.live("resolves an installed specialist only for hosts that pin the exact name
 
 it.live("runs a specialist-only Action once for a mounted host and rejects it on unmounted hosts", () =>
   Effect.gen(function* () {
-    const { plugins, host } = yield* setup()
+    const { plugins, host, configPlugin } = yield* setup()
     const tools = yield* Tool.Service
     const inputs: Schema.JsonObject[] = []
     yield* host.session.create({ id: sessionID })
     yield* plugins.activate([
-      caller,
+      configPlugin,
       {
         id: "instrument-extension",
         revision: "1",

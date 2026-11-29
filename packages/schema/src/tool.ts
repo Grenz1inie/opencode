@@ -67,6 +67,8 @@ export interface Options<
 > {
   readonly namespace?: string
   readonly permission?: string
+  /** Identifies tools compiled from declarative Actions. */
+  readonly action?: true
   readonly codemode?:
     | boolean
     | {

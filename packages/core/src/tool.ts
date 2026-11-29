@@ -67,6 +67,8 @@ export interface Policy {
 
 export interface SnapshotOptions {
   readonly context?: Tool.RequestContext
+  /** Restricts declarative Actions while a business subagent handles this request. */
+  readonly actions?: ReadonlySet<string>
   /**
    * With `full_codemode`, Code Mode gets the experimental `path` and `Bun` globals, which act through `services`: the
    * session's Location and file services.
@@ -338,6 +340,7 @@ const layer = Layer.effect(
           const codemodeEntries: Array<[string, Tool.Info]> = []
           for (const [name, tool] of data.tools) {
             if (hidden?.has(name)) continue
+            if (tool.options?.action && options?.actions && !options.actions.has(tool.name)) continue
             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
             if (tool.available && (!options?.context || !(yield* tool.available(options.context)))) continue
             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {

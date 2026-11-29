@@ -135,6 +135,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
       Effect.flatMap(Agent.Service, (agents) => agents.list()),
     ).pipe(Effect.orDie),
   )
+  const subagentsEnabled = flags.enabled("action_subagents")
 
   // Keep the instance graph's inferred types independent of Session handles.
   const context: Plugin.Context = {
@@ -306,12 +307,26 @@ export const make = Effect.fn("PluginHost.make")(function* (
               event: context.event,
               permission: context.permission,
               owner: pluginID,
+              subagentActionAllowed: (agent, action) =>
+                subagentsEnabled.pipe(
+                  Effect.flatMap((enabled) => (enabled ? agents.businessSubagent(agent) : Effect.undefined)),
+                  Effect.map((subagent) => subagent?.actions.includes(action) ?? false),
+                ),
               storage: kv,
               assertNotDenied: permission.assertNotDenied,
               readSession: context.session.get,
               forms,
               mcp,
             }),
+          ),
+      },
+      subagent: {
+        register: agents.registerSubagent,
+        list: (input) =>
+          subagentsEnabled.pipe(
+            Effect.flatMap((enabled) =>
+              enabled ? agents.businessSubagents(Agent.ID.make(input.agentID)) : Effect.succeed([]),
+            ),
           ),
       },
       terminal: {

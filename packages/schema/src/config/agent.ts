@@ -13,6 +13,9 @@ export class Info extends Schema.Class<Info>("Config.Agent")({
   request: ConfigProvider.Request.pipe(optional),
   system: Schema.String.pipe(optional),
   description: Schema.String.pipe(optional),
+  subagents: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString).pipe(optional).annotate({
+    description: "Business subagent registrations pinned by name and exact version for this host agent",
+  }),
   mode: Schema.Literals(["subagent", "primary", "all"]).pipe(optional),
   hidden: Schema.Boolean.pipe(optional),
   // An unsupported color, such as a V1 theme name, should not drop the whole agent.
