@@ -4,7 +4,7 @@ import type { Effect, Scope } from "effect"
 import type { ExperimentalActionDomain } from "../action.js"
 import type { PluginOptions } from "../options.js"
 import type { App } from "../app.js"
-import type { AgentDomain } from "./agent.js"
+import type { AgentDomain, ExperimentalSubagentDomain } from "./agent.js"
 import type { ExperimentalArtifactDomain } from "./artifact.js"
 import type { AISDKDomain } from "./aisdk.js"
 import type { CommandDomain } from "./command.js"
@@ -36,6 +36,7 @@ export interface Context {
   readonly event: EventDomain
   readonly experimental: {
     readonly action: ExperimentalActionDomain
+    readonly subagent: ExperimentalSubagentDomain
     readonly terminal: Pick<ExperimentalApi<unknown>["persistentPty"], "read">
     /** Stateless generation with a model and a prompt: no session, history or tools. Video jobs are server-only for now. */
     readonly generate: Omit<ExperimentalGenerateApi<unknown>, "video">

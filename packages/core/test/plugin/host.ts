@@ -72,6 +72,10 @@ export function host(overrides: Overrides = {}): Plugin.Context {
       action: {
         register: () => Effect.die("unused experimental.action.register"),
       },
+      subagent: {
+        register: () => Effect.die("unused experimental.subagent.register"),
+        list: () => Effect.die("unused experimental.subagent.list"),
+      },
       terminal: {
         read: () => Effect.die("unused experimental.terminal.read"),
       },

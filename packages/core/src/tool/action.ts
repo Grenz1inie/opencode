@@ -28,6 +28,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
+  readonly subagentActions: (agent: Tool.Context["agent"]) => Effect.Effect<readonly string[] | undefined>
   readonly storage: KV.Interface
   readonly assertNotDenied: Permission.Interface["assertNotDenied"]
   readonly readSession: Context["session"]["get"]
@@ -152,11 +153,27 @@ const compile = Effect.fnUntraced(function* (
     Effect.map((session) => ({ ...request, sessionMetadata: session.metadata })),
     Effect.mapError((error) => new Tool.Error({ message: `Cannot load the session for Action "${definition.name}"`, error })),
   )
+  const requiresMount = definition.scope === "subagent"
+  const inScope = (request: Tool.RequestContext) =>
+    host.subagentActions(request.agent).pipe(
+      Effect.map((actions) => actions?.includes(definition.name) ?? !requiresMount),
+    )
+  const discover = requiresMount
+    ? (request: Tool.RequestContext) =>
+        inScope(request).pipe(Effect.flatMap((allowed) => (allowed && available ? available(request) : Effect.succeed(allowed))))
+    : available
+  const requireScope = (request: Tool.RequestContext) =>
+    inScope(request).pipe(
+      Effect.flatMap((allowed) =>
+        allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" is outside the host's subagent scope` }),
+      ),
+    )
 
   const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
       const request = { sessionID: context.sessionID, agent: context.agent }
       const followup = ActionFollowupRuntime.attempt(context)
+      if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const values = yield* Effect.gen(function* () {
         if (!followup) return yield* input.prepare(rawInput, context)
@@ -200,6 +217,7 @@ const compile = Effect.fnUntraced(function* (
       yield* Effect.forEach(requests, host.assertNotDenied, { discard: true }).pipe(
         Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
       )
+      yield* requireScope(request)
 
       const targetContext: Tool.Context = {
         ...context,
@@ -235,11 +253,11 @@ const compile = Effect.fnUntraced(function* (
 
   return {
     name: definition.name,
-    ...(available && { available }),
+    ...(discover && { available: discover }),
     description: input.collects
       ? definition.description + "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form."
       : definition.description,
-    options: { codemode: false },
+    options: { codemode: false, action: true as const },
     input: input.schema,
     output: modelOutput,
     execute,

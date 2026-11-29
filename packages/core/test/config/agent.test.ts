@@ -130,6 +130,26 @@ permissions:
     }),
   )
 
+  it.live("mounts a business subagent without changing the host's legacy Markdown permissions", () =>
+    Effect.gen(function* () {
+      const specialist = {
+        name: "calibration.inspector",
+        version: "v1",
+        description: "Inspect calibration.",
+        instructions: "Check the supplied instrument.",
+        actions: ["inspect_calibration"],
+      }
+      const agents = yield* Agent.Service
+      yield* agents.registerSubagent(specialist)
+      const agent = yield* loadMarkdownAgent(
+        'permission:\n  "*": allow\n  bash: ask\n  edit: deny\nsubagents:\n  calibration.inspector: v1',
+      )
+      expect(Permission.evaluate("shell", "ls", agent.permissions).effect).toBe("ask")
+      expect(Permission.evaluate("edit", "example.txt", agent.permissions).effect).toBe("deny")
+      expect(yield* agents.businessSubagents(agent.id)).toEqual([specialist])
+    }),
+  )
+
   it.live("loads Markdown agents with flow collections alongside unquoted-colon descriptions", () =>
     Effect.gen(function* () {
       const agent = yield* loadMarkdownAgent(

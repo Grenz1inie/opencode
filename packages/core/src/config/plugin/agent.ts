@@ -27,6 +27,7 @@ const legacySources = [
 const sourceDirectories = ["agent", "agents", "mode", "modes"] as const
 const decodeAgent = SchemaParser.decodeUnknownResult(ConfigAgent.Info)
 const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
+const decodeSubagentPins = SchemaParser.decodeUnknownResult(ConfigAgent.Info.fields.subagents)
 const formatIssue = SchemaIssue.makeFormatterDefault()
 type PathAction = FileAccess.ExternalDirectoryAuthorization["action"] | typeof ReadTool.name | typeof EditTool.name
 const agentKeys = new Set(["variant", ...Object.keys(ConfigAgent.Info.fields)])
@@ -36,6 +37,7 @@ const nativeKeys = ["permissions", "request", "system", "disabled"]
 export const Plugin = define({
   id: "opencode.config.agent",
   effect: Effect.fn(function* (ctx) {
+    const agents = yield* Agent.Service
     const config = yield* Config.Service
     const fs = yield* FSUtil.Service
     const global = yield* Global.Service
@@ -60,7 +62,7 @@ export const Plugin = define({
       load,
       reload: ctx.agent.reload(),
     })
-    yield* ctx.agent.transform((editor) => {
+    yield* agents.transform((editor) => {
       const permissions = expandPermissions(
         loaded.documents.flatMap((document) => document.info.permissions ?? []),
         global.home,
@@ -80,6 +82,7 @@ export const Plugin = define({
           }
 
           const exists = editor.get(agentID) !== undefined
+          if (item.subagents !== undefined) editor.mountSubagents(agentID, item.subagents)
           editor.update(agentID, (agent) => {
             if (!exists) agent.permissions.push(...permissions)
             if (item.model !== undefined)
@@ -166,9 +169,15 @@ const decode = Effect.fnUntraced(function* (
     yield* Effect.logWarning("ignored unsupported agent fields", { path: file.filepath, fields: unsupported })
   // Native files join a legacy model + variant without sending request/permissions through migration.
   const decoded = legacy
-    ? Result.map(
+    ? Result.flatMap(
         decodeLegacyAgent({ name, ...markdown.data, prompt: body }, { errors: "all" }),
-        ConfigMigrateV1.migrateAgent,
+        (value) => {
+          const agent = ConfigMigrateV1.migrateAgent(value)
+          if (!Object.hasOwn(markdown.data, "subagents")) return Result.succeed(agent)
+          return Result.map(decodeSubagentPins(markdown.data.subagents), (subagents) =>
+            ConfigAgent.Info.make({ ...agent, subagents }),
+          )
+        },
       )
     : decodeAgent({ ...ConfigMarkdown.joinLegacyVariant(markdown.data), system: body }, { errors: "all" })
   if (Result.isFailure(decoded)) {
