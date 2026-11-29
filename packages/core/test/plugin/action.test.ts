@@ -435,6 +435,102 @@ it.live("reuses a named Editor for two Actions and validates the complete nested
   }),
 )
 
+it.live("collects typed Action Editor choices and preserves valid selections from a draft", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const forms = yield* Form.Service
+    const received: Schema.JsonObject[] = []
+    const action = {
+      ...definition,
+      name: "record_delivery",
+      inputs: { choice: { type: "deliveryChoice", is_required: true, is_user_input: true } },
+    } satisfies Definition
+    const methods = [{ value: "standard", label: "Standard delivery" }, { value: "express", label: "Express delivery" }]
+    const channels = [{ value: "email", label: "Mail notice" }, { value: "sms", label: "Text notice" }]
+
+    yield* plugins.activate([
+      extension("delivery-choice", {
+        actions: [action],
+        types: {
+          ...types,
+          deliveryChoice: Schema.Struct({
+            reference: Schema.NonEmptyString,
+            method: Schema.String,
+            channels: Schema.Array(Schema.String),
+            extras: Schema.optionalKey(Schema.NonEmptyArray(Schema.String)),
+          }),
+        },
+        editors: {
+          deliveryChoice: {
+            lightningDesktopGenAi: {
+              definition: "fixture/delivery-editor",
+              title: "Delivery choices",
+              fields: [
+                { path: ["method"], type: "select", title: "Delivery method", required: true, options: methods },
+                { path: ["channels"], type: "multiselect", title: "Notices", required: true, options: channels },
+                { path: ["extras"], type: "multiselect", title: "Optional notices", options: channels },
+              ],
+            },
+          },
+        },
+        targets: {
+          [action.target]: (input) => Effect.sync(() => {
+            received.push(input)
+            return { receipt: { sampleID: "delivery", marker: "recorded" }, note: "ok" }
+          }),
+        },
+        widgets: { [definition.widget]: view },
+      }),
+    ])
+
+    const snapshot = yield* tools.snapshot()
+    expect(snapshot.definitions.find((tool) => tool.name === action.name)).toBeDefined()
+
+    const open = (method: string, channels: Schema.Json) => openForm(execute(snapshot, {
+      choice: { reference: "delivery-47", method, channels },
+    }, action.name))
+    const { form, fiber } = yield* open("standard", ["sms", 42, "undeclared", "sms"])
+    expect(form.fields).toEqual([
+      { key: "choice.method", title: "Delivery method", type: "string", required: true, options: methods, default: "standard" },
+      { key: "choice.channels", title: "Notices", type: "multiselect", required: true, options: channels, default: ["sms"] },
+      { key: "choice.extras", title: "Optional notices", type: "multiselect", required: false, options: channels },
+    ])
+    expect(received).toEqual([])
+
+    const answer = { "choice.method": "express", "choice.channels": ["email", "sms"] }
+    for (const invalid of [
+      { ...answer, "choice.method": "unknown" },
+      { ...answer, "choice.channels": ["email", "unknown"] },
+      { ...answer, "choice.channels": ["email", "email"] },
+      { ...answer, "choice.channels": [] },
+    ]) {
+      expect((yield* forms.reply({ id: form.id, answer: invalid }).pipe(Effect.flip)).message).toContain("choice.")
+      expect(yield* forms.state(form.id)).toEqual({ status: "pending" })
+      expect(received).toEqual([])
+    }
+
+    yield* forms.reply({ id: form.id, answer })
+    yield* Fiber.join(fiber)
+    expect(received).toEqual([{ choice: { reference: "delivery-47", method: "express", channels: ["email", "sms"] } }])
+
+    const outside = yield* open("unknown", ["email"])
+    expect(outside.form.fields).toEqual([
+      expect.not.objectContaining({ default: "unknown" }),
+      expect.objectContaining({ default: ["email"] }),
+      expect.objectContaining({ key: "choice.extras" }),
+    ])
+    expect(received).toHaveLength(1)
+    yield* forms.reply({ id: outside.form.id, answer })
+    yield* Fiber.join(outside.fiber)
+
+    yield* execute(snapshot, { choice: { reference: "delivery-47", method: "standard", channels: ["sms"] } }, action.name)
+    expect(yield* forms.list()).toEqual([])
+    expect(received.at(-1)).toEqual({ choice: { reference: "delivery-47", method: "standard", channels: ["sms"] } })
+    expect(received).toHaveLength(3)
+  }),
+)
+
 it.live("registers Actions as ordinary scoped tools and restores a shadowed registration on unload", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service

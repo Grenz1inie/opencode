@@ -1,4 +1,5 @@
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import type { Form } from "@opencode/schema/form"
 import type { Tool } from "@opencode/schema/tool"
 import type { WidgetResource } from "@opencode/schema/widget-resource"
 import { Schema, type Effect, type Scope } from "effect"
@@ -28,9 +29,11 @@ export type StandardInputType =
 
 export interface EditorField {
   readonly path: readonly [string, ...string[]]
-  readonly type: StandardInputType
+  readonly type: StandardInputType | "select" | "multiselect"
   readonly title: string
   readonly required?: boolean
+  /** Required by choice controls. Values are the encoded string values accepted by the input type. */
+  readonly options?: readonly Form.Option[]
 }
 
 export interface Editor {

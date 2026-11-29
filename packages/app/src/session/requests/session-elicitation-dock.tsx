@@ -141,6 +141,7 @@ export function SessionElicitationDock(props: {
                           onSelect={(option) => dock.setText(select().key, option?.value ?? "")}
                           placeholder={language.t("session.elicitation.selectPlaceholder")}
                           disabled={dock.busy()}
+                          invalid={!!dock.fieldError(select().key)}
                         />
                       </>
                     )}
@@ -180,13 +181,6 @@ export function SessionElicitationDock(props: {
                             }}
                             onInput={(event) => dock.setText(text().key, event.currentTarget.value)}
                           />
-                          <Show when={error()}>
-                            {(description) => (
-                              <span id={errorID} data-slot="elicitation-error" role="alert">
-                                {description()}
-                              </span>
-                            )}
-                          </Show>
                         </>
                       )
                     }}
@@ -228,6 +222,13 @@ export function SessionElicitationDock(props: {
                     )}
                   </Match>
                 </Branch>
+                <Show when={dock.fieldError(field.key)}>
+                  {(description) => (
+                    <span id={errorID} data-slot="elicitation-error" role="alert">
+                      {description()}
+                    </span>
+                  )}
+                </Show>
               </div>
             )}
           </For>
