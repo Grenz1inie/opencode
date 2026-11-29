@@ -591,6 +591,44 @@ it.live("registers Actions as ordinary scoped tools and restores a shadowed regi
   }),
 )
 
+it.live("resolves a Widget from a plugin loaded after its consumer", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const consumer = extension("widget-consumer", {
+      actions: [definition],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+    })
+    const producer = extension("widget-producer", {
+      actions: [],
+      types: {},
+      targets: {},
+      widgets: { [definition.widget]: view },
+    })
+
+    yield* plugins.activate([consumer])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const missing = { stage: "widget", path: `widgets.${definition.widget}` }
+    expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
+
+    yield* plugins.activate([consumer, producer])
+    const result = yield* execute(snapshot, input)
+    expect(result.metadata?.actionDiagnostic).toBeUndefined()
+    expect(result.metadata?.actionOutput).toEqual({
+      view: { ...view, id: definition.widget },
+      outputs: { receipt: { ...input, marker: "consumer" }, note: "user-only" },
+    })
+
+    yield* plugins.activate([consumer])
+    expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
+  }),
+)
+
 it.live("skips Actions with unresolved references and rejects invalid results from a registered target", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service

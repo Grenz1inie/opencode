@@ -55,7 +55,11 @@ const isRpcType = (type: string): type is RpcEvent["type"] => type.startsWith("r
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => isRpcType(event.type)
 const isPublicEvent = (event: Event.Payload): event is EventManifest.ServerEvent | RpcEvent =>
   EventManifest.isServer(event) || isRpcEvent(event)
-export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interface, "list">, pluginID: string) {
+export const make = Effect.fn("PluginHost.make")(function* (
+  plugin: Pick<Interface, "list">,
+  pluginID: string,
+  actionResources: ActionTool.Resources = new Set(),
+) {
   const app = yield* App.Service
   const agents = yield* Agent.Service
   const artifacts = yield* Artifact.Service
@@ -297,6 +301,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
         register: (catalog) =>
           ActionTool.register(catalog, {
             enabled: flags.enabled("action_ui"),
+            resources: actionResources,
             tool: context.tool,
             event: context.event,
             permission: context.permission,
