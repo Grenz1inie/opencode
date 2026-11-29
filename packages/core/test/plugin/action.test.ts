@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import { ActionOutput, Widget } from "@opencode/action-ui"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
@@ -14,7 +15,8 @@ import { bookingEditor, bookingType } from "../fixture/action-input"
 import { testEffect } from "../lib/effect"
 import { PluginTestLayer } from "./fixture"
 
-const it = testEffect(PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui"))))
+const actionLayer = PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")))
+const it = testEffect(actionLayer)
 
 const view = {
   label: "Sample receipt",
@@ -588,6 +590,171 @@ it.live("registers Actions as ordinary scoped tools and restores a shadowed regi
 
     yield* plugins.activate([])
     expect((yield* tools.snapshot()).definitions.some((tool) => tool.name === definition.name)).toBe(false)
+  }),
+)
+
+it.live("resolves a late-registered Widget only in the producer's Location", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const consumer = extension("widget-consumer", {
+      actions: [definition],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+    })
+    const producer = extension("widget-producer", {
+      actions: [],
+      types: {},
+      targets: {},
+      widgets: { [definition.widget]: view },
+    })
+
+    yield* plugins.activate([consumer])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const missing = { stage: "widget", path: `widgets.${definition.widget}` }
+    expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
+
+    yield* plugins.activate([consumer, producer])
+    const result = yield* execute(snapshot, input)
+    expect(result.metadata?.actionDiagnostic).toBeUndefined()
+    expect(result.metadata?.actionOutput).toEqual({
+      view: { ...view, id: definition.widget },
+      outputs: { receipt: { ...input, marker: "consumer" }, note: "user-only" },
+    })
+
+    yield* Effect.gen(function* () {
+      const otherPlugins = yield* Plugin.Service
+      const otherTools = yield* Tool.Service
+      yield* otherPlugins.activate([consumer])
+      const result = yield* execute(yield* otherTools.snapshot(), input)
+      expect(result.metadata?.actionDiagnostic).toEqual(missing)
+    }).pipe(Effect.provide(Layer.fresh(actionLayer)))
+
+    yield* plugins.activate([consumer])
+    expect((yield* execute(snapshot, input)).metadata?.actionDiagnostic).toEqual(missing)
+  }),
+)
+
+it.live("renders a local Widget with a component registered by another plugin", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const component = "library/status"
+    const consumer = extension("component-consumer", {
+      actions: [definition],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+      widgets: {
+        [definition.widget]: {
+          label: "Consumer receipt",
+          body: { definition: component, attributes: { label: "{!$attrs.receipt.sampleID}" } },
+        },
+      },
+    })
+    const producer = extension("component-producer", {
+      actions: [],
+      types: {},
+      targets: {},
+      components: { [component]: { renderer: "badge", attributes: { label: { required: true } } } },
+    })
+    const decode = Schema.decodeUnknownSync(Schema.Struct({ view: ActionOutput.View, outputs: Schema.JsonObject }))
+    const render = (value: unknown) => {
+      const { view, outputs } = decode(value)
+      return Widget.render(view.id, view.body, outputs, view.components)
+    }
+
+    yield* plugins.activate([consumer, producer])
+    const snapshot = yield* tools.snapshot()
+    const result = yield* execute(snapshot, { sampleID: "consumer-49" })
+    const saved = JSON.stringify(decode(result.metadata?.actionOutput))
+    expect(render(JSON.parse(saved))).toMatchObject({ renderer: "badge", attributes: { label: "consumer-49" } })
+
+    yield* plugins.activate([consumer])
+    const next = yield* execute(snapshot, { sampleID: "consumer-50" })
+    expect(() => render(next.metadata?.actionOutput)).toThrow("Unregistered component")
+    expect(render(JSON.parse(saved))).toMatchObject({ renderer: "badge", attributes: { label: "consumer-49" } })
+  }),
+)
+
+it.live("prefers the Action and Widget catalogs for their own resource names", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const component = "library/status"
+    const sharedWidget = "library/shared-receipt"
+    const body = { definition: component, attributes: { label: "{!$attrs.receipt.sampleID}" } }
+    const consumer = extension("local-resources", {
+      actions: [definition, { ...definition, name: "inspect_shared", widget: sharedWidget }],
+      types,
+      targets: {
+        [definition.target]: (input) =>
+          Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "consumer" }, note: "user-only" }),
+      },
+      widgets: { [definition.widget]: { label: "Consumer receipt", body } },
+      components: { [component]: { renderer: "text", attributes: { label: {} } } },
+    })
+    const producer = extension("shared-resources", {
+      actions: [],
+      types: {},
+      targets: {},
+      widgets: {
+        [definition.widget]: { label: "Other receipt", body },
+        [sharedWidget]: { label: "Library receipt", body },
+      },
+      components: { [component]: { renderer: "badge", attributes: { label: {} } } },
+    })
+
+    yield* plugins.activate([consumer, producer])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const local = yield* execute(snapshot, input)
+    expect(local.metadata?.actionOutput).toMatchObject({
+      view: { label: "Consumer receipt", components: { [component]: { renderer: "text" } } },
+    })
+    const shared = yield* execute(snapshot, input, "inspect_shared")
+    expect(shared.metadata?.actionOutput).toMatchObject({
+      view: { label: "Library receipt", components: { [component]: { renderer: "badge" } } },
+    })
+  }),
+)
+
+it.live("stops resolving resources from a disposed catalog on a captured Action", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const host = yield* PluginHost.make(plugins, "resource-registration")
+    const targets = {
+      [definition.target]: (input: Schema.JsonObject) =>
+        Effect.succeed({ receipt: { sampleID: input.sampleID, marker: "owned" }, note: "user-only" }),
+    }
+    const registration = yield* host.experimental.action.register({
+      actions: [definition],
+      types,
+      targets,
+      widgets: { [definition.widget]: view },
+    })
+    const shared = { ...definition, name: "inspect_shared_receipt" }
+    yield* plugins.activate([extension("resource-client", { actions: [shared], types, targets })])
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "sample-49" }
+    const saved = yield* execute(snapshot, input)
+    expect(saved.metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
+    expect((yield* execute(snapshot, input, shared.name)).metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
+
+    yield* registration.dispose
+    const missing = { stage: "widget", path: `widgets.${definition.widget}` }
+    const current = yield* execute(snapshot, input)
+    expect(current.metadata?.actionDiagnostic).toEqual(missing)
+    expect(current.metadata?.actionOutput).not.toHaveProperty("view")
+    expect((yield* execute(snapshot, input, shared.name)).metadata?.actionDiagnostic).toEqual(missing)
+    expect(saved.metadata?.actionOutput).toHaveProperty("view.id", definition.widget)
   }),
 )
 

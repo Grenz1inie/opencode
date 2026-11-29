@@ -19,8 +19,12 @@ import { McpTool } from "./mcp.js"
 import { runMcpTarget } from "./mcp-action.js"
 import { normalizedName } from "./runtime.js"
 
+type ResourceCatalog = Pick<Catalog, "widgets" | "components">
+export type Resources = Set<ResourceCatalog>
+
 type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly enabled: Effect.Effect<boolean>
+  readonly resources: Resources
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
@@ -36,8 +40,9 @@ const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
 const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
 
 export const register = Effect.fn("ActionTool.register")(function* (catalog: Catalog, host: Host) {
+  const resources = { widgets: catalog.widgets, components: catalog.components }
   const tools = yield* Effect.forEach(catalog.actions, (definition) =>
-    compile(catalog, definition, host).pipe(
+    compile(catalog, definition, host, resources).pipe(
       Effect.catch((error) =>
         Effect.logWarning("Skipping invalid Action registration", {
           action: definition.name,
@@ -48,6 +53,14 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   )
   const owner = yield* Scope.Scope
   const scope = yield* Scope.fork(owner)
+  if (resources.widgets || resources.components) {
+    yield* Effect.acquireRelease(
+      Effect.sync(() => host.resources.add(resources)),
+      () => Effect.sync(() => {
+        host.resources.delete(resources)
+      }),
+    ).pipe(Scope.provide(scope))
+  }
   const enabled = yield* ConfigEntryObserver.observeValue(host.enabled, host.event, host.tool.reload()).pipe(
     Scope.provide(scope),
   )
@@ -61,7 +74,12 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   return { dispose: Scope.close(scope, Exit.void) }
 })
 
-const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Definition, host: Host) {
+const compile = Effect.fnUntraced(function* (
+  catalog: Catalog,
+  definition: Definition,
+  host: Host,
+  resources: ResourceCatalog,
+) {
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
   if (!target) return yield* new Tool.Error({ message: `Unknown or invalid target "${definition.target}" at target` })
@@ -81,7 +99,6 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       definition.outputs[name]?.filter_from_agent === true ? [] : [[name, Schema.toType(type)] as const],
     )),
   )
-  const presentation = resolveView(catalog, definition)
   const action = normalizedName(definition)
   const permissions = typeof target === "function" ? [action] : [...new Set([action, McpTool.name(target.server, target.tool)])]
   const operations = yield* Schema.decodeUnknownEffect(ActionFollowup.Operations)(definition.followups ?? {}).pipe(
@@ -191,6 +208,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
       }
       const targetInput = bound ? { ...values, ...bound } : values
       const perform = Effect.gen(function* () {
+        const presentation = resolveView(catalog, definition, host.resources, resources)
         const raw = yield* typeof target === "function"
           ? Effect.suspend(() => target(targetInput, targetContext)).pipe(
               Effect.mapError(targetFailure),
@@ -281,7 +299,7 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   return Result.succeed({ widget: renderer.widget, ...(output !== undefined && { output }) })
 }
 
-function resolveView(catalog: Catalog, definition: Definition): {
+function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): {
   view?: ActionOutput.View
   diagnostic?: ActionOutput.Diagnostic
 } {
@@ -290,15 +308,20 @@ function resolveView(catalog: Catalog, definition: Definition): {
 
   const { widget, output } = reference.success
   if (widget === undefined) return {}
-  const resource = catalog.widgets && Object.hasOwn(catalog.widgets, widget) ? catalog.widgets[widget] : undefined
+  const active = Array.from(resources)
+  const owner = resources.has(local) && local.widgets && Object.hasOwn(local.widgets, widget)
+    ? local
+    : active.findLast((entry) => entry.widgets && Object.hasOwn(entry.widgets, widget))
+  const resource = owner?.widgets?.[widget]
   const path = `widgets.${widget}`
-  if (!resource) return { diagnostic: { stage: "widget", path } }
+  if (!owner || !resource) return { diagnostic: { stage: "widget", path } }
   const decoded = decodeView({ id: widget, label: resource.label, body: resource.body, ...(output !== undefined && { output }) })
   if (Result.isFailure(decoded))
     return { diagnostic: { stage: "widget", path: [path, ...firstIssuePath(decoded.failure.issue)].map(String).join(".") } }
-  if (!catalog.components) return { view: decoded.success }
-
-  const selected = Widget.selectComponents(decoded.success.body, catalog.components)
+  const componentsByName = Object.fromEntries(
+    [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
+  )
+  const selected = Widget.selectComponents(decoded.success.body, componentsByName)
   if (Object.keys(selected).length === 0) return { view: decoded.success }
 
   // A saved result must be renderable after its producing plugin is unloaded.

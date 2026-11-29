@@ -55,7 +55,10 @@ const isRpcType = (type: string): type is RpcEvent["type"] => type.startsWith("r
 const isRpcEvent = (event: Event.Payload): event is RpcEvent => isRpcType(event.type)
 const isPublicEvent = (event: Event.Payload): event is EventManifest.ServerEvent | RpcEvent =>
   EventManifest.isServer(event) || isRpcEvent(event)
-export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interface, "list">, pluginID: string) {
+export const make = Effect.fn("PluginHost.make")(function* (
+  plugin: Pick<Interface, "list" | "actionResources">,
+  pluginID: string,
+) {
   const app = yield* App.Service
   const agents = yield* Agent.Service
   const artifacts = yield* Artifact.Service
@@ -295,18 +298,21 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
     experimental: {
       action: {
         register: (catalog) =>
-          ActionTool.register(catalog, {
-            enabled: flags.enabled("action_ui"),
-            tool: context.tool,
-            event: context.event,
-            permission: context.permission,
-            owner: pluginID,
-            storage: kv,
-            assertNotDenied: permission.assertNotDenied,
-            readSession: context.session.get,
-            forms,
-            mcp,
-          }),
+          Effect.flatMap(plugin.actionResources, (resources) =>
+            ActionTool.register(catalog, {
+              enabled: flags.enabled("action_ui"),
+              resources,
+              tool: context.tool,
+              event: context.event,
+              permission: context.permission,
+              owner: pluginID,
+              storage: kv,
+              assertNotDenied: permission.assertNotDenied,
+              readSession: context.session.get,
+              forms,
+              mcp,
+            }),
+          ),
       },
       terminal: {
         read: (input) => persistentPty.read(input.sessionID, input.lines),
