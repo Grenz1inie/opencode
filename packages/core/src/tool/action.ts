@@ -34,6 +34,7 @@ const readMcpTarget = Schema.decodeUnknownOption(Schema.Struct({
   kind: Schema.Literal("mcp"),
   server: Schema.NonEmptyString,
   tool: Schema.NonEmptyString,
+  adapter: Schema.optionalKey(Schema.Literal("pronto-review-invocable")),
 }))
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
@@ -106,7 +107,15 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
   for (const [id, condition] of conditions)
     if (typeof condition !== "function") return yield* new Tool.Error({ message: `Invalid condition at followups.${id}.available` })
   const registration = Object.keys(operations).length
-    ? { source: JSON.stringify([host.owner, action, definition.target]), operations, conditions, encode: input.encode }
+    ? {
+        source: JSON.stringify([
+          host.owner, action, definition.target,
+          ...(typeof target === "function" ? [] : [target.server, target.tool, target.adapter]),
+        ]),
+        operations,
+        conditions,
+        encode: input.encode,
+      }
     : undefined
   const targetFailure = () => new Tool.Error({
     message: `Action "${definition.name}" failed at target`,

@@ -75,6 +75,8 @@ export interface McpTarget {
   readonly kind: "mcp"
   readonly server: string
   readonly tool: string
+  /** Extracts the named reviews value from the existing Pronto Invocable response. */
+  readonly adapter?: "pronto-review-invocable"
 }
 
 export interface Catalog {
