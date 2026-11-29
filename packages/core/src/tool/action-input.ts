@@ -23,6 +23,16 @@ const standardType = (name: string): name is StandardInputType => Object.hasOwn(
 const own = <T>(value: Readonly<Record<string, T>> | undefined, key: string) =>
   value && Object.hasOwn(value, key) ? value[key] : undefined
 
+export function formMetadata(action: string, context: Tool.Context): Form.Info["metadata"] {
+  const subagent = context.subagent
+  return {
+    kind: "action",
+    action,
+    tool: { messageID: context.messageID, id: context.id },
+    ...(subagent && { agent: context.agent, subagent: { name: subagent.name, version: subagent.version } }),
+  }
+}
+
 type ControlField = Exclude<Form.Field, { type: "external" }>
 type Control = { readonly path: readonly string[]; readonly field: ControlField }
 type Collector = {
@@ -209,8 +219,7 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
       title,
       fields: [first, ...rest],
       metadata: {
-        kind: "action",
-        action: definition.name,
+        ...formMetadata(definition.name, context),
         ...(collection.success.editor && { editor: collection.success.editor }),
       },
       validate: (reply) =>
@@ -353,15 +362,13 @@ export function compile(
         title: editors.length === 1 ? (editors[0]?.title ?? definition.name) : definition.name,
         fields: [first, ...rest],
         metadata: {
-          kind: "action",
-          action: definition.name,
+          ...formMetadata(definition.name, context),
           ...(editors.length > 0 && {
             editor:
               editors.length === 1
                 ? { channel: editors[0]?.channel, definition: editors[0]?.definition }
                 : editors.map(({ channel, definition }) => ({ channel, definition })),
           }),
-          tool: { messageID: context.messageID, id: context.id },
         },
         validate: (answer) =>
           applyAnswers(drafts, edits, answer).pipe(
