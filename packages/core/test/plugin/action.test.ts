@@ -192,6 +192,38 @@ scoped.live("keeps input collection and confirmation on the same subagent call",
   }),
 )
 
+scoped.live("keeps the bound input that was ready when confirmation opened", () =>
+  Effect.gen(function* () {
+    const { forms, host, invoke, received } = yield* prepareScopedReview()
+    const input = { sampleID: "CAL-57", purpose: "Quarterly review" }
+    const { form, fiber } = yield* openForm(invoke(input))
+    expect(form.metadata?.operation).toBe("confirm")
+    expect(received).toEqual([])
+    yield* host.session.update({ sessionID: scopedSession, metadata: { revision: "R-2" } })
+    yield* forms.reply({ id: form.id, answer: { confirmed: true } })
+    const replay = yield* forms.reply({ id: form.id, answer: { confirmed: true } }).pipe(Effect.flip)
+    expect(replay._tag).toBe("Form.AlreadySettledError")
+    yield* Fiber.join(fiber)
+    expect(received).toEqual([{ ...input, revision: "R-1" }])
+  }),
+)
+
+scoped.live("rejects collected input before asking a removed subagent for approval", () =>
+  Effect.gen(function* () {
+    const { forms, agents, invoke, received } = yield* prepareScopedReview()
+    const collected = yield* openForm(invoke({ sampleID: "CAL-57" }))
+    yield* agents.transform((editor) => editor.mountSubagents(Agent.defaultID, {}))
+    const resumed = yield* openForm(
+      forms.reply({ id: collected.form.id, answer: { purpose: "Quarterly review" } })
+        .pipe(Effect.andThen(Fiber.join(collected.fiber))),
+    ).pipe(Effect.result)
+    expect(resumed._tag).toBe("Failure")
+    if (resumed._tag === "Failure") expect(resumed.failure.message).toContain("outside the host's subagent scope")
+    expect(yield* forms.list({ sessionID: scopedSession })).toEqual([])
+    expect(received).toEqual([])
+  }),
+)
+
 it.live("advertises an Action only for an eligible session and rechecks captured calls against current policy", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
