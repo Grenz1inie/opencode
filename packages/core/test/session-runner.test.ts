@@ -1606,13 +1606,13 @@ describe("SessionRunnerLLM", () => {
   scenario("selects only a completed displayable Action result from the current session", function* (s) {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
-    const hooks = yield* PluginHooks.Service
     const session = yield* s.session.get(sessionID)
-    const location = new Location.Info({ ...host().location, ...session.location })
-    if (ActionResult.Plugin) yield* ActionResult.Plugin.effect(host({
-      location,
-      tool: { transform: tools.transform, reload: tools.reload, list: tools.list, hook: (name, cb) => hooks.register("tool", name, cb) },
-    }))
+    const pluginHost = host()
+    yield* ActionResult.Plugin.effect({
+      ...pluginHost,
+      location: new Location.Info({ ...pluginHost.location, ...session.location }),
+      tool: { ...pluginHost.tool, transform: tools.transform },
+    }).pipe(Effect.provide(permissionLayer({ assertNotDenied: () => Effect.void })))
     const ids: string[] = []
     yield* agents.registerSubagent("case-extension", {
       name: "example.results",

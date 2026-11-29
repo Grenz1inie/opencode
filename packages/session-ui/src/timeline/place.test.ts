@@ -53,10 +53,13 @@ describe("place", () => {
         actionOutput: { outputs: { receipt: "case" } },
       },
     })
+
     const selected = storyTool("selected", "show_action_result", "completed", {}, {
       metadata: { actionResultSelection: { id: "case-result" } },
     })
+
     const detail = custom({ tools: { placement: "grouped" } })
+
     for (const timeline of ["current", "next"] as const) {
       expect(placeContent(stored, detail, timeline).placement).toBe("hidden")
       expect(placeContent(selected, detail, timeline)).toMatchObject({ placement: "separate", group: "part" })

@@ -15,6 +15,8 @@ import type { ToolProps } from "./tool-renderer"
 
 const presentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
 
+const readSelection = Schema.decodeUnknownOption(ActionOutput.Selection)
+
 const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 
 const legacyView = Schema.decodeUnknownOption(FlightAction.View)
@@ -24,6 +26,7 @@ const readFlightFailure = Schema.decodeUnknownOption(FlightAction.Input)
 const readFollowupError = Schema.decodeUnknownOption(Schema.Struct({
   type: Schema.String,
 }))
+
 const errorCode = (cause: unknown) => Option.getOrUndefined(readFollowupError(cause))?.type
 
 type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
@@ -33,7 +36,22 @@ export function ActionResult(
 ) {
   const i18n = useI18n()
   const data = useData()
-  const initial = createMemo(() => Option.getOrUndefined(presentation(props.metadata.actionOutput)))
+  const selection = createMemo(() => Option.getOrUndefined(readSelection(props.metadata.actionResultSelection)))
+
+  const initial = createMemo(() => {
+    const selected = selection()
+
+    return selected
+      ? ActionOutput.selectedPresentation(selected)
+      : Option.getOrUndefined(presentation(props.metadata.actionOutput))
+  })
+
+  const source = createMemo(() => {
+    const sessionID = props.sessionID ?? data.sessionID
+    const { messageID, callID } = selection()?.origin ?? props
+
+    if (sessionID && messageID && callID) return { sessionID, messageID, callID }
+  })
 
   const legacy = createMemo(() =>
     props.tool === FlightAction.definition.name && !Object.hasOwn(props.metadata, "actionOutput")
@@ -71,14 +89,10 @@ export function ActionResult(
 
   const followupCard = createMemo<FollowupCard | undefined>(() => {
     const host = data.actionFollowup
-    const sessionID = props.sessionID ?? data.sessionID
+    const card = source()
+    const follows = selection()?.origin.followup ?? (props.metadata.actionFollowup === true)
 
-    if (
-      !host || !sessionID || !props.messageID || !props.callID ||
-      props.metadata.actionFollowup !== true
-    ) return
-
-    return { host, card: { sessionID, messageID: props.messageID, callID: props.callID } }
+    if (host && card && follows) return { host, card }
   })
 
   const followup = createCardChange<ActionFollowup.Result, string, FollowupCard>(
@@ -99,7 +113,7 @@ export function ActionResult(
   const revision = createMemo(() => {
     const value = followup.view().result
 
-    return value && value.revision !== props.callID ? value : undefined
+    return value && value.revision !== source()?.callID ? value : undefined
   })
 
   const status = () => {
@@ -117,7 +131,12 @@ export function ActionResult(
   const result = createMemo<ActionOutput.Presentation | undefined>(() => {
     const updated = revision()
 
-    if (updated) return Option.getOrUndefined(presentation(updated.output))
+    if (updated) {
+      const answer = Option.getOrUndefined(presentation(updated.output))
+      const selected = selection()
+
+      return answer && selected ? ActionOutput.selectedPresentation({ ...selected, result: answer }) : answer
+    }
 
     const revised = change.view().result
 
@@ -141,11 +160,11 @@ export function ActionResult(
 
   const interaction = createMemo(() => {
     const resource = result()?.view?.id
-    const sessionID = props.sessionID ?? data.sessionID
+    const card = source()
     const host = data.widgetActions
 
-    if (data.flag("action_ui") && resource && sessionID && props.messageID && props.callID && host)
-      return { resource, sessionID, host, cardKey: JSON.stringify([sessionID, props.messageID, props.callID, resource]) }
+    if (data.flag("action_ui") && resource && card && host)
+      return { resource, sessionID: card.sessionID, host, cardKey: JSON.stringify([card.sessionID, card.messageID, card.callID, resource]) }
   })
 
   const widget = createMemo(() => {
@@ -181,6 +200,7 @@ export function ActionResult(
 
   const diagnostic = createMemo(() => {
     const message = reported()
+
     if (message) return message
 
     const path = Object.hasOwn(props.metadata, "actionOutput") && !result()
