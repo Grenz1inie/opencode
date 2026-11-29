@@ -109,6 +109,7 @@ const compile = Effect.fnUntraced(function* (catalog: Catalog, definition: Defin
         ]),
         operations,
         conditions,
+        permissions,
         encode: input.encode,
       }
     : undefined

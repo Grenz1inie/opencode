@@ -14,6 +14,7 @@ export const Result = Schema.Struct({
   revision: Schema.String,
   outputs: Schema.JsonObject,
   failure: Schema.optionalKey(Schema.JsonObject),
+  available: Schema.optionalKey(Schema.Boolean),
 })
 export type Result = typeof Result.Type
 
