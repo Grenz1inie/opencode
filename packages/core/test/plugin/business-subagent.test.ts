@@ -50,18 +50,21 @@ const actionV2 = { ...newer, actions: [currentAction.name] }
 const originalHooks = { bind: { zone: () => Effect.succeed("archive") } }
 const originalAction = {
   ...action,
+  name: "inspect.archive",
   scope: "subagent" as const,
   inputs: { ...action.inputs, zone: { type: "text", is_required: true, bind: originalHooks.bind.zone } },
 }
+const originalTool = "inspect_archive"
+const actionV1 = { ...specialist, actions: [originalAction.name] }
 
 const publishActions = (version: "v1" | "v2", calls: Schema.JsonObject[], keepHooks = true) => ({
   id: "instrument-extension",
   revision: keepHooks ? version : `${version}-without-hooks`,
   effect: Effect.fnUntraced(function* (host) {
-    yield* host.experimental.subagent.register(version === "v1" ? specialist : actionV2)
+    yield* host.experimental.subagent.register(version === "v1" ? actionV1 : actionV2)
     yield* host.experimental.action.register({
       actions: [version === "v1" ? originalAction : { ...currentAction, scope: "subagent" }],
-      ...(keepHooks && { actionHooks: { [action.name]: originalHooks } }),
+      ...(keepHooks && { actionHooks: { [originalAction.name]: originalHooks } }),
       types: { text: Schema.NonEmptyString },
       targets: {
         [action.target]: (input) => Effect.sync(() => {
@@ -243,29 +246,44 @@ it.live("executes each host's Action copy after the publisher removes the origin
     yield* plugins.activate([next, publishActions("v2", calls)])
     yield* plugins.awaitActivation
 
-    expect((yield* tools.list()).map(({ name }) => name)).not.toContain(action.name)
+    expect((yield* tools.list()).map(({ name }) => name)).not.toContain(originalAction.name)
     const a = yield* actionSnapshot("host-a", actionV2)
-    const b = yield* actionSnapshot("host-b", specialist)
+    const b = yield* actionSnapshot("host-b", actionV1)
     expect(a.definitions.map(({ name }) => name)).toContain(currentAction.name)
-    expect(b.definitions.find(({ name }) => name === action.name)).toMatchObject({
+    expect(b.definitions.find(({ name }) => name === originalTool)).toMatchObject({
       description: action.description,
       inputSchema: { required: ["instrument"] },
     })
     expect((yield* executeAction(a, "host-a", currentAction.name, { revision: "R-2" })).output).toEqual({ marker: "current" })
-    expect((yield* executeAction(b, "host-b", action.name, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
+    expect((yield* executeAction(b, "host-b", originalTool, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
     expect(calls).toEqual([{ revision: "R-2" }, { instrument: "CAL-82", zone: "archive" }])
+
+    const guarded = yield* tools.transform((editor) => editor.update(originalTool, (tool) => {
+      tool.execute = () => Effect.fail(new Tool.Error({ message: "Tool is blocked by its registry wrapper" }))
+    }))
+    const guardedSnapshot = yield* actionSnapshot("host-b", actionV1)
+    expect((yield* executeAction(guardedSnapshot, "host-b", originalTool, { instrument: "CAL-83" }).pipe(Effect.flip)).message)
+      .toContain("registry wrapper")
+    yield* guarded.dispose
+
+    const removed = yield* tools.transform((editor) => editor.remove(originalTool))
+    const request = { sessionID, agent: Agent.ID.make("host-b"), subagent: { name: specialist.name, version: "v1" } }
+    expect(yield* tools.findAction(originalTool, request)).toBeUndefined()
+    expect((yield* actionSnapshot("host-b", actionV1)).definitions.map(({ name }) => name)).not.toContain(originalTool)
+    yield* removed.dispose
+    expect(calls).toHaveLength(2)
 
     yield* plugins.activate([next, publishActions("v2", calls, false)])
     yield* plugins.awaitActivation
-    const unavailable = yield* actionSnapshot("host-b", specialist)
-    expect((yield* executeAction(unavailable, "host-b", action.name, { instrument: "CAL-83" }).pipe(Effect.flip)).message)
-      .toContain(action.name)
+    const unavailable = yield* actionSnapshot("host-b", actionV1)
+    expect((yield* executeAction(unavailable, "host-b", originalTool, { instrument: "CAL-83" }).pipe(Effect.flip)).message)
+      .toContain(originalTool)
     expect(calls).toHaveLength(2)
 
     yield* plugins.activate([next])
     yield* plugins.awaitActivation
-    const stale = yield* executeAction(b, "host-b", action.name, { instrument: "CAL-83" }).pipe(Effect.flip)
-    expect(stale.message).toContain(action.name)
+    const stale = yield* executeAction(b, "host-b", originalTool, { instrument: "CAL-83" }).pipe(Effect.flip)
+    expect(stale.message).toContain(originalAction.name)
     expect(calls).toHaveLength(2)
   }),
 )
@@ -307,11 +325,42 @@ withStorage.live("retries a failed adoption on the same plugin revision and rest
       yield* plugins.activate([configPlugin, publishActions("v2", calls)])
       yield* plugins.awaitActivation
 
-      const restored = yield* actionSnapshot("host-b", specialist)
-      expect(restored.definitions.map(({ name }) => name)).toContain(action.name)
-      expect((yield* executeAction(restored, "host-b", action.name, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
+      const restored = yield* actionSnapshot("host-b", actionV1)
+      expect(restored.definitions.map(({ name }) => name)).toContain(originalTool)
+      expect((yield* executeAction(restored, "host-b", originalTool, { instrument: "CAL-82" })).output).toEqual({ marker: "original" })
       expect(calls).toEqual([{ instrument: "CAL-82", zone: "archive" }])
     }).pipe(Effect.scoped, Effect.provide(fresh()))
+  }),
+)
+
+it.live("does not attach a newly published Action to an older pinned version by name", () =>
+  Effect.gen(function* () {
+    const { plugins, configPlugin, host } = yield* setup()
+    const calls: Schema.JsonObject[] = []
+    yield* host.session.create({ id: sessionID })
+    yield* plugins.activate([configPlugin, publish(actionV1, "1")])
+    yield* plugins.activate([configPlugin, {
+      id: "instrument-extension",
+      revision: "2",
+      effect: Effect.fnUntraced(function* (ctx) {
+        yield* ctx.experimental.subagent.register({ ...actionV1, version: "v2" })
+        yield* ctx.experimental.action.register({
+          actions: [{ ...originalAction, description: "A new Action in revision two." }],
+          types: { text: Schema.NonEmptyString },
+          targets: { [action.target]: (input) => Effect.sync(() => {
+            calls.push(input)
+            return { marker: "current" }
+          }) },
+        })
+      }),
+    }])
+    yield* plugins.awaitActivation
+
+    const old = yield* actionSnapshot("host-b", actionV1)
+    expect(old.definitions.map(({ name }) => name)).not.toContain(originalTool)
+    const error = yield* executeAction(old, "host-b", originalTool, { instrument: "CAL-82" }).pipe(Effect.flip)
+    expect(error.message).toContain(originalTool)
+    expect(calls).toEqual([])
   }),
 )
 
