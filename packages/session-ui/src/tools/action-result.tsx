@@ -52,7 +52,7 @@ export function ActionResult(
     const current = initial()
 
     if (
-      !host || !data.flag("flight_action") || !sessionID || !props.messageID || !props.callID ||
+      !host || !sessionID || !props.messageID || !props.callID ||
       current?.view || props.tool !== FlightAction.definition.name || (props.status !== "completed" && !flightFailure())
     ) return
 
@@ -64,13 +64,15 @@ export function ActionResult(
   const change = createFlightChange(card, (cause) => i18n.t(errorCode(cause) === "PermissionDenied"
     ? "ui.actionOutput.followupPermission"
     : "ui.flightAction.unavailable"))
+  const flightAvailable = () => !!card() && data.flag("flight_action") &&
+    change.view().available && change.view().result?.available !== false
 
   const followupCard = createMemo<FollowupCard | undefined>(() => {
     const host = data.actionFollowup
     const sessionID = props.sessionID ?? data.sessionID
 
     if (
-      !host || !data.flag("action_ui") || !sessionID || !props.messageID || !props.callID ||
+      !host || !sessionID || !props.messageID || !props.callID ||
       props.metadata.actionFollowup !== true
     ) return
 
@@ -89,6 +91,7 @@ export function ActionResult(
       }
     },
   )
+  const operations = () => data.flag("action_ui") && followup.view().available ? followup.view().result?.operations : undefined
 
   const revision = createMemo(() => {
     const value = followup.view().result
@@ -123,7 +126,7 @@ export function ActionResult(
   const actions = createMemo<WidgetActions | undefined>(() => {
     const state = change.view()
 
-    if (!card() || !state.available) return
+    if (!flightAvailable()) return
 
     return {
       widget: FlightAction.widget,
@@ -198,8 +201,8 @@ export function ActionResult(
             <>
               <FlightFailure
                 input={input()}
-                disabled={!change.view().available || change.view().busy}
-                onRetry={card() ? () => change.run(FlightAction.retry) : undefined}
+                disabled={change.view().busy}
+                onRetry={flightAvailable() ? () => change.run(FlightAction.retry) : undefined}
               />
               <Show when={change.view().error}>
                 {(message) => <p role="alert">{message()}</p>}
@@ -266,9 +269,9 @@ export function ActionResult(
           </Show>
         </Match>
       </Switch>
-      <Show when={followup.view().result?.operations.length}>
+      <Show when={operations()?.length}>
         <div data-component="action-followup-controls" class="flex flex-wrap items-center gap-2">
-          <For each={followup.view().result?.operations}>
+          <For each={operations()}>
             {(operation) => (
               <Button
                 type="button"

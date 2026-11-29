@@ -68,8 +68,9 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
 
   const run = (operation: O | undefined) => {
     const previous = state()
+    const view = presentation(previous)
 
-    if (previous.status !== "ready" || presentation(previous).busy) return
+    if (previous.status !== "ready" || !view.available || view.busy) return
 
     const target = previous.target
 
@@ -80,6 +81,14 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
     }
 
     const attempt = Symbol()
+    const settle = (result?: R | null, error?: string) => {
+      const current = state()
+      if (current.status !== "changing" || current.changeAttempt !== attempt) return
+
+      dispatch({ type: "settled", target, attempt, result, error, baseRevision: previous.result?.revision })
+      // Reconcile with storage after a saved change or a rejected operation.
+      if (result || error) read(target)
+    }
 
     dispatch({ type: "start", target, attempt })
     void Promise.try(() =>
@@ -88,13 +97,8 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
         AbortSignal.timeout(300_000),
       ),
     ).then(
-      (result) => {
-        // Reconcile with storage in case another tab saved a later revision.
-        if (result) read(target)
-
-        dispatch({ type: "settled", target, attempt, result, baseRevision: previous.result?.revision })
-      },
-      (error) => dispatch({ type: "settled", target, attempt, error: unavailable(error) }),
+      (result) => settle(result),
+      (error) => settle(undefined, unavailable(error)),
     )
   }
 

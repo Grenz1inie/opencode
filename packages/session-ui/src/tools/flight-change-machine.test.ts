@@ -60,7 +60,13 @@ test("restores a missed revision on reconnect and ignores an overlapping older r
   const failed = transition(recovered, { type: "read.start", target, attempt: retry })
   const unavailable = transition(failed, { type: "read", target, attempt: retry, result: null, error: "Unavailable" })
 
-  expect(presentation(unavailable)).toMatchObject({ busy: false, result: newest, error: "Unavailable" })
+  expect(presentation(unavailable)).toEqual({ available: false, busy: false, result: newest, error: "Unavailable" })
+  expect(transition(unavailable, { type: "start", target, attempt: Symbol() })).toBe(unavailable)
+
+  const restored = transition(unavailable, { type: "read.start", target, attempt: retry })
+  const available = transition(restored, { type: "read", target, attempt: retry, result: newest })
+
+  expect(presentation(available)).toEqual({ available: true, busy: false, result: newest, error: undefined })
 })
 
 test("a delayed change response cannot invalidate the reconnect read or replace its saved result", () => {
