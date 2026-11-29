@@ -154,6 +154,7 @@ const source = {
   "ui.actionOutput.interaction.unsupported": "Widget {{widget}} uses an unsupported action ({{action}}).",
   "ui.actionOutput.interaction.linkBlocked": "Widget {{widget}} cannot open the URL for {{action}}.",
   "ui.actionOutput.interaction.failed": "Widget {{widget}} could not complete {{action}}.",
+  "ui.actionOutput.followupUnavailable": "This operation is unavailable for the current Action result.",
   "ui.messagePart.questions.dismissed": "Questions dismissed",
   "ui.messagePart.compaction": "Session compacted",
   "ui.messagePart.compaction.started": "Session compaction started",
