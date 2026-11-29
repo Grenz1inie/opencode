@@ -90,6 +90,13 @@ test("handoff binds the generated record and approval uses a different Widget", 
     definition: "action/sendMessage",
     attributes: { content: "请查询工单 REVIEW-01，日期 2026-12-05。" },
   })
+  expect(rendered.children.flatMap(({ clicks }) => clicks ?? [])).toContainEqual({
+    definition: "action/openLink",
+    attributes: {
+      url: "https://developer.salesforce.com/docs/platform/hxl/guide/agentforce-action-output.html",
+      target: "_blank",
+    },
+  })
 })
 
 test("the schedule Editor submits the complete named input", () => {

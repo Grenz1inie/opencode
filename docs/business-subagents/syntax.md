@@ -211,7 +211,7 @@ components: { "demo/note": { renderer: "text", attributes: { text: { required: t
 
 ### Editor、Renderer 和可见性
 
-**输入。** `demo_schedule.inputs.desk.type` 引用 `demoDesk`。在 `editors.demoDesk.lightningDesktopGenAi` 下放 `definition: "demo/desk-editor"`、`title` 和字段列表。路径相对于 `desk`，柜台字段可写 `{ path: ["desk"], type: "lightning__textType", title: "柜台", required: true }`。用预填 `{"branch":"东区"}` 打开 Editor，补柜台后提交完整对象。
+**输入。** `demo_schedule.inputs.desk.type` 引用 `demoDesk`。在 `editors.demoDesk.lightningDesktopGenAi` 下放 `definition: "demo/desk-editor"`、`title` 和字段列表。路径相对于 `desk`，柜台字段可写 `{ path: ["desk"], type: "lightning__textType", title: "柜台", required: true }`。用预填 `{"branch":"东区"}` 打开 Editor，补柜台后提交完整对象。Salesforce 用 `complex_data_type_name` 引用 Lightning Type 的 `editor.json`。[Salesforce 输入 Editor 示例](https://developer.salesforce.com/sample-apps/agent-script-recipes/action-configuration/custom-lightning-types)
 
 **输出。** Action 的 `renderer` 指向 catalog 的 `renderers` 键。下列两项位于各自己的插件。`output` 表示用可展示的 `receipt` 作为 Widget 的属性对象。
 
