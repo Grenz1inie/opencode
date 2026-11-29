@@ -307,6 +307,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
               event: context.event,
               permission: context.permission,
               owner: pluginID,
+              publishActions: agents.registerActionCatalog,
               subagentActions: Effect.fnUntraced(function* (request) {
                 const selected = request.subagent
                 if (!(yield* subagentsEnabled)) return selected ? [] : undefined

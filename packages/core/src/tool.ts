@@ -8,7 +8,7 @@ import { Tool } from "@opencode/schema/tool"
 import { isRecord } from "@opencode/util/record"
 import { Context, Effect, Layer, Ref, Result, Schema, SchemaIssue, Types } from "effect"
 import { makeLocationNode } from "@opencode/util/effect/app-node"
-import type { Agent } from "./agent.js"
+import { Agent } from "./agent.js"
 import { CodeModeCatalog } from "./codemode/catalog.js"
 import { CodeModeJob } from "./codemode/job.js"
 import { CodeModeTool } from "./codemode/tool.js"
@@ -84,6 +84,7 @@ export interface SnapshotOptions {
 
 export interface Interface extends State.Transformable<Editor> {
   readonly list: () => Effect.Effect<ReadonlyArray<RegisteredTool>>
+  readonly findAction: (name: string, request: Tool.RequestContext) => Effect.Effect<RegisteredTool | undefined>
   readonly executeRegistered: (
     tool: RegisteredTool, input: unknown, context: Tool.Context,
   ) => Effect.Effect<NormalizedResult, Tool.Error>
@@ -136,6 +137,7 @@ const layer = Layer.effect(
     const image = yield* Image.Service
     const permission = yield* Permission.Service
     const flags = yield* Flag.Service
+    const agents = yield* Agent.Service
 
     type NormalizedItem = Tool.Content | "decode" | "size"
     const normalizeImages = Effect.fnUntraced(function* (content: ReadonlyArray<Tool.Content>) {
@@ -311,13 +313,27 @@ const layer = Layer.effect(
       },
     })
 
+    const adoptedActions = (request: Tool.RequestContext) => flags.enabled("action_subagents").pipe(
+      Effect.flatMap((enabled) => enabled ? agents.businessActionTools(request) : Effect.succeed(undefined)),
+    )
+    const findAction = Effect.fn("Tool.findAction")(function* (name, request) {
+      const copies = request.subagent ? yield* adoptedActions(request) : undefined
+      if (copies?.has(name)) {
+        const tool = copies.get(name)
+        return tool && { ...tool, id: name }
+      }
+      const tool = state.get().tools.get(name)
+      return tool?.options?.action ? tool : undefined
+    }) satisfies Interface["findAction"]
+
     return Service.of({
       transform: state.transform,
       reload: state.reload,
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
+      findAction,
       executeRegistered: Effect.fn("Tool.executeRegistered")(function* (tool, input, context) {
         const event = yield* beforeExecute(tool.id, tool, input, context)
-        const current = state.get().tools.get(tool.id)
+        const current = tool.options?.action ? yield* findAction(tool.id, context) : state.get().tools.get(tool.id)
         // A local operation is pinned to the selected executor and cannot be redirected by the hook.
         if (event.tool !== tool.id || current?.execute !== tool.execute)
           return yield* new Tool.Error({ message: "The selected tool registration changed." })
@@ -330,11 +346,13 @@ const layer = Layer.effect(
           // Without Code Mode its tools would be unreachable, so expose them as direct tools instead.
           const codeModeEnabled = codeModeAvailable(policy)
           const full = codeModeEnabled && options?.services !== undefined && (yield* flags.enabled("full_codemode"))
-          const data = state.get()
-          if (catalogData !== data) {
-            catalogData = data
+          const copies = options?.context && options.actions?.size !== 0 ? yield* adoptedActions(options.context) : undefined
+          const installed = state.get()
+          if (catalogData !== installed) {
+            catalogData = installed
             catalogs.clear()
           }
+          const data = copies?.size ? overlayActions(installed, copies) : installed
           const hidden = options?.tools?.hidden
           const keepDirect = options?.tools?.direct
           const direct = new Map<string, Tool.Info>()
@@ -512,6 +530,16 @@ function commit(editor: Data, id: string, input: RegisteredTool) {
   editor.definitions.set(id, registered.success)
 }
 
+function overlayActions(installed: Data, copies: ReadonlyMap<string, Tool.Info | undefined>): Data {
+  const output = { ...installed, tools: new Map(installed.tools), definitions: new Map(installed.definitions), errors: [] }
+  for (const [id, tool] of copies) {
+    output.tools.delete(id)
+    output.definitions.delete(id)
+    if (tool) commit(output, id, { ...tool, id })
+  }
+  return output
+}
+
 function* codeModeTools(registered: Data["tools"], paths: ReadonlyArray<string>) {
   for (const path of paths) {
     const tool = registered.get(path.replaceAll(".", "_"))
@@ -590,7 +618,7 @@ function namespaceError(name: string) {
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [PluginHooks.node, Image.node, Permission.node, Flag.node],
+  deps: [PluginHooks.node, Image.node, Permission.node, Flag.node, Agent.node],
 })
 
 // Only read once the input has the shape the full_codemode schema accepts; the tool still validates it when it runs.

@@ -180,7 +180,7 @@ export const Plugin = {
     const resolve = Effect.fn("ActionFollowup.resolve")(function* (source: CardSource | undefined) {
       if (!source) return
 
-      const tool = (yield* tools.list()).find((entry) => entry.id === source.name)
+      const tool = yield* tools.findAction(source.name, source.request)
       const installed = tool && registrations.get(tool.execute)
 
       if (!tool || !installed || installed.source !== source.saved.source) return
