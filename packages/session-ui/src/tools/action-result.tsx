@@ -12,8 +12,6 @@ import { createCardChange } from "./card-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
 
-const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
-
 const presentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
 
 const readSelection = Schema.decodeUnknownOption(ActionOutput.Selection)
@@ -35,6 +33,9 @@ type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
 export function ActionResult(
   props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID">,
 ) {
+  // A pending renderer belongs to its card, even if another card changes revision.
+  const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
+
   const i18n = useI18n()
   const data = useData()
   const selection = createMemo(() => Option.getOrUndefined(readSelection(props.metadata.actionResultSelection)))

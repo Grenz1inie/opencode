@@ -1,5 +1,7 @@
 import type { JsonValue } from "@opencode/client/promise"
+import { ActionFollowup } from "@opencode/schema/action-followup"
 import { expect, test } from "@playwright/test"
+import { Schema } from "effect"
 import { a2uiReceipt, assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
 const savedFlights = [
@@ -176,7 +178,7 @@ test("runs one declared A2UI offer action and shows an unconfirmed result", asyn
       { id: "root", component: "Row", children: ["first", "second"] },
       { id: "first", component: "Button", child: "first_label", action: { event: { name: "book-first" } } },
       { id: "second", component: "Button", child: "second_label", action: {
-        event: { name: "book-second", context: { offerId: "not the saved offer" } },
+        event: { name: "book-second", context: { offerId: "not the saved offer", fare: 1, tool: "search" } },
       } },
       { id: "first_label", component: "Text", text: { "@path": "/first" } },
       { id: "second_label", component: "Text", text: { "@path": "/second" } },
@@ -216,10 +218,17 @@ test("runs one declared A2UI offer action and shows an unconfirmed result", asyn
   await expect(slot.getByRole("button", { name: "Change the date" })).toBeEnabled()
   expect(runs).toEqual([])
 
+  const oldButton = await afternoon.elementHandle()
+
+  if (!oldButton) throw new Error("Expected the rendered booking button")
+
   await afternoon.press("Enter")
   const pending = slot.getByText("The outcome of this Action could not be confirmed.", { exact: true })
   await expect(pending).toBeVisible()
   await expect(offers).toHaveCount(0)
+  expect(await oldButton.evaluate((button) => button.isConnected)).toBe(false)
+  await oldButton.evaluate((button) => button.dispatchEvent(new MouseEvent("click", { bubbles: true })))
+  await oldButton.dispose()
   await page.reload()
   await expect(pending).toBeVisible()
   await expect(slot.getByText("模拟预订成功", { exact: true })).toHaveCount(0)
@@ -344,4 +353,129 @@ test("keeps a failed date change until the user retries the quote", async ({ pag
     { input: { card: source, revision: source.callID, operation: "change-date" } },
     { input: { card: source, revision: "changed-date", operation: "retry" } },
   ])
+})
+
+test("replays a receipt alongside an unchanged A2UI offer", async ({ page }) => {
+  const selected = { sessionID, messageID: "msg_selected_offer", callID: "call_selected_offer" }
+  const neighbor = { sessionID, messageID: "msg_neighbor_offer", callID: "call_neighbor_offer" }
+  const firstDate = "2027-03-12"
+  const neighborDate = "2027-03-13"
+
+  const template = {
+    format: "a2ui",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  }
+
+  const receiptData: JsonValue = {
+    outputs: { receipt: { reference: "SIM-SAVED" } },
+    view: {
+      ...template,
+      id: "receipt",
+      label: "Receipt",
+      attributes: { reference: "SIM-SAVED" },
+      body: [{ id: "root", component: "Text", text: "预订号 SIM-SAVED" }],
+    },
+  }
+
+  const offer = (date: string) => {
+    const view: JsonValue = {
+      id: "offers",
+      label: "Flight quote",
+      ...template,
+      attributes: { date },
+      body: [
+        { id: "root", component: "Column", children: ["date", "book"] },
+        { id: "date", component: "Text", text: { "@path": "/date" } },
+        { id: "book", component: "Button", child: "label", action: { event: { name: "book-second" } } },
+        { id: "label", component: "Text", text: "Book FB205" },
+      ],
+    }
+
+    return { outputs: { offers: { date } }, view }
+  }
+
+  const choose = (id: string, card: ActionFollowup.Card, date: string) =>
+    toolPart(id, "show_action_result", "completed", {}, {
+      metadata: { actionResultSelection: {
+        id: card.callID,
+        types: { offers: "offer-list" },
+        renderer: { widget: "offers", type: "offer-list" },
+        origin: { messageID: card.messageID, callID: card.callID, followup: true },
+        result: offer(date),
+      } },
+    })
+
+  const decode = Schema.decodeUnknownSync(Schema.Struct({ input: ActionFollowup.Card }))
+  const runs: unknown[] = []
+  const secondUser = "msg_user_neighbor"
+
+  const widgetChunk = /\/action-a2ui-widget(?:-[^/]+\.js|\.tsx)(?:\?|$)/
+  const loading = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  await page.route(widgetChunk, async (route) => {
+    loading.resolve()
+    await release.promise
+    await route.continue()
+  })
+
+  try {
+    await setupTimeline(page, {
+      flags: { action_ui: true },
+      messages: [
+        userMessage(),
+        assistantMessage([choose("prt_original_result", selected, firstDate)]),
+        userMessage(undefined, { id: secondUser, created: 1700000003000 }),
+        assistantMessage([choose("prt_neighbor_result", neighbor, neighborDate)], {
+          id: "msg_show_neighbor", parentID: secondUser, created: 1700000004000,
+        }),
+      ],
+      actionFollowup: (method, body): JsonValue => {
+        if (method === "run") runs.push(body)
+
+        if (decode(body).input.callID === selected.callID) {
+          return runs.length
+            ? { revision: "saved-booking", status: "completed", operations: [], output: receiptData }
+            : {
+              revision: selected.callID,
+              status: "completed",
+              operations: [{ id: "book-from-controls", label: "Confirm first offer" }],
+              output: offer(firstDate),
+            }
+        }
+
+        return {
+          revision: neighbor.callID,
+          status: "completed",
+          operations: [{ id: "book-second", label: "Book FB205" }],
+          output: offer(neighborDate),
+        }
+      },
+    })
+    await loading.promise
+    const first = page.locator('[data-timeline-part-id="prt_original_result"]')
+    const second = page.locator('[data-timeline-part-id="prt_neighbor_result"]')
+    await expect(first.getByText("Action in progress…", { exact: true })).toBeVisible()
+    await expect(second.getByText("Action in progress…", { exact: true })).toBeVisible()
+    await first.getByRole("button", { name: "Confirm first offer", exact: true }).click()
+
+    const details = first.locator("details")
+    await details.getByText("Output details", { exact: true }).click()
+    await expect(details.locator("pre")).toContainText("SIM-SAVED")
+  } finally {
+    release.resolve()
+  }
+
+  const receipt = page.locator('[data-timeline-part-id="prt_original_result"]').getByText("预订号 SIM-SAVED", { exact: true })
+  const next = page.locator('[data-timeline-part-id="prt_neighbor_result"]').getByRole("region", { name: "Flight quote" })
+  await expect(receipt).toBeVisible()
+  await expect(next.getByText(neighborDate, { exact: true })).toBeVisible()
+  await expect(next.getByRole("button", { name: "Book FB205", exact: true })).toBeEnabled()
+
+  await page.unroute(widgetChunk)
+  await page.reload()
+  await expect(receipt).toBeVisible()
+  await expect(next.getByText(neighborDate, { exact: true })).toBeVisible()
+  await expect(next.getByRole("button", { name: "Book FB205", exact: true })).toBeEnabled()
+  expect(runs).toEqual([{ input: { card: selected, revision: selected.callID, operation: "book-from-controls" } }])
 })
