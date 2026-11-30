@@ -11,7 +11,7 @@ import { Form } from "../form.js"
 import { inputJsonSchema } from "./runtime.js"
 
 const channel = "lightningDesktopGenAi"
-const standardTypes = {
+export const standardTypes = {
   lightning__textType: LightningEditor.NonblankText,
   lightning__dateType: LightningEditor.CalendarDate,
   lightning__numberType: Schema.Finite,
