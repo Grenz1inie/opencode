@@ -18,6 +18,7 @@ import { PluginPromise } from "./promise.js"
 import { Config } from "../config.js"
 import { ManagedPolicy } from "../managed-policy.js"
 import { Watcher } from "../filesystem/watcher.js"
+import { ActionYaml } from "./action-yaml.js"
 
 export const make = Effect.fn("PluginModule.make")(function* () {
   const config = yield* Config.Service
@@ -121,7 +122,7 @@ const load = Effect.fn("PluginModule.load")(function* (
       : yield* Effect.sync(() => Host.resolve(installed ?? { directory: operation.target }))
   const entrypoint = entrypoints.server
   // A TUI-only package is not the server's to list; the TUI loads it from its own config.
-  const found = entrypoint || entrypoints.gui || operation.subagentFiles?.[0]
+  const found = entrypoint || entrypoints.gui || operation.declarationFiles?.[0]
   if (!local && options?.install === false && !found) return { pending: true as const }
   if (!found) return yield* new LoadError({ message: `Plugin entrypoint not found: ${operation.target}` })
   yield* Effect.log({ msg: "loading plugin", id: operation.target, entrypoint: found })
@@ -130,18 +131,21 @@ const load = Effect.fn("PluginModule.load")(function* (
   const server = entrypoint
     ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision)
     : undefined
-  const subagents = (yield* Effect.forEach(operation.subagentFiles ?? [], (file) => {
-    const definition = loadSubagent(file)
-    if (!server && !entrypoints.gui) return definition
-    // A bad declaration must not take an existing plugin entrypoint offline.
+  const declarations = (yield* Effect.forEach(operation.declarationFiles ?? [], (file) => {
+    const kind = file.endsWith(".action.yaml") ? "Action" : "subagent"
+    const definition = loadDeclaration(file, kind)
+    if (kind === "subagent" && !server && !entrypoints.gui) return definition
+    // An invalid Action must lose its registration without disabling the rest of the package.
     return definition.pipe(
       Effect.catch((error) =>
-        Effect.logWarning("failed to load business subagent", { target: operation.target, error: error.message }).pipe(
+        Effect.logWarning(`failed to load business ${kind}`, { target: operation.target, error: error.message }).pipe(
           Effect.as(undefined),
         ),
       ),
     )
   })).filter((definition) => definition !== undefined)
+  const actions = declarations.flatMap((declaration) => (declaration.kind === "Action" ? [declaration.value] : []))
+  const subagents = declarations.flatMap((declaration) => (declaration.kind === "subagent" ? [declaration.value] : []))
   const plugin = server?.plugin ?? {
     id: entrypoints.gui ? Host.packageID(installed ?? { directory: operation.target }) : `business:${operation.target}`,
     effect: () => Effect.void,
@@ -149,7 +153,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   const revision = JSON.stringify([
     operation,
     server ? server.version : installed?.revision,
-    subagents.length > 0 ? Hash.sha256(JSON.stringify(subagents)) : undefined,
+    declarations.length > 0 ? Hash.sha256(JSON.stringify(declarations)) : undefined,
   ])
   // A local plugin's `./gui-experimental` bundle is outside the server entry's import graph: watch it, and let its
   // content change the GUI's revision, so an edit reloads the GUI like a server or TUI edit reloads theirs. A package's
@@ -169,7 +173,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   return {
     id: plugin.id,
     features: {
-      ...(entrypoint || subagents.length > 0 ? { server: true as const } : {}),
+      ...(entrypoint || declarations.length > 0 ? { server: true as const } : {}),
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoint && entrypoints.rpc ? { rpc: true as const } : {}),
       ...(entrypoints.gui ? { gui: true as const } : {}),
@@ -180,6 +184,7 @@ const load = Effect.fn("PluginModule.load")(function* (
     revision,
     source: source(operation.target, installed?.version),
     effect: Effect.fnUntraced(function* (host) {
+      if (actions.length > 0) yield* host.experimental.action.register(ActionYaml.catalog(actions))
       for (const definition of subagents) yield* host.experimental.subagent.register(definition)
       yield* plugin.effect({ ...host, options: operation.options })
     }),
@@ -187,12 +192,16 @@ const load = Effect.fn("PluginModule.load")(function* (
 })
 
 const decodeSubagent = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })
-const loadSubagent = (file: string) =>
+const loadDeclaration = (file: string, kind: "Action" | "subagent") =>
   Effect.tryPromise({
-    try: async () => decodeSubagent(parse(await readFile(file, "utf8"))),
+    try: async () => {
+      const yaml: unknown = parse(await readFile(file, "utf8"))
+      if (kind === "Action") return { kind, value: ActionYaml.decode(yaml) } as const
+      return { kind, value: decodeSubagent(yaml) } as const
+    },
     catch: (cause) =>
       new LoadError({
-        message: `Cannot load business subagent ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        message: `Cannot load business ${kind} ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
         cause,
       }),
   })

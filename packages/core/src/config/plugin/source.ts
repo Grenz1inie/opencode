@@ -21,7 +21,7 @@ export type Operation =
       readonly target: string
       readonly options: Record<string, unknown>
       readonly mtime?: number
-      readonly subagentFiles?: readonly string[]
+      readonly declarationFiles?: readonly string[]
     }
   | {
       readonly type: "remove"
@@ -79,8 +79,12 @@ export const layer = Layer.effect(
     return Service.of({
       operations: Effect.fn("ConfigPluginSource.operations")(function* () {
         const entries = yield* config.entries()
-        const loadSubagents = flags.resolve(entries).action_subagents.enabled
-        const operations = yield* scan(fs, location, entries, loadSubagents)
+        const enabled = flags.resolve(entries)
+        const extensions = [
+          enabled.action_subagents.enabled && ".subagent.yaml",
+          enabled.action_ui.enabled && ".action.yaml",
+        ].filter((extension) => extension !== false)
+        const operations = yield* scan(fs, location, entries, extensions)
         yield* watchConfiguredSources(entries, operations)
         return operations
       }),
@@ -131,7 +135,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
   fs: FSUtil.Interface,
   location: Location.Interface,
   entries: readonly Entry[],
-  loadSubagents: boolean,
+  extensions: readonly string[],
 ) {
   const discovered = yield* Effect.forEach(
     entries.filter((entry): entry is Directory => entry.type === "directory"),
@@ -161,13 +165,13 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         yield* Effect.logWarning("configured plugin path must be a directory", { target: operation.target })
         return Option.none<Operation>()
       }
-      if (loadSubagents) {
+      if (extensions.length > 0) {
         const files = yield* fs.readDirectoryEntries(operation.target).pipe(Effect.orElseSucceed(() => []))
-        const subagentFiles = files
-          .filter((entry) => entry.type === "File" && entry.name.endsWith(".subagent.yaml"))
+        const declarationFiles = files
+          .filter((entry) => entry.type === "File" && extensions.some((extension) => entry.name.endsWith(extension)))
           .map((entry) => path.join(operation.target, entry.name))
           .toSorted()
-        if (subagentFiles.length > 0) return Option.some<Operation>({ ...operation, subagentFiles })
+        if (declarationFiles.length > 0) return Option.some<Operation>({ ...operation, declarationFiles })
       }
       return Option.some<Operation>(operation)
     }),
@@ -183,7 +187,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         : { server: pathToFileURL(operation.target).href }
       // A directory without a server part still lists for its GUI part. A TUI-only directory stays the TUI's own.
       const entrypoint = entrypoints.server ?? entrypoints.gui
-      if (!entrypoint) return operation.subagentFiles?.length ? [operation] : []
+      if (!entrypoint) return operation.declarationFiles?.length ? [operation] : []
       if (directory) {
         const root = yield* fs.resolve(operation.target)
         const resolved = yield* fs.resolve(fileURLToPath(entrypoint))

@@ -1,5 +1,6 @@
 import type { ActionHooks, Definition, FollowupCondition, InputField } from "@opencode/plugin/action"
 import { ActionFollowup } from "@opencode/schema/action-followup"
+import { ConfigAgent } from "@opencode/schema/config/agent"
 import { Tool } from "@opencode/schema/tool"
 import { Effect, Option, Result, Schema } from "effect"
 
@@ -12,6 +13,7 @@ const Declaration = Schema.Struct({
   invocation: Schema.optionalKey(Schema.Literal("rule")),
   widget: Schema.optionalKey(Schema.String),
   renderer: Schema.optionalKey(Schema.String),
+  availableWhen: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.String, message: Schema.String })),
   followups: Schema.optionalKey(ActionFollowup.Operations),
   inputs: Schema.Record(Schema.String, Schema.Struct({

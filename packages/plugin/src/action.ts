@@ -1,4 +1,5 @@
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import type { ConfigAgent } from "@opencode/schema/config/agent"
 import type { Form } from "@opencode/schema/form"
 import type { Tool } from "@opencode/schema/tool"
 import type { WidgetResource } from "@opencode/schema/widget-resource"
@@ -60,6 +61,8 @@ export interface Definition {
   readonly widget?: string
   /** Selects a registered renderer for a displayable output type and takes precedence over the direct Widget. */
   readonly renderer?: string
+  /** A session metadata condition preserved when a host adopts this Action. */
+  readonly availableWhen?: ConfigAgent.SubagentRoute["when"]
   /** Reads current state during model discovery and again before execution. */
   readonly available?: (context: ActionContext) => Effect.Effect<boolean>
   /** Requires a fresh, explicit user decision for this invocation. */
