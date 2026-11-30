@@ -719,6 +719,62 @@ it.live("diagnoses a named type referenced from the wrong business package", () 
   }).pipe(Effect.provide(Logger.layer([logger])))
 })
 
+it.live("keeps saved Action identities when extraction reorders fields and bindings", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+    yield* writeInventoryProject(directory.path, mcp.url, receiptYaml, undefined, ["./receipt-provider"])
+    yield* writeReceiptProvider(directory.path)
+    const locations = yield* LocationServiceMap.Service
+    const watcher = yield* Watcher.Test
+    yield* Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      const original = yield* inventoryRequest(location)
+      const before = yield* original.invoke(inventoryInput)
+      const reference = Schema.decodeUnknownSync(ActionOutput.Reference)
+      const typeId = reference(before.metadata?.actionResult).types.record
+      const file = path.join(directory.path, "inventory/lookup.action.yaml")
+      const description = "Read inventory through its shared receipt type."
+      yield* Effect.promise(async () => {
+        await Bun.write(
+          path.join(directory.path, "inventory/loan-receipt.type.json"),
+          JSON.stringify({
+            fields: { asOf: "date", loanNumber: "text", details: { caption: "text" } },
+            origin: {
+              action: inventoryAction,
+              output: "record",
+              typeId,
+              rendererId: "inline:lookup_inventory:e88a314950f365ac257117fff5362f962690622c33def681a70e6b29b30dbb87",
+            },
+            renderer: {
+              widget: receiptWidget,
+              bindings: { date: "asOf", reference: "loanNumber", label: "details.caption" },
+            },
+          }),
+        )
+        await Bun.write(
+          file,
+          receiptYaml
+            .slice(0, receiptYaml.indexOf("renderer:"))
+            .replace("Read the specified inventory.", description)
+            .replace("type: { details: { caption: text }, loanNumber: text, asOf: date }", "type: loan-receipt"),
+        )
+      })
+      yield* watcher.emit({ path: file, type: "update" })
+      yield* eventually(tools.list(), (registered) =>
+        registered.some((tool) => tool.name === inventoryAction && tool.description === description),
+      )
+      const extracted = yield* inventoryRequest(location)
+      const after = yield* extracted.invoke(inventoryInput)
+      expect(reference(after.metadata?.actionResult).types.record).toBe(typeId)
+      expect(after.metadata?.actionOutput).toEqual(before.metadata?.actionOutput)
+      expect(after.metadata?.actionDiagnostic).toBeUndefined()
+      expect(mcp.calls).toHaveLength(2)
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
 it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()

@@ -34,9 +34,23 @@ const RendererDeclaration = Schema.Struct({
   widget: Schema.NonEmptyString,
   bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
 })
+const InlineID = Schema.String.check(Schema.isPattern(/^inline:.+:[0-9a-f]{64}$/))
+const Origin = Schema.Struct({
+  action: Schema.NonEmptyString,
+  output: Schema.NonEmptyString,
+  typeId: Schema.optionalKey(InlineID),
+  rendererId: Schema.optionalKey(InlineID),
+}).check(
+  Schema.makeFilter((origin) => {
+    if (origin.typeId && origin.typeId.slice(0, -64) !== `inline:${origin.action}.${origin.output}:`)
+      return "origin.typeId must identify the original Action output"
+    if (origin.rendererId && origin.rendererId.slice(0, -64) !== `inline:${origin.action}:`)
+      return "origin.rendererId must identify the original Action renderer"
+  }),
+)
 const NamedType = Schema.Struct({
   fields: OutputFields,
-  origin: Schema.optionalKey(Schema.Struct({ action: Schema.NonEmptyString, output: Schema.NonEmptyString })),
+  origin: Schema.optionalKey(Origin),
   renderer: Schema.optionalKey(
     Schema.Struct({
       widget: RendererDeclaration.fields.widget,
@@ -97,7 +111,7 @@ type Loaded = ReturnType<typeof resolveOutputs> & {
 
 function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyMap<string, NamedType>) {
   const outputTypes: Record<string, OutputFields> = {}
-  const defaults: Array<typeof RendererDeclaration.Type> = []
+  const defaults: Array<{ renderer: typeof RendererDeclaration.Type; rendererId?: string }> = []
   const outputs = Object.fromEntries(
     Object.entries(declared.outputs).map(([output, { type, ...field }]) => {
       if (typeof type === "string" && isScalarType(type)) return [output, { ...field, type: types[type] }]
@@ -110,18 +124,22 @@ function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyM
       const signature = Hash.sha256(JSON.stringify(shape))
       const origin = named?.origin
       const id =
-        typeof type === "string" && !origin
+        origin?.typeId ??
+        (typeof type === "string" && !origin
           ? `named:${type}:${signature}`
-          : `inline:${origin?.action ?? declared.name}.${origin?.output ?? output}:${signature}`
+          : `inline:${origin?.action ?? declared.name}.${origin?.output ?? output}:${signature}`)
       outputTypes[id] = shape
 
       if (field.is_displayable && named?.renderer) {
         defaults.push({
-          output,
-          widget: named.renderer.widget,
-          bindings: Object.fromEntries(
-            Object.entries(named.renderer.bindings).map(([key, path]) => [key, `${output}.${path}`]),
-          ),
+          renderer: {
+            output,
+            widget: named.renderer.widget,
+            bindings: Object.fromEntries(
+              Object.entries(named.renderer.bindings).map(([key, path]) => [key, `${output}.${path}`]),
+            ),
+          },
+          rendererId: origin?.action === declared.name && origin.output === output ? origin.rendererId : undefined,
         })
       }
       return [output, { ...field, type: id }]
@@ -129,7 +147,12 @@ function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyM
   )
   if (!declared.renderer && defaults.length > 1)
     throw new Error(`Action "${declared.name}" has multiple default Widgets at outputs. Set renderer.output.`)
-  return { declaration: { ...declared, outputs, renderer: declared.renderer ?? defaults[0] }, outputTypes }
+  const fallback = declared.renderer ? undefined : defaults[0]
+  return {
+    declaration: { ...declared, outputs, renderer: declared.renderer ?? fallback?.renderer },
+    outputTypes,
+    originalRendererId: fallback?.rendererId,
+  }
 }
 
 export async function load(
@@ -170,12 +193,14 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
     ({
       declaration: { target: reference, inputs, outputs, available, renderer, ...definition },
       outputTypes,
+      originalRendererId,
       target,
     }) => {
       for (const [id, shape] of Object.entries(outputTypes)) {
         if (!Object.hasOwn(resultTypes, id)) resultTypes[id] = outputCodec(shape)
       }
-      const rendererID = renderer && `inline:${definition.name}:${Hash.sha256(JSON.stringify(renderer))}`
+      const rendererID =
+        originalRendererId ?? (renderer && `inline:${definition.name}:${Hash.sha256(JSON.stringify(renderer))}`)
       if (renderer && rendererID) {
         const type = Object.hasOwn(outputs, renderer.output) ? outputs[renderer.output].type : ""
         renderers[rendererID] = { ...renderer, type }
