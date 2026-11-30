@@ -1,7 +1,11 @@
+import { writeFile } from "node:fs/promises"
 import type { JsonValue } from "@opencode/client/promise"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { expect, test } from "@playwright/test"
 import { Schema } from "effect"
+import publishedReceipt from "../../../../examples/flight-booking/extension/uiWidgets/flightReceipt/flightReceipt.json" with { type: "json" }
+import receipt from "../../../../examples/flight-booking/receipt-preview/receipt.json" with { type: "json" }
+import { receiptEvidence, receiptSha256 } from "../utils/receipt-evidence"
 import { a2uiReceipt, assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
 const savedFlights = [
@@ -256,6 +260,66 @@ test("uses server-bound A2UI attributes and reports a receipt without them", asy
   await expect(incompleteCard.getByRole("status")).toContainText("attributes")
   await expect(incompleteCard.locator("a2ui-surface")).toHaveCount(0)
   await expect(page.getByRole("region", { name: "Receipt" }).getByText("预订号 BOUND", { exact: true })).toBeVisible()
+})
+
+test("replays the published A2UI receipt without model or MCP dispatch", async ({ page, baseURL }, testInfo) => {
+  if (!baseURL) throw new Error("The receipt regression requires the app base URL")
+
+  const appOrigin = new URL(baseURL).origin
+  const blockedRequests: string[] = []
+  let modelRequests = 0
+  let mcpRequests = 0
+
+  await page.context().route("**/*", async (route) => {
+    const request = new URL(route.request().url())
+
+    // Mock API routes are handled by setupTimeline. Only local app assets may reach the network.
+    if (request.origin === appOrigin && !request.pathname.startsWith("/api/")) return route.continue()
+
+    blockedRequests.push(request.origin + request.pathname)
+    await route.abort()
+  })
+
+  const partID = "prt_portable_receipt"
+  const template = Schema.decodeUnknownSync(Schema.JsonObject)(publishedReceipt)
+
+  const timeline = await setupTimeline(page, {
+    flags: { action_ui: true },
+    onPrompt: () => {
+      modelRequests++
+    },
+    actionFollowup: () => {
+      mcpRequests++
+
+      return null
+    },
+    messages: [userMessage(), assistantMessage([
+      toolPart(partID, "reserve", "completed", {}, {
+        metadata: {
+          actionOutput: {
+            outputs: { receipt },
+            view: { ...template, id: "receipt", label: "Receipt", output: "receipt", attributes: receipt },
+          },
+        },
+      }),
+    ])],
+  })
+
+  const region = page.locator(`[data-timeline-part-id="${partID}"]`).getByRole("region", { name: "Receipt", exact: true })
+  const surface = region.locator("a2ui-surface")
+  const rendering = await receiptEvidence(surface, receipt)
+  expect(rendering.templateSha256).toBe(receiptSha256(template))
+  expect(rendering.dataSha256).toBe(receiptSha256(receipt))
+  expect(rendering.catalogId).toBe(publishedReceipt.catalogId)
+  expect(rendering.protocolVersion).toBe(publishedReceipt.version)
+  expect({ modelRequests, mcpRequests, blockedRequests }).toEqual({ modelRequests: 0, mcpRequests: 0, blockedRequests: [] })
+
+  await page.reload()
+  await timeline.transport.waitForConnection()
+  expect(await receiptEvidence(surface, receipt)).toEqual(rendering)
+  await region.screenshot({ path: testInfo.outputPath("opencode-receipt.png") })
+  expect({ modelRequests, mcpRequests, blockedRequests }).toEqual({ modelRequests: 0, mcpRequests: 0, blockedRequests: [] })
+  await writeFile(testInfo.outputPath("opencode-receipt.json"), JSON.stringify({ rendering, modelRequests, mcpRequests }, null, 2) + "\n")
 })
 
 test("keeps a failed date change until the user retries the quote", async ({ page }) => {
