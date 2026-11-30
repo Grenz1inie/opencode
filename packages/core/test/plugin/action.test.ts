@@ -105,6 +105,86 @@ const openForm = <A, E>(invocation: Effect.Effect<A, E>) =>
     return { form, fiber }
   })
 
+it.live("retries a failed Action edit with the saved input", () =>
+  Effect.gen(function* () {
+    const original = { origin: "杭州", destination: "成都", date: "2027-03-12" }
+    const changed = { ...original, date: "2027-03-13" }
+    const calls: Schema.JsonObject[] = []
+    const name = "search_schedule"
+    const plugins = yield* Plugin.Service
+    const host = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
+    yield* ActionFollowupRuntime.Plugin.effect(host)
+    const bus = yield* Bus.Service
+    const forms = yield* Form.Service
+    const tools = yield* Tool.Service
+    const { id: sessionID } = yield* host.session.create()
+    yield* plugins.activate([extension("schedule-retry", {
+      actions: [{
+        name,
+        target: "search",
+        description: "Look up a route on the given date.",
+        inputs: {
+          origin: { type: "lightning__textType", is_required: true },
+          destination: { type: "lightning__textType", is_required: true },
+          date: { type: "lightning__dateType", is_required: true, is_user_input: true },
+        },
+        outputs: { quotedDate: { type: "date", is_displayable: true } },
+        followups: { edit: { kind: "edit", field: "date", label: "Change date" }, retry: { kind: "retry", label: "Retry" } },
+      }],
+      types: { date: Schema.String },
+      targets: { search: (input) => Effect.suspend(() => {
+        calls.push(input)
+        return calls.length === 2
+          ? Effect.fail(new Tool.Error({ message: "Temporarily unavailable" }))
+          : Effect.succeed({ quotedDate: input.date })
+      }) },
+    })])
+
+    const agent = Agent.defaultID
+    const messageID = SessionMessage.ID.create()
+    const callID = "saved-schedule"
+    const card = { sessionID, messageID, callID }
+    const event = { sessionID, assistantMessageID: messageID }
+    yield* bus.publish(SessionEvent.Step.Started, {
+      ...event, agent, model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }, started: 0,
+    })
+    yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: callID, name })
+    yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: callID, input: original, executed: true })
+
+    const snapshot = yield* tools.snapshot()
+    const first = yield* snapshot.execute({ ...card, agent, call: { type: "tool-call", id: callID, name, input: original } })
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...event, id: callID, metadata: first.metadata, content: [{ type: "text", text: JSON.stringify(first.output) }], executed: true,
+    })
+
+    const client = host.rpc(ActionFollowup.Definition)
+    const edit = yield* openForm(client.run({ card, revision: callID, operation: "edit" }))
+    expect(edit.form.fields).toEqual([expect.objectContaining({ key: "date", format: "date", default: original.date })])
+    expect(calls).toEqual([original])
+    yield* forms.reply({ id: edit.form.id, answer: { date: changed.date } })
+
+    const failed = yield* Fiber.join(edit.fiber)
+    if (!failed) return yield* Effect.die("Expected the failed Action revision")
+
+    expect(failed).toMatchObject({ status: "failed", operations: [{ id: "retry", label: "Retry" }] })
+    expect(failed.revision).not.toBe(callID)
+    expect(failed.output).toBeUndefined()
+    expect(yield* client.get(card)).toEqual(failed)
+    expect(calls).toEqual([original, changed])
+
+    const recovered = yield* client.run({ card, revision: failed.revision, operation: "retry" })
+    if (!recovered) return yield* Effect.die("Expected the recovered Action revision")
+
+    expect(recovered).toMatchObject({
+      status: "completed",
+      output: { outputs: { quotedDate: changed.date } },
+      operations: [{ id: "edit", label: "Change date" }],
+    })
+    expect(yield* client.get(card)).toEqual(recovered)
+    expect(calls).toEqual([original, changed, changed])
+  }),
+)
+
 const scopedSession = Session.ID.make("ses_action")
 
 const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succeed(true)) {
