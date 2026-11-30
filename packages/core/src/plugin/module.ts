@@ -130,7 +130,18 @@ const load = Effect.fn("PluginModule.load")(function* (
   const server = entrypoint
     ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision)
     : undefined
-  const subagents = yield* Effect.forEach(operation.subagentFiles ?? [], loadSubagent)
+  const subagents = (yield* Effect.forEach(operation.subagentFiles ?? [], (file) => {
+    const definition = loadSubagent(file)
+    if (!server && !entrypoints.gui) return definition
+    // A bad declaration must not take an existing plugin entrypoint offline.
+    return definition.pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("failed to load business subagent", { target: operation.target, error: error.message }).pipe(
+          Effect.as(undefined),
+        ),
+      ),
+    )
+  })).filter((definition) => definition !== undefined)
   const plugin = server?.plugin ?? {
     id: entrypoints.gui ? Host.packageID(installed ?? { directory: operation.target }) : `business:${operation.target}`,
     effect: () => Effect.void,

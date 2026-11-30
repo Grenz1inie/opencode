@@ -217,8 +217,16 @@ const layer = Layer.effect(
           continue
         }
         const published = data.subagents.get(name) ?? Array.fromIterable(data.subagents.values()).flat()
-        const providers = mount.provider ? [mount.provider] : [...new Set(published.map((entry) => entry.provider))]
-        yield* Effect.logWarning("Unknown business subagent", { host: id, name, version: mount.version, providers })
+        const available = published
+          .filter((entry) => !mount.provider || entry.provider === mount.provider)
+          .map(({ provider, definition }) => ({ provider, name: definition.name, version: definition.version }))
+        yield* Effect.logWarning("Unknown business subagent", {
+          host: id,
+          name,
+          version: mount.version,
+          provider: mount.provider,
+          available,
+        })
       }
       return candidates
     })

@@ -137,6 +137,7 @@ it.live("mounts a YAML business subagent and runs an installed Action", () =>
     const calls = path.join(directory.path, "calls.jsonl")
     const host = Agent.ID.make("inspections")
     yield* Effect.promise(async () => {
+      await Bun.write(path.join(provider, "invalid.subagent.yaml"), calibrationYaml.replace("actions:", "tools:"))
       await Bun.write(
         path.join(provider, "index.ts"),
         `import { Effect, Schema } from ${JSON.stringify(import.meta.resolve("effect"))}
@@ -216,7 +217,7 @@ export default {
   }),
 )
 
-it.live("isolates YAML subagents and keeps one pinned registration through reload and disable", () =>
+it.effect("isolates YAML subagents and keeps one pinned registration through reload and disable", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
     const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "enabled")) })
@@ -241,6 +242,11 @@ it.live("isolates YAML subagents and keeps one pinned registration through reloa
     })
     const watcher = yield* Watcher.Test
     const locations = yield* LocationServiceMap.Service
+    const awaitActivation = Effect.fnUntraced(function* (registry: Plugin.Interface) {
+      const ready = yield* registry.awaitActivation.pipe(Effect.forkScoped({ startImmediately: true }))
+      yield* advance(() => ready.pollUnsafe() !== undefined)
+      yield* Fiber.join(ready)
+    })
     yield* Effect.gen(function* () {
       const agent = yield* Agent.Service
       const plugins = yield* Plugin.Service
@@ -249,21 +255,24 @@ it.live("isolates YAML subagents and keeps one pinned registration through reloa
         Effect.promise(() => Bun.write(file, content)).pipe(
           Effect.andThen(watcher.emit({ type: "update", path: file })),
         )
-      const expectVersion = (version?: string, agentID = host) =>
-        agent.businessSubagents(agentID).pipe(
+      const expectVersion = Effect.fnUntraced(function* (version?: string, agentID = host) {
+        const matched = yield* agent.businessSubagents(agentID).pipe(
           Effect.filterOrFail(
             (roles) =>
               version === undefined ? roles.length === 0 : roles.length === 1 && roles[0].version === version,
             (roles) => new Error(`Expected ${version ?? "no role"}, got ${JSON.stringify(roles)}`),
           ),
-          Effect.retry(Schedule.spaced("25 millis")),
-          Effect.timeout("5 seconds"),
+          Effect.retry(Schedule.spaced("100 millis")),
+          Effect.forkScoped({ startImmediately: true }),
         )
-      yield* plugins.awaitActivation
+        yield* advance(() => matched.pollUnsafe() !== undefined)
+        yield* Fiber.join(matched)
+      })
+      yield* awaitActivation(plugins)
       expect(yield* agent.businessSubagents(host)).toEqual([])
       yield* update(file, config(enable, "v1"))
       yield* expectVersion("v1")
-      yield* Plugin.Service.use((registry) => registry.awaitActivation).pipe(Effect.provide(locations.get(other)))
+      yield* Plugin.Service.use(awaitActivation).pipe(Effect.provide(locations.get(other)))
       expect(
         yield* Agent.Service.use((agent) => agent.businessSubagents(host)).pipe(Effect.provide(locations.get(other))),
       ).toEqual([])
@@ -293,14 +302,19 @@ it.live("identifies a YAML package and the invalid name or version in a host pin
     const directory = yield* tmpdirScoped()
     const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
     const folder = path.join(directory.path, "calibration")
+    const archive = path.join(directory.path, "archive")
     const host = Agent.ID.make("inspections")
     yield* Effect.promise(async () => {
       await Bun.write(path.join(folder, "inspector.subagent.yaml"), calibrationYaml)
       await Bun.write(
+        path.join(archive, "auditor.subagent.yaml"),
+        calibrationYaml.replace(calibration.name, "archive.auditor"),
+      )
+      await Bun.write(
         path.join(directory.path, "opencode.json"),
         JSON.stringify({
           experimental: { action_subagents: true },
-          plugins: ["./calibration"],
+          plugins: ["./calibration", "./archive"],
           agents: { [host]: { subagents: { "calibration.typo": "v1", [calibration.name]: "v9" } } },
         }),
       )
@@ -311,9 +325,15 @@ it.live("identifies a YAML package and the invalid name or version in a host pin
       const agents = yield* Agent.Service
       yield* plugins.awaitActivation
       expect(yield* agents.businessSubagents(host)).toEqual([])
-      expect(warnings).toEqual([
-        { host, name: "calibration.typo", version: "v1", providers: [`business:${folder}`] },
-        { host, name: calibration.name, version: "v9", providers: [`business:${folder}`] },
+      const available = { ...calibration, provider: `business:${folder}` }
+      expect(warnings).toMatchObject([
+        {
+          host,
+          name: "calibration.typo",
+          version: "v1",
+          available: [available, { name: "archive.auditor", version: "v1", provider: `business:${archive}` }],
+        },
+        { host, name: calibration.name, version: "v9", available: [available] },
       ])
     }).pipe(Effect.provide(locations.get(location)))
   }).pipe(Effect.provide(Logger.layer([logger])))
