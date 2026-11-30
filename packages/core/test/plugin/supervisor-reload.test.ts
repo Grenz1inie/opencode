@@ -732,7 +732,6 @@ it.live("fills only the missing date before invoking an async YAML Action target
     const directory = yield* tmpdirScoped()
     const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "project")) })
     const ledger = path.join(directory.path, "target-calls.jsonl")
-    const targetCalls = Bun.file(ledger)
     const http = yield* loanHttp()
     yield* writeLoanProject(location.directory, http.url, ledger)
     const locations = yield* LocationServiceMap.Service
@@ -752,14 +751,14 @@ it.live("fills only the missing date before invoking an async YAML Action target
       })
       expect(form.fields).toMatchObject([{ key: "visitDate", title: "Visit date", format: "date", required: true }])
       expect(form.fields).toHaveLength(1)
-      expect(yield* Effect.promise(() => targetCalls.exists())).toBe(false)
+      expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
       expect(http.calls).toEqual([])
 
       const visitDate = "2027-03-12"
       yield* forms.reply({ id: form.id, answer: { visitDate } })
       const result = yield* Fiber.join(fiber)
       const input = { reference: "EX-17", visitDate }
-      expect(yield* Effect.promise(() => targetCalls.text())).toBe(JSON.stringify(input) + "\n")
+      expect(yield* Effect.promise(() => fs.readFile(ledger, "utf8"))).toBe(JSON.stringify(input) + "\n")
       expect(http.calls).toEqual([{ method: "POST", input, output: { caption: expect.any(String), state: "on loan" } }])
       expect(result.output).toEqual(http.calls[0]?.output)
       expect(result.metadata?.actionOutput).toMatchObject({ outputs: http.calls[0]?.output })

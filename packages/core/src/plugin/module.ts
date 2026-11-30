@@ -133,7 +133,7 @@ const load = Effect.fn("PluginModule.load")(function* (
     : undefined
   const declarations = (yield* Effect.forEach(operation.declarationFiles ?? [], (file) => {
     const kind = file.endsWith(".action.yaml") ? "Action" : "subagent"
-    const definition = loadDeclaration(file, kind)
+    const definition = loadDeclaration(file, kind, operation.target, sources.read)
     if (kind === "subagent" && !server && !entrypoints.gui) return definition
     // An invalid Action must lose its registration without disabling the rest of the package.
     return definition.pipe(
@@ -192,11 +192,16 @@ const load = Effect.fn("PluginModule.load")(function* (
 })
 
 const decodeSubagent = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })
-const loadDeclaration = (file: string, kind: "Action" | "subagent") =>
+const loadDeclaration = (
+  file: string,
+  kind: "Action" | "subagent",
+  directory: string,
+  read: ReturnType<typeof createPluginSources>["read"],
+) =>
   Effect.tryPromise({
     try: async () => {
       const yaml: unknown = parse(await readFile(file, "utf8"))
-      if (kind === "Action") return { kind, value: ActionYaml.decode(yaml) } as const
+      if (kind === "Action") return { kind, value: await ActionYaml.load(yaml, directory, read) } as const
       return { kind, value: decodeSubagent(yaml) } as const
     },
     catch: (cause) =>
