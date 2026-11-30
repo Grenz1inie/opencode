@@ -331,6 +331,23 @@ restricted.live("checks both registrations again when permission changes during 
     expect(received).toEqual([])
   }).pipe(Effect.ensuring(Effect.sync(() => deniedWidgetActions.clear()))),
 )
+scoped.live("rejects a selection whose condition becomes false during confirmation", () =>
+  Effect.gen(function* () {
+    let allowed = true
+    const { client, card, request, received } = yield* selectionCard(() => Effect.sync(() => allowed))
+    const forms = yield* Form.Service
+    const original = yield* client.get(card)
+    const pending = yield* openForm(client.run(request))
+
+    allowed = false
+    yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
+
+    expect(yield* Fiber.join(pending.fiber).pipe(Effect.flip)).toMatchObject({ type: "ConditionFailed" })
+    expect(received).toHaveLength(0)
+    expect(yield* client.get(card)).toEqual({ ...original, operations: [] })
+  }),
+)
+
 const reviewer = {
   name: "sample.reviewer",
   version: "v1",
