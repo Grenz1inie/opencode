@@ -5,6 +5,7 @@ import type { Catalog } from "@opencode/plugin/action"
 import type { IntegrationMethodRegistration } from "@opencode/plugin/effect/integration"
 import { EventManifest } from "@opencode/schema/event-manifest"
 import type { Event } from "@opencode/schema/event"
+import type { ConfigAgent } from "@opencode/schema/config/agent"
 import { ServerConfig } from "@opencode/schema/mcp"
 import { App } from "../app.js"
 import { Effect, Schema, Stream } from "effect"
@@ -702,7 +703,10 @@ export const make = Effect.fn("PluginHost.make")(function* (
       },
     },
   }
-  return { ...context, registerActions }
+  const registerMainAgent = (definition: ConfigAgent.MainAgent) =>
+    agents.transform((editor) => editor.addMainAgent(definition))
+
+  return { ...context, registerActions, registerMainAgent }
 })
 
 export const requirements = LayerNode.group([

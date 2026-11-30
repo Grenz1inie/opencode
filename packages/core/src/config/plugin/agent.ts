@@ -29,6 +29,8 @@ const decodeAgent = SchemaParser.decodeUnknownResult(ConfigAgent.Info)
 const decodeLegacyAgent = SchemaParser.decodeUnknownResult(ConfigAgentV1.Info)
 const decodeRouting = SchemaParser.decodeUnknownResult(
   Schema.Struct({
+    main_agent: ConfigAgent.Info.fields.main_agent,
+    variables: ConfigAgent.Info.fields.variables,
     subagents: ConfigAgent.Info.fields.subagents,
     subagent_routes: ConfigAgent.Info.fields.subagent_routes,
   }),
@@ -87,6 +89,7 @@ export const Plugin = define({
           }
 
           const exists = editor.get(agentID) !== undefined
+          editor.configureMainAgent(agentID, item)
           if (item.subagents !== undefined) editor.mountSubagents(agentID, item.subagents)
           if (item.subagent_routes !== undefined) editor.setSubagentRoutes(agentID, item.subagent_routes)
           editor.update(agentID, (agent) => {

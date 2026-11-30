@@ -54,11 +54,25 @@ export const SubagentRoute = Schema.Struct({
   delegate: SubagentDelegation.pipe(optional),
 }).annotate({ identifier: "Config.Agent.SubagentRoute" })
 
+export type MainAgent = typeof MainAgent.Type
+export const MainAgent = Schema.Struct({
+  name: Schema.NonEmptyString,
+  system: Schema.String.pipe(optional),
+  variables: Schema.JsonObject.pipe(optional),
+  subagent_routes: Schema.Array(SubagentRoute).pipe(optional),
+}).annotate({ identifier: "Config.Agent.MainAgent" })
+
 export class Info extends Schema.Class<Info>("Config.Agent")({
   model: ConfigModel.Selection.pipe(optional),
   request: ConfigProvider.Request.pipe(optional),
   system: Schema.String.pipe(optional),
   description: Schema.String.pipe(optional),
+  main_agent: Schema.Union([Schema.NonEmptyString, Schema.Null]).pipe(optional).annotate({
+    description: "Named main Agent from an enabled local plugin, or null to use inline settings",
+  }),
+  variables: Schema.JsonObject.pipe(optional).annotate({
+    description: "Host overrides for the main Agent's default routing variables",
+  }),
   subagents: Schema.Record(Schema.NonEmptyString, SubagentMount).pipe(optional).annotate({
     description: "Business subagents pinned by name and version, with optional overrides local to this host",
   }),
