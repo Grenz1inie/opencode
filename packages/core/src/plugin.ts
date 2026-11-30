@@ -80,8 +80,13 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const host = yield* PluginHost.make({ list, actionResources }, plugin.id).pipe(Effect.provideContext(hostContext))
-      const exit = yield* Effect.suspend(() => plugin.effect(host)).pipe(
+      const { registerActions, ...host } = yield* PluginHost.make({ list, actionResources }, plugin.id).pipe(
+        Effect.provideContext(hostContext),
+      )
+      const exit = yield* Effect.gen(function* () {
+        if (plugin.declarations) yield* registerActions(plugin.declarations.actions, plugin.declarations.widgets)
+        yield* plugin.effect(host)
+      }).pipe(
         grouped,
         inherit,
         Effect.updateContext((context: Context.Context<never>) =>

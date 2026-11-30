@@ -15,6 +15,7 @@ import { Form } from "../form.js"
 import type { KV } from "../kv.js"
 import type { Mcp } from "../mcp/index.js"
 import { Permission } from "../permission.js"
+import type { BusinessWidget } from "../plugin/business-widget.js"
 import { captureAction, restoreAction, type ActionCopy, type ActionPublication } from "./action-copy.js"
 import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionResult } from "./action-result.js"
@@ -23,7 +24,10 @@ import { McpTool } from "./mcp.js"
 import { runMcpTarget } from "./mcp-action.js"
 import { normalizedName } from "./runtime.js"
 
-type ResourceCatalog = Pick<Catalog, "widgets" | "components">
+type ResourceCatalog = Pick<Catalog, "widgets" | "components"> & {
+  owner: string
+  dynamic?: BusinessWidget.Catalog
+}
 export type Resources = Set<ResourceCatalog>
 
 type Host = Pick<Context, "tool" | "permission" | "event"> & {
@@ -49,8 +53,17 @@ const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 const decodeView = Schema.decodeUnknownResult(ActionOutput.View)
 const decodeComponents = Schema.decodeUnknownResult(WidgetResource.Components)
 
-export const register = Effect.fn("ActionTool.register")(function* (catalog: Catalog, host: Host) {
-  const resources = { widgets: catalog.widgets, components: catalog.components }
+export const register = Effect.fn("ActionTool.register")(function* (
+  catalog: Catalog,
+  host: Host,
+  dynamic?: BusinessWidget.Catalog,
+) {
+  const resources: ResourceCatalog = {
+    widgets: catalog.widgets,
+    components: catalog.components,
+    owner: host.owner,
+    dynamic,
+  }
   const definitions = new Map<string, ActionCopy>()
   const live = new Map<string, Definition>()
   const tools = yield* Effect.forEach(catalog.actions, (definition) =>
@@ -71,7 +84,7 @@ export const register = Effect.fn("ActionTool.register")(function* (catalog: Cat
   )
   const owner = yield* Scope.Scope
   const scope = yield* Scope.fork(owner)
-  if (resources.widgets || resources.components) {
+  if (resources.widgets || resources.components || dynamic?.assets.size) {
     yield* Effect.acquireRelease(
       Effect.sync(() => host.resources.add(resources)),
       () => Effect.sync(() => {
@@ -426,6 +439,7 @@ type ResolvedView = {
   diagnostic?: ActionOutput.Diagnostic
   renderer?: ActionOutput.RendererReference
   bindings?: Readonly<Record<string, string>>
+  contract?: { package: string; validate: (attributes: Schema.JsonObject) => readonly PropertyKey[] | undefined }
 }
 
 function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): ResolvedView {
@@ -436,47 +450,74 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   if (widget === undefined) return {}
   const renderer = type === undefined ? undefined : { widget, type, ...(output !== undefined && { output }) }
   const active = Array.from(resources)
-  const owner = resources.has(local) && local.widgets && Object.hasOwn(local.widgets, widget)
+  const owns = (entry: ResourceCatalog) => entry.dynamic?.assets.has(widget) || Object.hasOwn(entry.widgets ?? {}, widget)
+  const owner = resources.has(local) && owns(local)
     ? local
-    : active.findLast((entry) => entry.widgets && Object.hasOwn(entry.widgets, widget))
-  const resource = owner?.widgets?.[widget]
-  const path = `widgets.${widget}`
-  if (!owner || !resource) return { diagnostic: { stage: "widget", path } }
+    : active.findLast((entry) => entry.owner === local.owner && entry.dynamic?.assets.has(widget)) ?? active.findLast(owns)
+  const asset = owner?.dynamic?.assets.get(widget)
+  const packageName = owner ? owner.dynamic?.package : local.dynamic?.package
+  const failure = (...fields: PropertyKey[]): ResolvedView => ({
+    diagnostic: {
+      stage: "widget",
+      path: ["widgets", widget, ...fields].map(String).join("."),
+      ...(packageName !== undefined && { package: packageName }),
+    },
+  })
+  if (asset && "field" in asset) return failure(asset.field)
+  const resource = asset?.resource ?? owner?.widgets?.[widget]
+  if (!owner || !resource) return failure()
+
   const decoded = decodeView({ id: widget, label: resource.label, body: resource.body, ...(output !== undefined && { output }) })
-  if (Result.isFailure(decoded))
-    return { diagnostic: { stage: "widget", path: [path, ...firstIssuePath(decoded.failure.issue)].map(String).join(".") } }
+  if (Result.isFailure(decoded)) return failure(...firstIssuePath(decoded.failure.issue))
   const componentsByName = Object.fromEntries(
     [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
   )
   const selected = Widget.selectComponents(decoded.success.body, componentsByName)
-  const presentation = { ...(renderer && { renderer }), ...(bindings !== undefined && { bindings }) }
+  const presentation = {
+    ...(renderer && { renderer }),
+    ...(bindings !== undefined && { bindings }),
+    ...(asset && packageName !== undefined && { contract: { package: packageName, validate: asset.invalidAttribute } }),
+  }
   if (Object.keys(selected).length === 0) return { view: decoded.success, ...presentation }
 
   // A saved result must be renderable after its producing plugin is unloaded.
   const components = decodeComponents(selected)
   return Result.isSuccess(components)
     ? { view: { ...decoded.success, components: components.success }, ...presentation }
-    : { diagnostic: { stage: "widget", path: [path, "components", ...firstIssuePath(components.failure.issue)].map(String).join(".") } }
+    : failure("components", ...firstIssuePath(components.failure.issue))
 }
 
 const jsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject => isRecord(value)
 
 function bindView(presentation: ResolvedView, outputs: Schema.JsonObject): ResolvedView {
-  const { view, bindings, renderer } = presentation
-  if (!view || bindings === undefined) return presentation
+  const { view, bindings, renderer, contract } = presentation
+  if (!view || (bindings === undefined && !contract)) return presentation
 
-  const attributes: Array<[string, Schema.Json]> = []
-  for (const [attribute, path] of Object.entries(bindings)) {
-    const value = path.split(".").reduce<Schema.Json | undefined>(
-      (data, key) => key && jsonObject(data) && Object.hasOwn(data, key) ? data[key] : undefined,
-      outputs,
-    )
-    if (value === undefined) {
-      return { diagnostic: { stage: "renderer", path: `widgets.${view.id}.bindings.${attribute}` } }
+  const failure = (stage: "renderer" | "widget", ...fields: PropertyKey[]): ResolvedView => ({
+    diagnostic: {
+      stage,
+      path: ["widgets", view.id, ...fields].map(String).join("."),
+      ...(contract && { package: contract.package }),
+    },
+  })
+  let attributes =
+    view.output === undefined ? outputs : Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
+  if (bindings !== undefined) {
+    const mapped: Array<[string, Schema.Json]> = []
+    for (const [attribute, path] of Object.entries(bindings)) {
+      const value = path.split(".").reduce<Schema.Json | undefined>(
+        (data, key) => key && jsonObject(data) && Object.hasOwn(data, key) ? data[key] : undefined,
+        outputs,
+      )
+      if (value === undefined) return failure("renderer", "bindings", attribute)
+      mapped.push([attribute, value])
     }
-    attributes.push([attribute, value])
+    attributes = Object.fromEntries(mapped)
   }
-  return { view: { ...view, attributes: Object.fromEntries(attributes) }, renderer }
+  if (!jsonObject(attributes)) return failure("widget", "attributes")
+  const invalid = contract?.validate(attributes)
+  if (invalid) return failure("widget", "attributes", ...invalid)
+  return { view: { ...view, attributes }, renderer }
 }
 
 const outputFields = Effect.fnUntraced(function* (catalog: Catalog, entries: Definition["outputs"]) {

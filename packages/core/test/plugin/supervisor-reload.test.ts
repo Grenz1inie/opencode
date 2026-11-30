@@ -545,6 +545,111 @@ renderer:
     date: record.asOf
 `
 
+const dynamicReceipt = "loanReceipt"
+const dynamicYaml = receiptYaml.replace(receiptWidget, dynamicReceipt)
+const writeDynamicReceipt = (
+  directory: string,
+  title = "Dynamic loan receipt",
+  issue?: "wrongType" | "missingBody" | "missingSchema" | "unknownRequired",
+) =>
+  Effect.promise(async () => {
+    const root = path.join(directory, "uiWidgets", dynamicReceipt)
+    if (issue !== "missingSchema") {
+      await Bun.write(
+        path.join(root, "schema.json"),
+        JSON.stringify({
+          title,
+          type: "object",
+          properties: {
+            attributes: {
+              "lightning:type": "lightning__objectType",
+              required: ["label", "reference", issue === "unknownRequired" ? "unknown" : "date"],
+              properties: {
+                label: { "lightning:type": issue === "wrongType" ? "lightning__numberType" : "lightning__textType" },
+                reference: { "lightning:type": "lightning__textType" },
+                date: { "lightning:type": "lightning__dateType" },
+              },
+            },
+          },
+        }),
+      )
+    }
+    if (issue !== "missingBody") {
+      await Bun.write(
+        path.join(root, dynamicReceipt + ".json"),
+        JSON.stringify({
+          type: "lightning__agentforceWidget",
+          contentBody: {
+            widgetBody: {
+              definition: "tile/widget",
+              children: [
+                { definition: "tile/text", attributes: { text: title + " · {!$attrs.label}" } },
+                { definition: "tile/text", attributes: { text: "{!$attrs.reference} · {!$attrs.date}" } },
+              ],
+            },
+          },
+        }),
+      )
+    }
+  })
+
+it.live("uses a Widget published as a schema and HXL pair by another plugin", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+    yield* writeInventoryProject(directory.path, mcp.url, dynamicYaml, undefined, ["./receipt-provider"])
+    yield* writeDynamicReceipt(path.join(directory.path, "receipt-provider"))
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const request = yield* inventoryRequest(location)
+      const result = yield* request.invoke(inventoryInput)
+      expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+      expect(result.metadata?.actionDiagnostic).toBeUndefined()
+      expect(result.metadata?.actionOutput).toMatchObject({
+        view: {
+          id: dynamicReceipt,
+          label: "Dynamic loan receipt",
+          attributes: { label: "RECEIPT-72", reference: "STOCK-70", date: "2028-02-29" },
+          body: { definition: "tile/widget" },
+        },
+      })
+      expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+for (const [issue, field, schemaIssue] of [
+  ["missing required property", "attributes.label", undefined],
+  ["unexpected property type", "attributes.label", "wrongType"],
+  ["missing HXL file", "loanReceipt.json", "missingBody"],
+  ["missing schema file", "schema.json", "missingSchema"],
+  ["required attribute without a declaration", "schema.json.properties.attributes.required.2", "unknownRequired"],
+] as const) {
+  it.live("reports " + issue + " for a dynamic Widget while retaining the successful action result", () =>
+    Effect.gen(function* () {
+      const directory = yield* tmpdirScoped()
+      const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+      const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+      const yaml = schemaIssue ? dynamicYaml : dynamicYaml.replace("    label: record.details.caption\n", "")
+      yield* writeInventoryProject(directory.path, mcp.url, yaml, undefined, ["./receipt-provider"])
+      yield* writeDynamicReceipt(path.join(directory.path, "receipt-provider"), undefined, schemaIssue)
+      const locations = yield* LocationServiceMap.Service
+      yield* Effect.gen(function* () {
+        const request = yield* inventoryRequest(location)
+        const result = yield* request.invoke(inventoryInput)
+        expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+        expect(result.metadata?.actionDiagnostic).toMatchObject({
+          package: "receipt-provider",
+          path: ["widgets", dynamicReceipt, field].join("."),
+        })
+        expect(result.metadata?.actionOutput).not.toHaveProperty("view")
+        expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
+      }).pipe(Effect.provide(locations.get(location)))
+    }),
+  )
+}
+
 const writeReceiptProvider = (directory: string) =>
   Effect.promise(() =>
     Bun.write(
@@ -790,7 +895,7 @@ it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
           receiptYaml.replace("record.details.caption", "modelOnly"),
           { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
         ],
-        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing" }],
+        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing", package: "inventory" }],
       ] as const
     ).entries()) {
       const project = path.join(directory.path, String(index))
