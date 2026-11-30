@@ -676,6 +676,49 @@ it.live("shares a named result type and Widget while preserving the extracted Ac
   }),
 )
 
+it.live("diagnoses a named type referenced from the wrong business package", () => {
+  const warnings: unknown[] = []
+  const logger = Logger.map(Logger.formatStructured, (entry) => {
+    if (Array.isArray(entry.message) && entry.message[0] === "failed to load business Action")
+      warnings.push(entry.message[1])
+  })
+  return Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const mcp = yield* inventoryServer("warehouse-a")
+    yield* writeInventoryProject(directory.path, mcp.url, inventoryYaml, undefined, ["./other"])
+    const invalid = "lookup_wrong_type"
+    yield* Effect.promise(async () => {
+      await Bun.write(
+        path.join(directory.path, "other/foreign-only.type.json"),
+        JSON.stringify({ fields: { label: "text" } }),
+      )
+      await Bun.write(
+        path.join(directory.path, "inventory/invalid.action.yaml"),
+        inventoryYaml
+          .replace("name: lookup_inventory", `name: ${invalid}`)
+          .replace("receipt: { type: text", "receipt: { type: foreign-only"),
+      )
+    })
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      const request = yield* inventoryRequest(location, undefined, invalid)
+      expect((yield* tools.list()).map(({ name }) => name)).not.toContain(invalid)
+      expect(Exit.isFailure(yield* request.invoke(inventoryInput).pipe(Effect.exit))).toBe(true)
+      expect(mcp.calls).toEqual([])
+      const valid = yield* inventoryRequest(location)
+      expect(valid.toolNames).toContain(inventoryAction)
+      yield* valid.invoke(inventoryInput)
+      expect(mcp.calls).toHaveLength(1)
+    }).pipe(Effect.provide(locations.get(location)))
+    expect(warnings).toContainEqual({
+      target: path.join(directory.path, "inventory"),
+      error: expect.stringMatching(/lookup_wrong_type[\s\S]*foreign-only[\s\S]*outputs\.receipt\.type/),
+    })
+  }).pipe(Effect.provide(Logger.layer([logger])))
+})
+
 it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
