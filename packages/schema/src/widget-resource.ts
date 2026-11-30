@@ -54,8 +54,16 @@ export const Hxl = Schema.Struct({
 const A2uiComponent = Schema.Union([
   Schema.Struct({
     id: Schema.NonEmptyString,
-    component: Schema.Literal("Column"),
+    component: Schema.Literals(["Column", "Row"]),
     children: Schema.Array(Schema.NonEmptyString),
+    align: optional(Schema.Literals(["start", "center", "end", "stretch"])),
+    justify: optional(Schema.Literals(["start", "center", "end", "spaceBetween", "spaceAround", "spaceEvenly", "stretch"])),
+  }),
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("Button"),
+    child: Schema.NonEmptyString,
+    action: Schema.Struct({ event: Schema.Struct({ name: Schema.NonEmptyString }) }),
   }),
   Schema.Struct({
     id: Schema.NonEmptyString,

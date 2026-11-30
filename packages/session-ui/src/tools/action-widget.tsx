@@ -150,7 +150,7 @@ function renderTree(render: () => Widget.Rendered) {
   }
 }
 
-type WidgetFollowup = {
+export type WidgetFollowup = {
   operations: readonly { id: string }[]
   busy: boolean
   run: (operation: string) => void

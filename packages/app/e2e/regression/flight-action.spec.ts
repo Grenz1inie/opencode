@@ -1,3 +1,4 @@
+import type { JsonValue } from "@opencode/client/promise"
 import { expect, test } from "@playwright/test"
 import { a2uiReceipt, assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
@@ -157,6 +158,74 @@ test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }
   await expect(saved.getByText("预订号 SIM-RECEIPT-B", { exact: true })).toBeVisible()
   expect(runs).toEqual([{ input: { card, revision: "updated-offers", operation: "reserve-B" } }])
 })
+
+test("runs one declared A2UI offer action and shows an unconfirmed result", async ({ page }) => {
+  const card = { sessionID, messageID: "msg_offer", callID: "prt_offer" }
+  const shown = "prt_show_offer"
+  const attributes = { first: "Reserve morning", second: "Reserve afternoon" }
+  const outputs = { offers: attributes }
+
+  const view: JsonValue = {
+    id: "offers",
+    label: "Book a flight",
+    format: "a2ui",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    attributes,
+    body: [
+      { id: "root", component: "Row", children: ["first", "second"] },
+      { id: "first", component: "Button", child: "first_label", action: { event: { name: "book-first" } } },
+      { id: "second", component: "Button", child: "second_label", action: {
+        event: { name: "book-second", context: { offerId: "not the saved offer" } },
+      } },
+      { id: "first_label", component: "Text", text: { "@path": "/first" } },
+      { id: "second_label", component: "Text", text: { "@path": "/second" } },
+    ],
+  }
+
+  const runs: unknown[] = []
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([toolPart(shown, "show_action_result", "completed", {}, {
+      metadata: { actionResultSelection: {
+        id: "saved-offer",
+        types: { offers: "offer-list" },
+        renderer: { widget: "offers", type: "offer-list" },
+        origin: { messageID: card.messageID, callID: card.callID, followup: true },
+        result: { outputs, view },
+      } },
+    })])],
+    actionFollowup: (method, body): JsonValue => {
+      if (method === "run") runs.push(body)
+
+      return runs.length
+        ? { revision: "unconfirmed-2", status: "unconfirmed", operations: [] }
+        : { revision: "quoted-2", status: "completed", output: { outputs, view }, operations: [
+          { id: "book-second", label: "Reserve afternoon" },
+          { id: "change-date", label: "Change the date" },
+        ] }
+    },
+  })
+
+  const slot = page.locator('[data-timeline-part-id="' + shown + '"]')
+  const offers = slot.getByRole("region", { name: "Book a flight" }).locator("a2ui-surface")
+  const afternoon = offers.getByRole("button", { name: "Reserve afternoon" })
+  await expect(afternoon).toBeEnabled()
+  await expect(offers.getByRole("button", { name: "Reserve morning" })).toBeDisabled()
+  await expect(slot.getByRole("button", { name: "Reserve afternoon" })).toHaveCount(1)
+  await expect(slot.getByRole("button", { name: "Change the date" })).toBeEnabled()
+  expect(runs).toEqual([])
+
+  await afternoon.press("Enter")
+  const pending = slot.getByText("The outcome of this Action could not be confirmed.", { exact: true })
+  await expect(pending).toBeVisible()
+  await expect(offers).toHaveCount(0)
+  await page.reload()
+  await expect(pending).toBeVisible()
+  await expect(slot.getByText("模拟预订成功", { exact: true })).toHaveCount(0)
+  expect(runs).toEqual([{ input: { card, revision: "quoted-2", operation: "book-second" } }])
+})
+
 
 test("uses server-bound A2UI attributes and reports a receipt without them", async ({ page }) => {
   const incomplete = a2uiReceipt("UNBOUND")
