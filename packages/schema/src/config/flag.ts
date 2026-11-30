@@ -11,7 +11,7 @@ export const registry = {
   todo: "Enable the experimental todowrite tool. Off by default in every build, including local and dev; opt in with OPENCODE_FLAGS=todo or experimental.todo: true.",
   action_ui: "Enable experimental Action registration and result views from plugins.",
   action_subagents: "Enable experimental in-session business subagents mounted from plugins.",
-  flight_action: "Enable the experimental Action UI examples for flights, reviews, and case input.",
+  flight_action: "Enable the experimental Action UI examples for reviews and case input.",
   media_blob: "Store new session media once in a deduplicated blob table instead of inline in every message row.",
   artifacts: "Enable experimental artifacts backed by pluggable providers.",
   console_watches:

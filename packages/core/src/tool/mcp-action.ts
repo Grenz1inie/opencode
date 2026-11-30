@@ -8,7 +8,6 @@ import { Effect, Schema } from "effect"
 import type { Mcp } from "../mcp/index.js"
 
 const decodeStructured = Schema.decodeUnknownResult(Schema.JsonObject)
-const decodeResults = Schema.decodeUnknownResult(FlightAction.Results)
 
 type OutputSchema = NonNullable<Mcp.Tool["outputSchema"]>
 type Check = (value: Schema.Json) => boolean
@@ -111,25 +110,10 @@ export const projectMcpAction = Effect.fnUntraced(function* (
     return { output: projections.model, ...ActionOutput.result(projections, widget) }
   }
 
-  const results = decodeResults(structured.results)
-  if (results._tag === "Failure") return yield* mcpActionFailure("actionSchema", "$.structuredContent.results")
-
-  const projections = ActionOutput.project(
-    { ...FlightAction.definition.outputs, ...action.outputs },
-    { ...structured, results: results.success },
-  )
-  const binding = FlightAction.bind({ results: results.success }, action.attributes)
-  if (!binding.view) return yield* mcpActionFailure("widget", binding.path ?? "$.attributes", projections.user)
-
-  const visible = Object.hasOwn(projections.user, "results")
-  return {
-    output: projections.model,
-    ...ActionOutput.result(
-      {
-        model: projections.model,
-        user: visible ? { ...projections.user, results: binding.view.attributes } : projections.user,
-      },
-      visible ? FlightAction.widget : undefined,
-    ),
+  const projected = FlightAction.projectLegacyMcp(structured, action)
+  if (projected.error) {
+    const { stage, path, outputs } = projected.error
+    return yield* mcpActionFailure(stage, path, outputs)
   }
+  return projected.value
 })

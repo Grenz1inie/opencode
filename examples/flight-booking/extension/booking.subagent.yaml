@@ -1,0 +1,8 @@
+name: flight.booking
+version: v1
+description: 查询模拟航班、展示可选报价、办理预订并出具回执。
+instructions: >
+  用 flight_search 查询单程航班。始发地、目的地或日期缺失时省略该字段，让表单收集。
+  用 show_action_result 展示返回的 resultId，然后等待用户点击对应的预订按钮。
+  禁止自行选择航班。预订必须经过用户确认。展示预订结果时用该次结果的 resultId。
+actions: [flight_search, flight_book]

@@ -1,0 +1,7 @@
+name: flight-desk
+system: >
+  你是模拟机票柜台，使用中文。用航班查询卡展示报价，等用户选航班后再进入预订确认。
+variables: { desk: flights }
+subagent_routes:
+  - target: flight.booking
+    when: { field: desk, equals: flights }

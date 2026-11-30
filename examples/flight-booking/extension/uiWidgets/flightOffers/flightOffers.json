@@ -1,0 +1,53 @@
+{
+  "type": "lightning__agentforceWidget",
+  "contentBody": {
+    "widgetBody": {
+      "definition": "tile/widget",
+      "children": [
+          {"definition": "tile/text", "attributes": {"text": "{!$attrs.route}", "variant": "h2"}},
+          {"definition": "tile/text", "attributes": {"text": "{!$attrs.date} · 单程模拟报价"}},
+          {
+            "definition": "tile/row",
+            "attributes": { "justify": "between", "align": "center" },
+            "children": [
+              {
+                "definition": "tile/column",
+                "children": [
+                  { "definition": "tile/text", "attributes": { "variant": "h4", "text": "{!$attrs.first.flight} · ¥{!$attrs.first.fare}" } },
+                  { "definition": "tile/text", "attributes": { "text": "{!$attrs.first.times}" } }
+                ]
+              },
+              {
+                "definition": "tile/button",
+                "attributes": {
+                  "label": "预订 {!$attrs.first.flight}",
+                  "actions": { "click": [{ "definition": "action/followup", "attributes": { "operation": "book-first" } }] }
+                }
+              }
+            ]
+          },
+          {"definition": "tile/separator"},
+          {
+            "definition": "tile/row",
+            "attributes": { "justify": "between", "align": "center" },
+            "children": [
+              {
+                "definition": "tile/column",
+                "children": [
+                  { "definition": "tile/text", "attributes": { "variant": "h4", "text": "{!$attrs.second.flight} · ¥{!$attrs.second.fare}" } },
+                  { "definition": "tile/text", "attributes": { "text": "{!$attrs.second.times}" } }
+                ]
+              },
+              {
+                "definition": "tile/button",
+                "attributes": {
+                  "label": "预订 {!$attrs.second.flight}",
+                  "actions": { "click": [{ "definition": "action/followup", "attributes": { "operation": "book-second" } }] }
+                }
+              }
+            ]
+          }
+      ]
+    }
+  }
+}

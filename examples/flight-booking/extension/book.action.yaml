@@ -1,0 +1,23 @@
+name: flight_book
+description: 预订用户选中的模拟报价。确认后显示该班航班的预订回执。
+scope: subagent
+invocation: widget
+target: { kind: mcp, server: ticketdesk, tool: book }
+inputs:
+  offerId: { type: text, title: 报价编号, is_required: true }
+confirmation: { title: 确认预订航班, message: 确认预订所选的模拟航班？本次操作不会出票或扣款。 }
+outputs:
+  receipt:
+    type: { reference: text, route: text, date: date, flight: text, times: text, fare: integer }
+    is_displayable: true
+    filter_from_agent: true
+renderer:
+  output: receipt
+  widget: flightReceipt
+  bindings:
+    reference: receipt.reference
+    route: receipt.route
+    date: receipt.date
+    flight: receipt.flight
+    times: receipt.times
+    fare: receipt.fare
