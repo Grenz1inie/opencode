@@ -7,6 +7,7 @@ import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
+import { isRecord } from "@opencode/util/record"
 import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
@@ -316,7 +317,8 @@ const compile = Effect.fnUntraced(function* (
           Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
         )
         const projections = ActionOutput.project(definition.outputs, value)
-        const result = ActionOutput.result(projections, presentation.view, presentation.diagnostic)
+        const boundView = bindView(presentation, projections.user)
+        const result = ActionOutput.result(projections, boundView.view, boundView.diagnostic)
         if (!deferredResult) return { ...result, output: projections.model }
 
         const id = ActionResult.referenceID(context)
@@ -328,7 +330,7 @@ const compile = Effect.fnUntraced(function* (
             actionResult: {
               id,
               types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
-              ...(presentation.renderer && { renderer: presentation.renderer }),
+              ...(boundView.renderer && { renderer: boundView.renderer }),
             },
           },
         }
@@ -393,6 +395,7 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   widget: string | undefined
   output?: string
   type?: string
+  bindings?: Readonly<Record<string, string>>
 }, ActionOutput.Diagnostic> {
   const id = definition.renderer
   if (id === undefined) return Result.succeed({ widget: definition.widget })
@@ -410,18 +413,26 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   if (typeof renderer.widget !== "string" || !renderer.widget)
     return Result.fail({ stage: "renderer", path: path + ".widget" })
 
-  return Result.succeed({ widget: renderer.widget, type: renderer.type, ...(output !== undefined && { output }) })
+  return Result.succeed({
+    widget: renderer.widget,
+    type: renderer.type,
+    ...(output !== undefined && { output }),
+    ...(renderer.bindings !== undefined && { bindings: renderer.bindings }),
+  })
 }
 
-function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): {
+type ResolvedView = {
   view?: ActionOutput.View
   diagnostic?: ActionOutput.Diagnostic
   renderer?: ActionOutput.RendererReference
-} {
+  bindings?: Readonly<Record<string, string>>
+}
+
+function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): ResolvedView {
   const reference = resolveRenderer(catalog, definition)
   if (Result.isFailure(reference)) return { diagnostic: reference.failure }
 
-  const { widget, output, type } = reference.success
+  const { widget, output, type, bindings } = reference.success
   if (widget === undefined) return {}
   const renderer = type === undefined ? undefined : { widget, type, ...(output !== undefined && { output }) }
   const active = Array.from(resources)
@@ -438,13 +449,34 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
     [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
   )
   const selected = Widget.selectComponents(decoded.success.body, componentsByName)
-  if (Object.keys(selected).length === 0) return { view: decoded.success, ...(renderer && { renderer }) }
+  const presentation = { ...(renderer && { renderer }), ...(bindings !== undefined && { bindings }) }
+  if (Object.keys(selected).length === 0) return { view: decoded.success, ...presentation }
 
   // A saved result must be renderable after its producing plugin is unloaded.
   const components = decodeComponents(selected)
   return Result.isSuccess(components)
-    ? { view: { ...decoded.success, components: components.success }, ...(renderer && { renderer }) }
+    ? { view: { ...decoded.success, components: components.success }, ...presentation }
     : { diagnostic: { stage: "widget", path: [path, "components", ...firstIssuePath(components.failure.issue)].map(String).join(".") } }
+}
+
+const jsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject => isRecord(value)
+
+function bindView(presentation: ResolvedView, outputs: Schema.JsonObject): ResolvedView {
+  const { view, bindings, renderer } = presentation
+  if (!view || bindings === undefined) return presentation
+
+  const attributes: Array<[string, Schema.Json]> = []
+  for (const [attribute, path] of Object.entries(bindings)) {
+    const value = path.split(".").reduce<Schema.Json | undefined>(
+      (data, key) => key && jsonObject(data) && Object.hasOwn(data, key) ? data[key] : undefined,
+      outputs,
+    )
+    if (value === undefined) {
+      return { diagnostic: { stage: "renderer", path: `widgets.${view.id}.bindings.${attribute}` } }
+    }
+    attributes.push([attribute, value])
+  }
+  return { view: { ...view, attributes: Object.fromEntries(attributes) }, renderer }
 }
 
 const outputFields = Effect.fnUntraced(function* (catalog: Catalog, entries: Definition["outputs"]) {

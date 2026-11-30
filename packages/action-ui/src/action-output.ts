@@ -18,6 +18,7 @@ export const View = Schema.Struct({
   id: Schema.NonEmptyString,
   ...WidgetResource.Definition.fields,
   output: Schema.optionalKey(Schema.NonEmptyString),
+  attributes: Schema.optionalKey(Schema.JsonObject),
   components: Schema.optionalKey(WidgetResource.Components),
 })
 export type View = typeof View.Type

@@ -577,7 +577,9 @@ it.live("binds a YAML Action's displayable nested output to a published Widget",
       const result = yield* request.invoke(inventoryInput)
       expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
       expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
-      expect(JSON.parse(result.content)).toMatchObject({ outputs: result.output, resultId: expect.any(String) })
+      const content = result.content.find((part) => part.type === "text")?.text
+      if (!content) throw new Error("Expected the model result envelope")
+      expect(JSON.parse(content)).toMatchObject({ outputs: result.output, resultId: expect.any(String) })
       expect(result.metadata?.actionOutput).toMatchObject({
         outputs: {
           record: { details: { caption: "RECEIPT-72" }, loanNumber: "STOCK-70", asOf: "2028-02-29" },
@@ -591,8 +593,45 @@ it.live("binds a YAML Action's displayable nested output to a published Widget",
       })
       const presentation = JSON.stringify(result.metadata?.actionOutput)
       for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) expect(presentation).not.toContain(hidden)
-      expect(result.content).not.toContain("RECEIPT-72")
+      expect(content).not.toContain("RECEIPT-72")
     }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+    const locations = yield* LocationServiceMap.Service
+    for (const [index, [yaml, diagnostic]] of (
+      [
+        [
+          receiptYaml.replace("record.details.caption", "record.details.absent"),
+          { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
+        ],
+        [
+          receiptYaml.replace("record.details.caption", "modelOnly"),
+          { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
+        ],
+        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing" }],
+      ] as const
+    ).entries()) {
+      const project = path.join(directory.path, String(index))
+      const location = Location.Ref.make({ directory: AbsolutePath.make(project) })
+      yield* writeInventoryProject(project, mcp.url, yaml, undefined, ["./receipt-provider"])
+      yield* writeReceiptProvider(project)
+      yield* Effect.gen(function* () {
+        const request = yield* inventoryRequest(location)
+        const result = yield* request.invoke(inventoryInput)
+        expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+        expect(result.metadata?.actionDiagnostic).toEqual(diagnostic)
+        expect(result.metadata?.actionOutput).not.toHaveProperty("view")
+        for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) {
+          expect(JSON.stringify(result.metadata?.actionOutput)).not.toContain(hidden)
+        }
+      }).pipe(Effect.provide(locations.get(location)))
+      expect(mcp.calls).toHaveLength(index + 1)
+    }
   }),
 )
 

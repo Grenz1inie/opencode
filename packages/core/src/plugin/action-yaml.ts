@@ -1,10 +1,11 @@
 export * as ActionYaml from "./action-yaml.js"
 
-import { McpTarget, type Catalog, type StandardInputType, type Target } from "@opencode/plugin/action"
+import { McpTarget, type Catalog, type Renderer, type StandardInputType, type Target } from "@opencode/plugin/action"
 import type { createPluginSources } from "@opencode/plugin/source"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
+import { Hash } from "@opencode/util/hash"
 import { isRecord } from "@opencode/util/record"
 import { Effect, Option, Result, Schema } from "effect"
 import path from "node:path"
@@ -19,7 +20,20 @@ const types = {
   boolean: "lightning__booleanType",
 } satisfies Record<string, StandardInputType>
 
-const Field = { type: Schema.Literals(["text", "date", "number", "integer", "boolean"]) }
+const ScalarType = Schema.Literals(["text", "date", "number", "integer", "boolean"])
+type OutputType = typeof ScalarType.Type | { readonly [name: string]: OutputType }
+const OutputType: Schema.Codec<OutputType> = Schema.Union([
+  ScalarType,
+  Schema.Record(
+    Schema.NonEmptyString,
+    Schema.suspend(() => OutputType),
+  ),
+])
+const RendererDeclaration = Schema.Struct({
+  output: Schema.NonEmptyString,
+  widget: Schema.NonEmptyString,
+  bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+})
 
 const TypeScriptTarget = Schema.Struct({
   kind: Schema.Literal("typescript"),
@@ -34,10 +48,11 @@ const Declaration = Schema.Struct({
   scope: Schema.optionalKey(Schema.Literal("subagent")),
   available: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })),
+  renderer: Schema.optionalKey(RendererDeclaration),
   inputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
-      ...Field,
+      type: ScalarType,
       title: Schema.optionalKey(Schema.String),
       is_required: Schema.optionalKey(Schema.Boolean),
       is_user_input: Schema.optionalKey(Schema.Boolean),
@@ -46,7 +61,7 @@ const Declaration = Schema.Struct({
   outputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
-      ...Field,
+      type: OutputType,
       is_displayable: Schema.optionalKey(Schema.Boolean),
       filter_from_agent: Schema.optionalKey(Schema.Boolean),
     }),
@@ -99,24 +114,50 @@ export async function load(
 }
 
 export function catalog(declarations: readonly Loaded[]): Catalog {
+  const resultTypes: Record<string, Schema.Codec<Schema.Json, Schema.Json>> = { ...ActionInput.standardTypes }
+  const renderers: Record<string, Renderer> = {}
   const entries = declarations.map(
-    ({ declaration: { target: reference, inputs, outputs, available, ...definition }, target }) => ({
-      target,
-      action: {
-        ...definition,
-        // Bind adopted copies to this exact Action and target reference.
-        target: JSON.stringify([definition.name, reference]),
-        inputs: standardFields(inputs),
-        outputs: standardFields(outputs),
-        ...(available && { availableWhen: available }),
-      },
-    }),
+    ({ declaration: { target: reference, inputs, outputs, available, renderer, ...definition }, target }) => {
+      const fields = Object.fromEntries(
+        Object.entries(outputs).map(([output, { type, ...field }]) => {
+          if (typeof type === "string") return [output, { ...field, type: types[type] }]
+          // An adopted definition must not pick up a different inline shape after reload.
+          const id = `inline:${definition.name}.${output}:${Hash.sha256(JSON.stringify(type))}`
+          resultTypes[id] = outputCodec(type)
+          return [output, { ...field, type: id }]
+        }),
+      )
+      const rendererID = renderer && `inline:${definition.name}:${Hash.sha256(JSON.stringify(renderer))}`
+      if (renderer && rendererID) {
+        const type = Object.hasOwn(fields, renderer.output) ? fields[renderer.output].type : ""
+        renderers[rendererID] = { ...renderer, type }
+      }
+      return {
+        target,
+        action: {
+          ...definition,
+          // Bind adopted copies to this exact Action and target reference.
+          target: JSON.stringify([definition.name, reference]),
+          inputs: standardFields(inputs),
+          outputs: fields,
+          ...(available && { availableWhen: available }),
+          ...(rendererID && { renderer: rendererID }),
+        },
+      }
+    },
   )
   return {
     actions: entries.map(({ action }) => action),
     targets: Object.fromEntries(entries.map(({ action, target }) => [action.target, target])),
-    types: ActionInput.standardTypes,
+    types: resultTypes,
+    renderers,
   }
+}
+
+function outputCodec(type: OutputType): Schema.Codec<Schema.Json, Schema.Json> {
+  return typeof type === "string"
+    ? ActionInput.standardTypes[types[type]]
+    : Schema.Struct(Object.fromEntries(Object.entries(type).map(([name, child]) => [name, outputCodec(child)])))
 }
 
 function standardFields<T extends { readonly type: keyof typeof types }>(fields: Readonly<Record<string, T>>) {

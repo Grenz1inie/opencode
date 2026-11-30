@@ -48,6 +48,8 @@ export interface Renderer {
   readonly widget: string
   /** Binds the Widget to one displayable object output. Omit to bind the full user projection. */
   readonly output?: string
+  /** Maps Widget attributes to dotted paths in the user-visible named outputs. */
+  readonly bindings?: Readonly<Record<string, string>>
 }
 
 export interface Definition {

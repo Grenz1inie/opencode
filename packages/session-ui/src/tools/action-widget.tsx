@@ -111,7 +111,8 @@ export function renderActionWidget(
 ): WidgetResult {
   if (view) {
     const selected = view.output && Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
-    const attributes = view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined
+    const attributes = view.attributes ??
+      (view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined)
 
     return attributes
       ? { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
