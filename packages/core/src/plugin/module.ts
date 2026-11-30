@@ -131,19 +131,42 @@ const load = Effect.fn("PluginModule.load")(function* (
   const server = entrypoint
     ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision)
     : undefined
-  const declarations = (yield* Effect.forEach(operation.declarationFiles ?? [], (file) => {
-    const kind = file.endsWith(".action.yaml") ? "Action" : "subagent"
-    const definition = loadDeclaration(file, kind, operation.target, sources.read)
-    if (kind === "subagent" && !server && !entrypoints.gui) return definition
-    // An invalid Action must lose its registration without disabling the rest of the package.
-    return definition.pipe(
+  const files = operation.declarationFiles ?? []
+  const namedTypes = new Map<string, ActionYaml.NamedType>()
+  for (const file of files) {
+    if (!file.endsWith(".type.json")) continue
+    const type = yield* Effect.tryPromise({
+      try: async () => ActionYaml.decodeNamedType(await readFile(file, "utf8")),
+      catch: (cause) =>
+        new LoadError({
+          message: `Cannot load business type ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+          cause,
+        }),
+    }).pipe(
       Effect.catch((error) =>
-        Effect.logWarning(`failed to load business ${kind}`, { target: operation.target, error: error.message }).pipe(
+        Effect.logWarning("failed to load business type", { target: operation.target, error: error.message }).pipe(
           Effect.as(undefined),
         ),
       ),
     )
-  })).filter((definition) => definition !== undefined)
+    if (type) namedTypes.set(path.basename(file, ".type.json"), type)
+  }
+  const declarations = (yield* Effect.forEach(
+    files.filter((file) => !file.endsWith(".type.json")),
+    (file) => {
+      const kind = file.endsWith(".action.yaml") ? "Action" : "subagent"
+      const definition = loadDeclaration(file, kind, operation.target, sources.read, namedTypes)
+      if (kind === "subagent" && !server && !entrypoints.gui) return definition
+      // An invalid Action must lose its registration without disabling the rest of the package.
+      return definition.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning(`failed to load business ${kind}`, { target: operation.target, error: error.message }).pipe(
+            Effect.as(undefined),
+          ),
+        ),
+      )
+    },
+  )).filter((definition) => definition !== undefined)
   const actions = declarations.flatMap((declaration) => (declaration.kind === "Action" ? [declaration.value] : []))
   const subagents = declarations.flatMap((declaration) => (declaration.kind === "subagent" ? [declaration.value] : []))
   const plugin = server?.plugin ?? {
@@ -197,11 +220,12 @@ const loadDeclaration = (
   kind: "Action" | "subagent",
   directory: string,
   read: ReturnType<typeof createPluginSources>["read"],
+  namedTypes: ReadonlyMap<string, ActionYaml.NamedType>,
 ) =>
   Effect.tryPromise({
     try: async () => {
       const yaml: unknown = parse(await readFile(file, "utf8"))
-      if (kind === "Action") return { kind, value: await ActionYaml.load(yaml, directory, read) } as const
+      if (kind === "Action") return { kind, value: await ActionYaml.load(yaml, directory, read, namedTypes) } as const
       return { kind, value: decodeSubagent(yaml) } as const
     },
     catch: (cause) =>

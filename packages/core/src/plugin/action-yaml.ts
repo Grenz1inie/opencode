@@ -21,19 +21,31 @@ const types = {
 } satisfies Record<string, StandardInputType>
 
 const ScalarType = Schema.Literals(["text", "date", "number", "integer", "boolean"])
-type OutputType = typeof ScalarType.Type | { readonly [name: string]: OutputType }
-const OutputType: Schema.Codec<OutputType> = Schema.Union([
-  ScalarType,
-  Schema.Record(
-    Schema.NonEmptyString,
-    Schema.suspend(() => OutputType),
-  ),
-])
+const isScalarType = Schema.is(ScalarType)
+type OutputFields = { readonly [name: string]: OutputType }
+type OutputType = typeof ScalarType.Type | OutputFields
+const OutputFields: Schema.Codec<OutputFields> = Schema.Record(
+  Schema.NonEmptyString,
+  Schema.suspend(() => OutputType),
+)
+const OutputType: Schema.Codec<OutputType> = Schema.Union([ScalarType, OutputFields])
 const RendererDeclaration = Schema.Struct({
   output: Schema.NonEmptyString,
   widget: Schema.NonEmptyString,
   bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
 })
+const NamedType = Schema.Struct({
+  fields: OutputFields,
+  origin: Schema.optionalKey(Schema.Struct({ action: Schema.NonEmptyString, output: Schema.NonEmptyString })),
+  renderer: Schema.optionalKey(
+    Schema.Struct({
+      widget: RendererDeclaration.fields.widget,
+      bindings: RendererDeclaration.fields.bindings,
+    }),
+  ),
+})
+export type NamedType = typeof NamedType.Type
+export const decodeNamedType = Schema.decodeUnknownSync(Schema.fromJsonString(NamedType), { onExcessProperty: "error" })
 
 const TypeScriptTarget = Schema.Struct({
   kind: Schema.Literal("typescript"),
@@ -61,7 +73,7 @@ const Declaration = Schema.Struct({
   outputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
-      type: OutputType,
+      type: Schema.Union([Schema.NonEmptyString, OutputFields]),
       is_displayable: Schema.optionalKey(Schema.Boolean),
       filter_from_agent: Schema.optionalKey(Schema.Boolean),
     }),
@@ -78,20 +90,58 @@ function decode(input: unknown) {
   throw new Error(name ? `Action "${name}": ${declaration.failure.message}` : declaration.failure.message)
 }
 
-type Loaded = {
-  readonly declaration: typeof Declaration.Type
+type Loaded = ReturnType<typeof resolveOutputs> & {
   readonly target: typeof McpTarget.Type | Target
   readonly version?: string
+}
+
+function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyMap<string, NamedType>) {
+  const outputTypes: Record<string, OutputFields> = {}
+  const defaults: Array<typeof RendererDeclaration.Type> = []
+  const outputs = Object.fromEntries(
+    Object.entries(declared.outputs).map(([output, { type, ...field }]) => {
+      if (typeof type === "string" && isScalarType(type)) return [output, { ...field, type: types[type] }]
+
+      const named = typeof type === "string" ? namedTypes.get(type) : undefined
+      const shape = typeof type === "string" ? named?.fields : type
+      if (!shape)
+        throw new Error(`Action "${declared.name}" references unknown type "${type}" at outputs.${output}.type`)
+
+      const signature = Hash.sha256(JSON.stringify(shape))
+      const origin = named?.origin
+      const id =
+        typeof type === "string" && !origin
+          ? `named:${type}:${signature}`
+          : `inline:${origin?.action ?? declared.name}.${origin?.output ?? output}:${signature}`
+      outputTypes[id] = shape
+
+      if (field.is_displayable && named?.renderer) {
+        defaults.push({
+          output,
+          widget: named.renderer.widget,
+          bindings: Object.fromEntries(
+            Object.entries(named.renderer.bindings).map(([key, path]) => [key, `${output}.${path}`]),
+          ),
+        })
+      }
+      return [output, { ...field, type: id }]
+    }),
+  )
+  if (!declared.renderer && defaults.length > 1)
+    throw new Error(`Action "${declared.name}" has multiple default Widgets at outputs. Set renderer.output.`)
+  return { declaration: { ...declared, outputs, renderer: declared.renderer ?? defaults[0] }, outputTypes }
 }
 
 export async function load(
   input: unknown,
   directory: string,
   read: ReturnType<typeof createPluginSources>["read"],
+  namedTypes: ReadonlyMap<string, NamedType>,
 ): Promise<Loaded> {
-  const declaration = decode(input)
+  const resolved = resolveOutputs(decode(input), namedTypes)
+  const { declaration } = resolved
   const reference = declaration.target
-  if (reference.kind === "mcp") return { declaration, target: reference }
+  if (reference.kind === "mcp") return { ...resolved, target: reference }
 
   const detail = `Action "${declaration.name}" at target (${reference.file}#${reference.export})`
   try {
@@ -107,7 +157,7 @@ export async function load(
         try: async () => run(input),
         catch: (error) => new Tool.Error({ message: `${detail} failed`, error }),
       })
-    return { declaration, target, version }
+    return { ...resolved, target, version }
   } catch (error) {
     throw new Error(`${detail}: ${error instanceof Error ? error.message : String(error)}`, { cause: error })
   }
@@ -117,19 +167,17 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
   const resultTypes: Record<string, Schema.Codec<Schema.Json, Schema.Json>> = { ...ActionInput.standardTypes }
   const renderers: Record<string, Renderer> = {}
   const entries = declarations.map(
-    ({ declaration: { target: reference, inputs, outputs, available, renderer, ...definition }, target }) => {
-      const fields = Object.fromEntries(
-        Object.entries(outputs).map(([output, { type, ...field }]) => {
-          if (typeof type === "string") return [output, { ...field, type: types[type] }]
-          // An adopted definition must not pick up a different inline shape after reload.
-          const id = `inline:${definition.name}.${output}:${Hash.sha256(JSON.stringify(type))}`
-          resultTypes[id] = outputCodec(type)
-          return [output, { ...field, type: id }]
-        }),
-      )
+    ({
+      declaration: { target: reference, inputs, outputs, available, renderer, ...definition },
+      outputTypes,
+      target,
+    }) => {
+      for (const [id, shape] of Object.entries(outputTypes)) {
+        if (!Object.hasOwn(resultTypes, id)) resultTypes[id] = outputCodec(shape)
+      }
       const rendererID = renderer && `inline:${definition.name}:${Hash.sha256(JSON.stringify(renderer))}`
       if (renderer && rendererID) {
-        const type = Object.hasOwn(fields, renderer.output) ? fields[renderer.output].type : ""
+        const type = Object.hasOwn(outputs, renderer.output) ? outputs[renderer.output].type : ""
         renderers[rendererID] = { ...renderer, type }
       }
       return {
@@ -139,7 +187,7 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
           // Bind adopted copies to this exact Action and target reference.
           target: JSON.stringify([definition.name, reference]),
           inputs: standardFields(inputs),
-          outputs: fields,
+          outputs,
           ...(available && { availableWhen: available }),
           ...(rendererID && { renderer: rendererID }),
         },
