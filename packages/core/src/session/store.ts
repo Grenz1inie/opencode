@@ -11,7 +11,7 @@ import { SessionHistory } from "./history.js"
 import { MessageDecodeError } from "./error.js"
 import { SessionMessage } from "./message.js"
 import { Session } from "@opencode/schema/session"
-import { SessionMessageTable, SessionTable } from "./sql.js"
+import { SessionMessageTable, SessionPartTable, SessionTable } from "./sql.js"
 import { fromRow } from "./info.js"
 import { LiveToolMetadata } from "./runner/live-tool-metadata.js"
 
@@ -70,6 +70,10 @@ export interface Interface {
     messageID: SessionMessage.ID,
     before?: SessionMessage.ID,
   ) => Effect.Effect<{ readonly sessionID: Session.ID; readonly message: SessionMessage.Info } | undefined>
+  readonly actionResultSource: (
+    sessionID: Session.ID,
+    resultId: string,
+  ) => Effect.Effect<readonly [SessionMessage.ID, string] | undefined>
   /** {@link Interface.messages} for clients that fetch media themselves: files stored in `blob` stay `media:` refs. */
   readonly messagesWithRefs: (input: MessagesInput) => Effect.Effect<SessionMessage.MediaInfo[], MessageDecodeError>
   /** {@link Interface.message} for clients that fetch media themselves. */
@@ -240,6 +244,25 @@ const layer = Layer.effect(
         }
         const [message] = yield* SessionHistory.decodeMessageRows(db, [row]).pipe(Effect.orDie)
         return message && { sessionID: row.session_id, message: LiveToolMetadata.overlay(message) }
+      }),
+      actionResultSource: Effect.fn("SessionStore.actionResultSource")(function* (sessionID, resultId) {
+        const rows = yield* db
+          .select({ messageID: SessionPartTable.message_id, callID: SessionPartTable.call_id })
+          .from(SessionPartTable)
+          .where(
+            and(
+              eq(SessionPartTable.session_id, sessionID),
+              eq(SessionPartTable.type, "tool"),
+              sql`json_extract(${SessionPartTable.data}, '$.state.status') = 'completed'`,
+              sql`json_extract(${SessionPartTable.data}, '$.state.metadata.actionResult.id') = ${resultId}`,
+            ),
+          )
+          .limit(2)
+          .all()
+          .pipe(Effect.orDie)
+        if (rows.length !== 1) return
+        const row = rows[0]
+        return row?.callID ? ([row.messageID, row.callID] as const) : undefined
       }),
       messageWithRefs: Effect.fn("SessionStore.messageWithRefs")(function* (messageID) {
         const row = yield* messageRow(messageID)
