@@ -1,7 +1,8 @@
 export * as ActionYaml from "./action-yaml.js"
 
-import { McpTarget, type Catalog, type StandardInputType } from "@opencode/plugin/action"
-import { Schema } from "effect"
+import { McpTarget, type ActionContext, type Catalog, type StandardInputType } from "@opencode/plugin/action"
+import { ConfigAgent } from "@opencode/schema/config/agent"
+import { Effect, Option, Result, Schema } from "effect"
 import { ActionInput } from "../tool/action-input.js"
 
 const types = {
@@ -19,6 +20,8 @@ const Declaration = Schema.Struct({
   description: Schema.NonEmptyString,
   target: McpTarget,
   scope: Schema.optionalKey(Schema.Literal("subagent")),
+  available: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
+  confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })),
   inputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
@@ -38,10 +41,18 @@ const Declaration = Schema.Struct({
   ),
 })
 
-export const decode = Schema.decodeUnknownSync(Declaration, { onExcessProperty: "error" })
+const decodeDeclaration = Schema.decodeUnknownResult(Declaration, { onExcessProperty: "error" })
+const actionName = Schema.decodeUnknownOption(Schema.Struct({ name: Declaration.fields.name }))
+
+export function decode(input: unknown) {
+  const declaration = decodeDeclaration(input)
+  if (Result.isSuccess(declaration)) return declaration.success
+  const name = Option.getOrUndefined(actionName(input))?.name
+  throw new Error(name ? `Action "${name}": ${declaration.failure.message}` : declaration.failure.message)
+}
 
 export function catalog(declarations: readonly (typeof Declaration.Type)[]): Catalog {
-  const entries = declarations.map(({ target, inputs, outputs, ...definition }) => ({
+  const entries = declarations.map(({ target, inputs, outputs, available, ...definition }) => ({
     target,
     action: {
       ...definition,
@@ -49,6 +60,14 @@ export function catalog(declarations: readonly (typeof Declaration.Type)[]): Cat
       target: JSON.stringify([definition.name, target]),
       inputs: standardFields(inputs),
       outputs: standardFields(outputs),
+      ...(available && {
+        available: ({ sessionMetadata }: ActionContext) =>
+          Effect.succeed(
+            sessionMetadata !== undefined &&
+              Object.hasOwn(sessionMetadata, available.field) &&
+              sessionMetadata[available.field] === available.equals,
+          ),
+      }),
     },
   }))
   return {

@@ -292,7 +292,16 @@ const compile = Effect.fnUntraced(function* (
                   : targetFailure()),
               ),
             )
-          : runMcpTarget(host.mcp, target, targetInput, targetContext)
+          : runMcpTarget(host.mcp, target, targetInput, targetContext).pipe(
+              Effect.tapError((error) =>
+                Effect.logWarning("MCP Action failed", {
+                  provider: host.owner,
+                  action: definition.name,
+                  field: "target",
+                  error: error.message,
+                }),
+              ),
+            )
         const value = yield* Schema.decodeUnknownEffect(output)(raw).pipe(
           Effect.mapError(({ issue }) => invalidOutputs(outputIssuePath(output.ast, firstIssuePath(issue)))),
           Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
