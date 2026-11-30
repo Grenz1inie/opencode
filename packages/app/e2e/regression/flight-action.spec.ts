@@ -1,24 +1,29 @@
 import { expect, test } from "@playwright/test"
-import { FlightAction } from "@opencode/flight-action"
-import { assistantMessage, partUpdated, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+import { assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+
+const savedFlights = [
+  { number: "CA 1741", departure: "08:20", arrival: "11:10", duration: "2h 50m", fare: 560 },
+  { number: "MU 5495", departure: "14:10", arrival: "17:05", duration: "2h 55m", fare: 620 },
+]
+
+function savedResult(trip: { originCity: string; destinationCity: string; dateOfTravel: string }, flights: typeof savedFlights) {
+  return {
+    output: "model-only marker",
+    metadata: { actionOutput: { widget: "@widget/c/flightResults", outputs: { results: { ...trip, flights } } } },
+  }
+}
 
 test("renders flight cards from the tool's user projection at 390 pixels", async ({ page }) => {
   const trip = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }
-  const name = FlightAction.definition.name
   const id = "prt_flight_action"
 
   const timeline = await setupTimeline(page, {
+    flags: { action_ui: true, flight_action: true },
     viewport: { width: 390, height: 844 },
-    messages: [userMessage(), assistantMessage([toolPart(id, name, "running", trip)], { completed: false })],
+    messages: [userMessage(), assistantMessage([toolPart(id, "find_flights", "running", trip)], { completed: false })],
   })
 
-  const result = FlightAction.run(trip)
-  await timeline.send(
-    partUpdated(toolPart(id, name, "completed", trip, {
-      output: result.tool.content,
-      metadata: result.tool.metadata,
-    })),
-  )
+  await timeline.send(partUpdated(toolPart(id, "find_flights", "completed", trip, savedResult(trip, savedFlights))))
   const group = page.getByRole("region", { name: "Flight results" })
   const cards = group.getByRole("article")
   await expect(cards).toHaveCount(2)
@@ -64,21 +69,19 @@ test("restores a flight card saved with legacy metadata after reload", async ({ 
   await expect(flight).toContainText("杭州 → 成都")
   await expect(flight).toContainText("2026-12-06")
   await expect(flight).toContainText("¥570")
+  await expect(card.getByRole("button")).toHaveCount(0)
 })
 
 test("keeps an empty result and a failed query separate from an earlier success", async ({ page }) => {
   const earlier = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }
   const empty = { ...earlier, dateOfTravel: "2026-12-04" }
   const failed = { ...earlier, dateOfTravel: "2026-12-08" }
-  const name = FlightAction.definition.name
-  const previous = FlightAction.run(earlier).tool
-  const noFlights = FlightAction.run(empty, { attempt: "search" }).tool
-
   await setupTimeline(page, {
+    flags: { action_ui: true, flight_action: true },
     messages: [userMessage(), assistantMessage([
-      toolPart("prt_previous_flight", name, "completed", earlier, { output: previous.content, metadata: previous.metadata }),
-      toolPart("prt_empty_flight", name, "completed", empty, { output: noFlights.content, metadata: noFlights.metadata }),
-      toolPart("prt_failed_flight", name, "error", failed, { error: "Flight search failed", metadata: { flightFailure: failed } }),
+      toolPart("prt_previous_flight", "find_flights", "completed", earlier, savedResult(earlier, savedFlights)),
+      toolPart("prt_empty_flight", "find_flights", "completed", empty, savedResult(empty, [])),
+      toolPart("prt_failed_flight", "find_flights", "error", failed, { error: "Flight search failed", metadata: { flightFailure: failed } }),
     ])],
   })
 
@@ -95,4 +98,57 @@ test("keeps an empty result and a failed query separate from an earlier success"
   await expect(failure.getByRole("heading", { name: "2026-12-08" })).toBeVisible()
   await expect(failure).toContainText("杭州 → 成都")
   await expect(failure.getByRole("alert")).toHaveText("Flight search failed")
+  await expect(failure.getByRole("button")).toHaveCount(0)
+})
+
+test("runs the selected widget operation on its producing card and replays the receipt", async ({ page }) => {
+  const card = { sessionID, messageID: "msg_source", callID: "prt_source" }
+  const result = {
+    outputs: { offers: [{ operation: "reserve-A" }, { operation: "reserve-B" }] },
+    view: {
+      id: "offers", label: "Available offers",
+      body: {
+        definition: "tile/widget",
+        children: [{
+          definition: "tile/button", meta: { forEach: "{!$attrs.offers}" },
+          attributes: {
+            label: "Choose {!$Item.operation}",
+            actions: { click: [{ definition: "action/followup", attributes: { operation: "{!$Item.operation}" } }] },
+          },
+        }],
+      },
+    },
+  }
+  const runs: unknown[] = []
+  const receipt = {
+    outputs: { confirmation: "Booked B" },
+    view: { id: "receipt", label: "Receipt", body: { definition: "tile/text", attributes: { text: "{!$attrs.confirmation}" } } },
+  }
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([toolPart("prt_selected", "read_result", "completed", {}, {
+      metadata: { actionResultSelection: {
+        id: "saved", types: { offers: "offer-list" }, renderer: { widget: "offers", type: "offer-list" },
+        origin: { messageID: card.messageID, callID: card.callID, followup: true }, result,
+      } },
+    })])],
+    actionFollowup: (method, body) => {
+      if (method === "run") runs.push(body)
+      return runs.length
+        ? { revision: "receipt-1", status: "completed", operations: [], output: receipt }
+        : { revision: "updated-offers", status: "completed", operations: [
+          { id: "reserve-B", label: "Reserve second" }, { id: "edit", label: "Change date" },
+        ], output: result }
+    },
+  })
+  const offers = page.getByRole("region", { name: "Available offers" })
+  await expect(offers.getByRole("button", { name: "Choose reserve-A" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Change date" })).toBeEnabled()
+  await expect(page.getByRole("button", { name: "Reserve second" })).toHaveCount(0)
+  await offers.getByRole("button", { name: "Choose reserve-B" }).click()
+  const saved = page.getByRole("region", { name: "Receipt" })
+  await expect(saved).toHaveText("Booked B")
+  await page.reload()
+  await expect(saved).toHaveText("Booked B")
+  expect(runs).toEqual([{ input: { card, revision: "updated-offers", operation: "reserve-B" } }])
 })

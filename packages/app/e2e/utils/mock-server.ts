@@ -70,6 +70,8 @@ export interface MockServerConfig {
   // Records `POST /api/experimental/fs/write` (attachment uploads), which answers the requested path.
   // Without it, writes answer 501 MockUnsupported.
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
+  flags?: Record<string, boolean>
+  actionFollowup?: (method: string, body: unknown) => Schema.Json
   configEntries?: unknown[]
   directory: string
   project: unknown
@@ -976,9 +978,8 @@ function mockHandlers(
           Effect.sync(() => ({ location: location(config), data: resolve(config.websearchProviders ?? []) })),
         // No scenario signs in to an OpenCode Console workspace, so none has usage limits.
         usageLimits: () => Effect.succeed({ location: location(config), data: null }),
-        // No scenario turns on a feature flag, so every flag is off.
         flagList: (ctx) =>
-          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: {} })),
+          Effect.sync(() => ({ location: location(config, requestDirectory(config, ctx.request)), data: config.flags ?? {} })),
         // No scenario runs background jobs (Code Mode scripts or subagent work), so none is running.
         jobList: () => Effect.succeed({ data: [] }),
         automationList: (ctx) =>
@@ -1294,14 +1295,13 @@ function mockHandlers(
           })
         },
         // The goal plugin's pill reads each routed session's goal; no scenario sets one.
-        rpcCall: (ctx) =>
-          ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get"
-            ? Effect.succeed({ output: null })
-            : Effect.fail(
-                new MockUnsupported({
-                  message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC`,
-                }),
-              ),
+        rpcCall: (ctx) => {
+          if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get")
+            return Effect.succeed({ output: null })
+          if (ctx.params.rpcID === "opencode.action-followup" && config.actionFollowup)
+            return Effect.succeed({ output: config.actionFollowup(ctx.params.method, ctx.payload) })
+          return Effect.fail(new MockUnsupported({ message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC` }))
+        },
         sessionActive: () => {
           const status = resolve(config.sessionStatus ?? {})
 

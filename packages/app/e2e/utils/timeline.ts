@@ -110,6 +110,8 @@ type TimelineServerInput = Partial<
     MockServerConfig,
     | "inbox"
     | "configEntries"
+    | "flags"
+    | "actionFollowup"
     | "forms"
     | "permissions"
     | "sessionPermissions"

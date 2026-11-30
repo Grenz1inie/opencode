@@ -6,7 +6,6 @@ import type {
   ShellOutputOutput,
 } from "@opencode/client/promise"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
-import type { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import type { WidgetActionHost } from "../tools/widget-action-host"
@@ -73,8 +72,6 @@ export type ToolFileSource = {
   peek: (input: ToolFileInput) => string | undefined
 }
 
-export type FlightRescheduleHost = CardChangeHost<FlightReschedule.Result, FlightReschedule.Change["operation"]>
-
 export type ActionFollowupHost = CardChangeHost<ActionFollowup.Result, ActionFollowup.Run["operation"]>
 
 export const {
@@ -92,7 +89,6 @@ export const {
     shellRunning?: (id: string) => boolean
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
-    flightReschedule?: FlightRescheduleHost
     actionFollowup?: ActionFollowupHost
     widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
@@ -127,9 +123,6 @@ export const {
       sessionHref: props.onSessionHref,
       shellRunning: props.shellRunning,
       shellOutput: props.shellOutput,
-      get flightReschedule() {
-        return props.flightReschedule
-      },
       get actionFollowup() {
         return props.actionFollowup
       },

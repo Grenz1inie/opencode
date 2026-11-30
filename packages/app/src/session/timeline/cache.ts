@@ -132,7 +132,6 @@ export function createTimelineCache(
                 readMedia: data.readMedia,
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,
-                flightReschedule: data.flightReschedule,
                 get actionFollowup() {
                   return actionFollowup()
                 },

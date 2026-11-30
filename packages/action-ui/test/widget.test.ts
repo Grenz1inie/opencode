@@ -112,3 +112,23 @@ test("locates an invalid rendered component attribute without exposing its value
     children: [{ definition: "tile/text", attributes: { txt: "misspelled" } }],
   }, { entries: [] })).toThrow("sample/attributes · $.children[0].attributes.txt: Unsupported attribute")
 })
+
+test("binds one follow-up operation per rendered button and rejects mixed or client-supplied inputs", () => {
+  const followup = { definition: "action/followup", attributes: { operation: "{!$Item.operation}" } }
+  const button = (click: { definition: string; attributes: Record<string, string> }[]): Widget.Node => ({
+    definition: "tile/button",
+    meta: { forEach: "{!$attrs.rows}" },
+    attributes: { actions: { click } },
+  })
+  const rows = [{ operation: "reserve-A" }, { operation: "reserve-B" }]
+  const tree = Widget.render("offers", { definition: "tile/widget", children: [button([followup])] }, { rows })
+  expect(tree.children.map((node) => [node.followup, node.clicks])).toEqual([
+    ["reserve-A", undefined], ["reserve-B", undefined],
+  ])
+  for (const clicks of [
+    [followup, { definition: "action/sendMessage", attributes: { content: "book" } }],
+    [{ ...followup, attributes: { operation: "reserve-A", price: "1" } }],
+  ]) {
+    expect(() => Widget.render("offers", button(clicks), { rows: [] })).toThrow("offers · $.attributes.actions.click")
+  }
+})

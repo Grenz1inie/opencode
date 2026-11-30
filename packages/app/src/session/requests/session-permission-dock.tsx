@@ -1,4 +1,3 @@
-import { FlightAction } from "@opencode/flight-action"
 import { Option, Schema } from "effect"
 import { For, Show } from "solid-js"
 import type { PermissionRequest } from "@opencode/client/promise"
@@ -17,10 +16,6 @@ export function SessionPermissionDock(props: {
   onDecide: (response: "once" | "always" | "reject") => void
 }) {
   const language = useLanguage()
-
-  const cancellable = () =>
-    props.request.metadata?.operation === "reschedule" ||
-    (props.request.action === FlightAction.definition.name && props.request.metadata?.operation === "retry")
 
   const toolDescription = () => {
     const key = `settings.permissions.tool.${props.request.action}.description`
@@ -42,13 +37,6 @@ export function SessionPermissionDock(props: {
   return (
     <DockPrompt
       kind="permission"
-      onKeyDown={(event) => {
-        if (!cancellable() || props.responding || event.key !== "Escape") return
-
-        event.preventDefault()
-        event.stopPropagation()
-        props.onDecide("reject")
-      }}
       header={
         <div data-slot="permission-row" data-variant="header">
           <span data-slot="permission-icon">
@@ -64,9 +52,6 @@ export function SessionPermissionDock(props: {
             <Button
               variant="ghost"
               size="normal"
-              ref={(button: HTMLButtonElement) => {
-                if (cancellable()) queueMicrotask(() => button.focus({ preventScroll: true }))
-              }}
               onClick={() => props.onDecide("reject")}
               disabled={props.responding}
             >

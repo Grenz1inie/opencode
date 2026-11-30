@@ -1,4 +1,4 @@
-import { ActionOutput } from "@opencode/action-ui"
+import { ActionOutput, type Widget } from "@opencode/action-ui"
 import { FlightAction } from "@opencode/flight-action"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { Button } from "@opencode/ui/button"
@@ -7,9 +7,8 @@ import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
 import { createMemo, For, Match, Show, Switch } from "solid-js"
 import { useData, type ActionFollowupHost } from "../context"
-import { ActionWidget, renderActionWidget, type WidgetActions } from "./action-widget"
+import { ActionWidget, renderActionWidget } from "./action-widget"
 import { createCardChange } from "./card-change"
-import { createFlightChange } from "./flight-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
 
@@ -65,28 +64,6 @@ export function ActionResult(
       : undefined,
   )
 
-  const card = createMemo(() => {
-    const host = data.flightReschedule
-    const sessionID = props.sessionID ?? data.sessionID
-    const current = initial()
-
-    if (
-      !host || !sessionID || !props.messageID || !props.callID ||
-      current?.view || props.tool !== FlightAction.definition.name || (props.status !== "completed" && !flightFailure())
-    ) return
-
-    const view = current?.widget === FlightAction.widget ? FlightAction.bind(current.outputs).view : legacy()
-
-    if (view || flightFailure()) return { host, card: { sessionID, messageID: props.messageID, callID: props.callID }, view }
-  })
-
-  const change = createFlightChange(card, (cause) => i18n.t(errorCode(cause) === "PermissionDenied"
-    ? "ui.actionOutput.followupPermission"
-    : "ui.flightAction.unavailable"))
-
-  const flightAvailable = () => !!card() && data.flag("flight_action") &&
-    change.view().available && change.view().result?.available !== false
-
   const followupCard = createMemo<FollowupCard | undefined>(() => {
     const host = data.actionFollowup
     const card = source()
@@ -108,7 +85,11 @@ export function ActionResult(
     },
   )
 
-  const operations = () => data.flag("action_ui") && followup.view().available ? followup.view().result?.operations : undefined
+  const controls = createMemo(() => {
+    const state = followup.view()
+    if (data.flag("action_ui") && state.available && state.result)
+      return { operations: state.result.operations, busy: state.busy, run: followup.run }
+  })
 
   const revision = createMemo(() => {
     const value = followup.view().result
@@ -122,12 +103,6 @@ export function ActionResult(
     return revised ? revised.status === "failed" ? "error" : revised.status : props.status
   }
 
-  const currentFailure = createMemo(() => {
-    const revised = change.view().result
-
-    return revised ? Option.getOrUndefined(readFlightFailure(revised.failure)) : flightFailure()
-  })
-
   const result = createMemo<ActionOutput.Presentation | undefined>(() => {
     const updated = revision()
 
@@ -135,27 +110,12 @@ export function ActionResult(
       const answer = Option.getOrUndefined(presentation(updated.output))
       const selected = selection()
 
-      return answer && selected ? ActionOutput.selectedPresentation({ ...selected, result: answer }) : answer
+      return answer && selected?.renderer && selected.renderer.widget === answer.view?.id
+        ? ActionOutput.selectedPresentation({ ...selected, result: answer })
+        : answer
     }
 
-    const revised = change.view().result
-
-    if (!revised) return initial()
-
-    return revised.failure ? undefined : { widget: FlightAction.widget, outputs: revised.outputs }
-  })
-
-  const actions = createMemo<WidgetActions | undefined>(() => {
-    const state = change.view()
-
-    if (!flightAvailable()) return
-
-    return {
-      widget: FlightAction.widget,
-      disabled: state.busy,
-      buttonLabel: i18n.t("ui.flightAction.changeDate"),
-      run: change.run,
-    }
+    return initial()
   })
 
   const interaction = createMemo(() => {
@@ -173,6 +133,20 @@ export function ActionResult(
     return item
       ? renderActionWidget(item.widget, item.outputs, props.tool, i18n.t("ui.flightAction.empty"), item.view)
       : undefined
+  })
+
+  const operations = createMemo(() => {
+    const tree = widget()?.tree
+    const items = controls()?.operations
+    if (!tree || !items?.length) return items
+
+    const bound = new Set<string>()
+    function visit(node: Widget.Rendered) {
+      if (node.followup) bound.add(node.followup)
+      node.children.forEach(visit)
+    }
+    visit(tree)
+    return items.filter(({ id }) => !bound.has(id))
   })
 
   const widgetLabel = () => widget()?.title ?? i18n.t(widget()?.label ?? "ui.actionOutput.completed")
@@ -219,21 +193,10 @@ export function ActionResult(
         <Match when={status() === "unconfirmed"}>
           <span role="status">{i18n.t("ui.actionOutput.followupUnconfirmed")}</span>
         </Match>
-        <Match when={currentFailure()}>
-          {(input) => (
-            <>
-              <FlightFailure
-                input={input()}
-                disabled={change.view().busy}
-                onRetry={flightAvailable() ? () => change.run(FlightAction.retry) : undefined}
-              />
-              <Show when={change.view().error}>
-                {(message) => <p role="alert">{message()}</p>}
-              </Show>
-            </>
-          )}
+        <Match when={!revision() && flightFailure()}>
+          {(input) => <FlightFailure input={input()} />}
         </Match>
-        <Match when={status() !== "completed" && !change.view().result}>
+        <Match when={status() !== "completed"}>
           <Show when={reported()} fallback={<span role="status">{i18n.t("ui.actionOutput.failed")}</span>}>
             {(message) => (
               <>
@@ -254,21 +217,18 @@ export function ActionResult(
                 <ActionWidget
                   tree={tree()}
                   label={widgetLabel()}
-                  actions={actions()}
+                  followup={controls()}
                   interaction={interaction()}
                   showInactiveActions={result()?.view !== undefined}
                 />
               )}
             </Match>
             <Match when={legacy()}>
-              {(flight) => <FlightWidget view={flight()} label={i18n.t("ui.flightAction.results")} actions={actions()} />}
+              {(flight) => <FlightWidget view={flight()} label={i18n.t("ui.flightAction.results")} />}
             </Match>
           </Switch>
           <Show when={empty() && !diagnostic()}>
             <span role="status">{i18n.t("ui.actionOutput.empty")}</span>
-          </Show>
-          <Show when={change.view().error}>
-            {(message) => <p role="alert">{message()}</p>}
           </Show>
           <Show
             when={diagnostic()}

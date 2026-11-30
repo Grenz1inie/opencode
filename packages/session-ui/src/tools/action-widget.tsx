@@ -41,14 +41,6 @@ const resource = {
             },
           ],
         },
-        {
-          definition: "tile/button",
-          id: FlightAction.changeDate.node,
-          attributes: {
-            label: "Change date",
-            actions: { click: [{ definition: FlightAction.changeDate.definition, attributes: { content: "Change the travel date" } }] },
-          },
-        },
       ],
     },
   },
@@ -153,17 +145,16 @@ function renderTree(render: () => Widget.Rendered) {
   }
 }
 
-export type WidgetActions = {
-  widget: string
-  disabled?: boolean
-  buttonLabel?: string
-  run: (operation: Widget.Operation | undefined) => void
+type WidgetFollowup = {
+  operations: readonly { id: string }[]
+  busy: boolean
+  run: (operation: string) => void
 }
 
 type WidgetInteraction = { resource: string; sessionID: string; cardKey: string; host: WidgetActionHost }
 
 type WidgetControls = {
-  actions?: WidgetActions
+  followup?: WidgetFollowup
   interaction?: WidgetInteraction
   showInactiveActions?: boolean
 }
@@ -225,7 +216,7 @@ function WidgetElement(props: { node: Widget.Rendered; controls: WidgetControls;
       <Match when={props.node.renderer === "separator"}>
         <hr class="action-widget-separator" />
       </Match>
-      <Match when={props.node.renderer === "button" && (props.controls.actions || props.controls.showInactiveActions)}>
+      <Match when={props.node.renderer === "button" && props.controls.showInactiveActions}>
         <WidgetButton node={props.node} controls={props.controls} path={props.path} />
       </Match>
       <Match when={props.node.renderer === "badge"}>
@@ -264,15 +255,16 @@ function WidgetButton(props: { node: Widget.Rendered; controls: WidgetControls; 
     return interaction?.host.view(interaction.cardKey + props.path)
   })
 
-  const disabled = () =>
-    props.controls.actions?.disabled ?? (!props.controls.interaction || !props.node.clicks?.length || view()?.busy)
+  const busy = () => props.node.followup !== undefined ? props.controls.followup?.busy : view()?.busy
+
+  const disabled = () => busy() || (props.node.followup !== undefined
+    ? !props.controls.followup?.operations.some(({ id }) => id === props.node.followup)
+    : !props.controls.interaction || !props.node.clicks?.length)
 
   const run = () => {
-    const actions = props.controls.actions
-
-    if (actions) {
-      if (!actions.disabled) actions.run(Widget.operation(actions.widget, props.node))
-
+    if (disabled()) return
+    if (props.node.followup !== undefined) {
+      props.controls.followup?.run(props.node.followup)
       return
     }
 
@@ -288,15 +280,15 @@ function WidgetButton(props: { node: Widget.Rendered; controls: WidgetControls; 
         class="action-widget-button"
         data-widget-variant={props.node.attributes.variant}
         disabled={disabled()}
-        aria-busy={view()?.busy || undefined}
+        aria-busy={busy() || undefined}
         onClick={run}
       >
-        <Show when={!view()?.busy} fallback={<Loader />}>
+        <Show when={!busy()} fallback={<Loader />}>
           <Show when={widgetIcon(props.node.attributes.iconName)}>
             {(name) => <Icon name={name()} size="small" aria-hidden="true" />}
           </Show>
         </Show>
-        {props.controls.actions?.buttonLabel ?? props.node.attributes.label}
+        {props.node.attributes.label}
       </button>
       <Show when={view()?.diagnostic}>
         {(diagnostic) => (

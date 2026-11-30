@@ -2,12 +2,10 @@ import {
   createWidgetActionHost,
   DataProvider,
   type ActionFollowupHost,
-  type FlightRescheduleHost,
   type ToolFileSource,
   type TurnDiffInput,
 } from "@opencode/session-ui/context"
 import { ActionFollowup } from "@opencode/schema/action-followup"
-import { FlightReschedule } from "@opencode/schema/flight-reschedule"
 import type { OpenCodeEvent } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
@@ -43,8 +41,6 @@ import {
   type SessionReferenceLookupEffect,
   type SessionReferenceLookupEvent,
 } from "./session-reference-lookup-machine"
-
-const decodeFlightChange = Schema.decodeUnknownOption(FlightReschedule.Changed)
 
 const decodeActionChange = Schema.decodeUnknownOption(ActionFollowup.Changed)
 
@@ -293,28 +289,6 @@ function SessionUIContent(props: SessionUIProviderProps) {
     }
   }
 
-  const flightReschedule: FlightRescheduleHost = {
-    get: (card, signal) =>
-      serverSDK.api.rpc(FlightReschedule.Definition).get(card, {
-        location: cardLocation(card),
-        signal,
-      }),
-    change: (input, signal) =>
-      serverSDK.api.rpc(FlightReschedule.Definition).change(input, {
-        location: cardLocation(input.card),
-        signal,
-      }),
-    listen: (card, receive, refresh) =>
-      serverSDK.event.listen((event) => {
-        if (cardPolicyChanged(card, event)) return refresh()
-
-        if (event.type !== "rpc.opencode.flight-reschedule.changed") return
-        const changed = Option.getOrUndefined(decodeFlightChange(event.data))
-
-        if (changed) receive(changed)
-      }),
-  }
-
   const actionFollowup: ActionFollowupHost = {
     get: (card, signal) =>
       serverSDK.api.rpc(ActionFollowup.Definition).get(card, { location: cardLocation(card), signal }),
@@ -375,7 +349,6 @@ function SessionUIContent(props: SessionUIProviderProps) {
       peekMedia={(uri, mime) => serverSDK.media.peek(uri, mime)}
       toolFile={toolFile}
       turnDiff={turnDiff()}
-      flightReschedule={flightReschedule}
       actionFollowup={actionFollowup}
       widgetActions={widgetActions}
       onNavigateToSession={navigateToSession}
