@@ -1,0 +1,12 @@
+{
+  "format": "a2ui",
+  "version": "1.0",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "body": [
+    { "id": "root", "component": "Column", "children": ["title", "receiptCode", "route", "date"] },
+    { "id": "title", "component": "Text", "text": "合作方查询回执" },
+    { "id": "receiptCode", "component": "Text", "text": { "@path": "/receiptCode" } },
+    { "id": "route", "component": "Text", "text": { "@path": "/route" } },
+    { "id": "date", "component": "Text", "text": { "@path": "/date" } }
+  ]
+}

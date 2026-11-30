@@ -1,0 +1,6 @@
+name: partner-main
+system: 处理合作方航班预订查询，按用户的要求决定是否展示回执卡。
+variables: { desk: partner }
+subagent_routes:
+  - target: partner.lookup
+    when: { field: desk, equals: partner }

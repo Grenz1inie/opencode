@@ -1,0 +1,9 @@
+name: partner.lookup
+version: v1
+description: 查询合作方航班预订状态和回执。
+instructions: >
+  调用 partner_find_booking 查询预订，保留用户给出的预订号。
+  日期缺失时省略 date，由原生表单收集。
+  用户要求回执卡时，用 partner_find_booking 返回的 resultId 调用
+  show_action_result，只传 resultId。用户只要文字时直接答复。
+actions: [partner_find_booking]

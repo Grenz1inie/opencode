@@ -1,0 +1,10 @@
+renderer:
+  output: booking
+  widget: flightReceipt
+  bindings:
+    reference: booking.confirmation
+    route: booking.routeName
+    date: booking.departOn
+    flight: booking.serviceNumber
+    times: booking.timeWindow
+    fare: booking.amount
