@@ -1,6 +1,6 @@
 export * as ActionResult from "./action-result.js"
 
-import { ActionOutput } from "@opencode/action-ui"
+import { ActionOutput, Widget } from "@opencode/action-ui"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
@@ -20,6 +20,10 @@ export const referenceID = (context: Pick<Tool.Context, "messageID" | "id">) =>
 const name = "show_action_result"
 const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
 const unavailable = () => new Tool.Error({ message: "This Action result is unavailable for display in this session." })
+const displayFailure = (diagnostic: ActionOutput.Diagnostic) => new Tool.Error({
+  message: `Cannot display the saved Action result at ${diagnostic.path}.`,
+  metadata: { actionDiagnostic: diagnostic },
+})
 
 export const Plugin = {
   id: "opencode.tool.action-result",
@@ -58,11 +62,7 @@ export const Plugin = {
         if (!reference || reference.id !== resultId || !result) return yield* unavailable()
         if (metadata?.actionDiagnostic) {
           const diagnostic = Option.getOrUndefined(decodeDiagnostic(metadata.actionDiagnostic))
-          if (!diagnostic) return yield* unavailable()
-          return yield* new Tool.Error({
-            message: `Cannot display the saved Action result at ${diagnostic.path}.`,
-            metadata: { actionDiagnostic: diagnostic },
-          })
+          return yield* (diagnostic ? displayFailure(diagnostic) : unavailable())
         }
 
         const selection = {
@@ -70,7 +70,17 @@ export const Plugin = {
           result,
           origin: { messageID, callID, followup: metadata?.actionFollowup === true },
         }
-        if (!ActionOutput.selectedPresentation(selection)) return yield* unavailable()
+        const presentation = ActionOutput.selectedPresentation(selection)
+        if (!presentation) return yield* unavailable()
+        const view = presentation.view
+        if (view?.attributes) {
+          try {
+            Widget.render(view.id, view.body, view.attributes, view.components)
+          } catch (error) {
+            if (!(error instanceof Widget.BindingError)) throw error
+            return yield* displayFailure({ stage: "widget", path: `widgets.${error.resource}${error.path.slice(1)}` })
+          }
+        }
         return { content: "Selected the saved result for display.", metadata: { actionResultSelection: selection } }
       }),
     }))
