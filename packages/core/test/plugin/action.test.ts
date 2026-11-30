@@ -1047,37 +1047,56 @@ it.live("saves an A2UI Widget with only its bound user-visible Action data", () 
       catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
       body: [{ id: "root", component: "Text", text: { "@path": "/reference" } }],
     } as const
+    const rendered = {
+      ...action,
+      renderer: "sample/receipt-renderer",
+      outputs: {
+        ...action.outputs,
+        internal: { type: "sampleId" },
+        hidden: { type: "sampleId", filter_from_agent: true },
+      },
+    } satisfies Definition
+    const renderer = { type: "receipt", output: "receipt", widget }
     yield* plugins.activate([
       extension("a2ui-receipt", {
-        actions: [{
-          ...action,
-          renderer: "sample/receipt-renderer",
-          outputs: { ...action.outputs, internal: { type: "sampleId" } },
-        }],
+        actions: [
+          rendered,
+          { ...rendered, name: "bind_model_only", renderer: "sample/model-only" },
+          { ...rendered, name: "bind_hidden", renderer: "sample/hidden" },
+        ],
         types,
         targets: {
           [action.target]: () => Effect.succeed({
             receipt: { sampleID: "REF-87", marker: "visible" },
             note: "not bound to this card",
             internal: "model only",
+            hidden: "hidden from both",
           }),
         },
         widgets: { [widget]: receipt },
         renderers: {
-          "sample/receipt-renderer": {
-            type: "receipt",
-            output: "receipt",
-            widget,
-            bindings: { reference: "receipt.sampleID" },
-          },
+          "sample/receipt-renderer": { ...renderer, bindings: { reference: "receipt.sampleID" } },
+          "sample/model-only": { ...renderer, bindings: { reference: "internal" } },
+          "sample/hidden": { ...renderer, bindings: { reference: "hidden" } },
         },
       }),
     ])
-    const result = yield* execute(yield* tools.snapshot(), { sampleID: "REF-87" })
+    const snapshot = yield* tools.snapshot()
+    const input = { sampleID: "REF-87" }
+    const result = yield* execute(snapshot, input)
     const saved = Schema.decodeUnknownSync(ActionOutput.Presentation)(result.metadata?.actionOutput)
     expect(saved.view).toEqual({ ...receipt, id: widget, output: "receipt", attributes: { reference: "REF-87" } })
     expect(saved.outputs).toEqual({ receipt: { sampleID: "REF-87", marker: "visible" }, note: "not bound to this card" })
     expect(result.output).toEqual({ receipt: { sampleID: "REF-87", marker: "visible" }, internal: "model only" })
+    for (const name of ["bind_model_only", "bind_hidden"]) {
+      const rejected = yield* execute(snapshot, input, name)
+      expect(rejected.output).toEqual(result.output)
+      expect(rejected.content).toEqual(result.content)
+      expect(rejected.metadata).toEqual({
+        actionOutput: { outputs: saved.outputs },
+        actionDiagnostic: { stage: "renderer", path: `widgets.${widget}.bindings.reference` },
+      })
+    }
   }),
 )
 
