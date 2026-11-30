@@ -2,6 +2,8 @@
 
 把查询和审批插件装进仓库外的项目。在 OpenCode 原生聊天里跑一次查询，再看主智能体如何处理报价和审批。
 
+接入自己的接口，先看[业务包接入指南](./packaging.md)。日常接入改四个文件，从零完整定制改七个。
+
 ## 1. 安装两份插件
 
 宿主固定为 [OpenCode 2.4.1 · e8dae37](https://github.com/Grenz1inie/opencode/commit/e8dae37cd58c87903a130940d1282ace27f06d81)。示例文件来自含本指南的版本。准备 Bun 1.4.4、Node 24 和一个已配置的工具模型。下列命令使用 PowerShell 7。
