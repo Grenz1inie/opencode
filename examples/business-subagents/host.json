@@ -1,0 +1,111 @@
+{
+  "experimental": {
+    "action_ui": true,
+    "action_subagents": true,
+    "flight_action": false
+  },
+  "plugins": [
+    {
+      "package": "file:///C:/demo/business-subagents/lookup"
+    },
+    {
+      "package": "file:///C:/demo/business-subagents/review"
+    }
+  ],
+  "agents": {
+    "sample-a": {
+      "mode": "primary",
+      "system": "This is a demo case service. Reply in Chinese. For a delegated quote, the review threshold is 100. When you receive the numeric result, state the amount and write 无需复核 below 100 or 需复核 at 100 or above. If the host rule completed, also say the quote was flagged for review.",
+      "subagents": {
+        "demo.lookup": {
+          "version": "v1",
+          "instructions": "For a lookup, use the date given. If it is missing, call the lookup anyway without a date so OpenCode can collect it in a form. A resultId from the lookup means all required inputs were collected and the lookup succeeded. Show the requested card with show_action_result and do not ask for the date again. For a quote, call demo_quote with the host-bound reference. For a desk visit use demo_schedule, including known desk fields and omitting unknown fields. Reply in Chinese."
+        },
+        "demo.review": "v1"
+      },
+      "subagent_routes": [
+        {
+          "target": "demo.lookup",
+          "when": {
+            "field": "task",
+            "equals": "quote"
+          },
+          "bind": {
+            "reference": "quoteReference"
+          },
+          "delegate": {
+            "returns": {
+              "action": "demo_quote",
+              "fields": {
+                "amount": "number"
+              }
+            },
+            "then": [
+              {
+                "when": {
+                  "field": "amount",
+                  "gte": 100
+                },
+                "run": {
+                  "action": "demo_flag_quote",
+                  "inputs": {
+                    "amount": "amount"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "sample-b": {
+      "mode": "primary",
+      "subagents": {
+        "demo.lookup": "v1",
+        "demo.review": "v1"
+      }
+    }
+  },
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "demo_lookup",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_lookup_v2",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_quote",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_schedule",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_approve",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "demo_flag_quote",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "show_action_result",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
+}
