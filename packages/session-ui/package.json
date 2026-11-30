@@ -72,6 +72,8 @@
     "vite-plugin-solid": "catalog:"
   },
   "dependencies": {
+    "@a2ui/lit": "0.16.0",
+    "@a2ui/web_core": "0.16.1",
     "@kitlangton/solid-motion": "0.2.2",
     "@kobalte/core": "catalog:",
     "@opencode/client": "workspace:*",

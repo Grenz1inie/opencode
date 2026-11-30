@@ -86,7 +86,7 @@ export const Plugin = {
         const presentation = ActionOutput.selectedPresentation(selection)
         if (!presentation) return yield* unavailable()
         const view = presentation.view
-        if (view?.attributes) {
+        if (view?.format !== "a2ui" && view?.attributes) {
           try {
             Widget.render(view.id, view.body, view.attributes, view.components)
           } catch (error) {

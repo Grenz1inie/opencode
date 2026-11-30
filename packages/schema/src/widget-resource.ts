@@ -44,8 +44,44 @@ export const Node: Schema.Codec<Node> = Schema.Struct({
   ),
 })
 
-export const Definition = Schema.Struct({
+export interface Hxl extends Schema.Schema.Type<typeof Hxl> {}
+export const Hxl = Schema.Struct({
+  format: optional(Schema.Literal("hxl")),
   label: Schema.NonEmptyString,
   body: Node,
-})
+}).annotate({ identifier: "WidgetResource.Hxl" })
+
+const A2uiComponent = Schema.Union([
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("Column"),
+    children: Schema.Array(Schema.NonEmptyString),
+  }),
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("Text"),
+    text: Schema.Union([
+      Schema.String,
+      Schema.Struct({ "@path": Schema.NonEmptyString }),
+      Schema.Struct({ "@call": Schema.Literal("formatString"), args: Schema.Struct({ value: Schema.String }) }),
+    ]),
+    variant: optional(Schema.Literals(["body", "caption"])),
+  }),
+])
+
+export interface A2uiTemplate extends Schema.Schema.Type<typeof A2uiTemplate> {}
+export const A2uiTemplate = Schema.Struct({
+  format: Schema.Literal("a2ui"),
+  version: Schema.Literal("1.0"),
+  catalogId: Schema.Literal("https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"),
+  body: Schema.Array(A2uiComponent).check(
+    Schema.makeFilter((components) => components.some((component) => component.id === "root") || "Expected a root component"),
+  ),
+}).annotate({ identifier: "WidgetResource.A2uiTemplate" })
+
+export interface A2ui extends Schema.Schema.Type<typeof A2ui> {}
+export const A2ui = Schema.Struct({ label: Schema.NonEmptyString, ...A2uiTemplate.fields })
+  .annotate({ identifier: "WidgetResource.A2ui" })
+
+export const Definition = Schema.Union([Hxl, A2ui]).annotate({ identifier: "WidgetResource.Definition" })
 export type Definition = typeof Definition.Type

@@ -15,13 +15,21 @@ export const Diagnostic = Schema.Struct({
 })
 export type Diagnostic = typeof Diagnostic.Type
 
-export const View = Schema.Struct({
+const viewFields = {
   id: Schema.NonEmptyString,
-  ...WidgetResource.Definition.fields,
   output: Schema.optionalKey(Schema.NonEmptyString),
   attributes: Schema.optionalKey(Schema.JsonObject),
+}
+
+const HxlView = Schema.Struct({
+  ...viewFields,
+  ...WidgetResource.Hxl.fields,
   components: Schema.optionalKey(WidgetResource.Components),
 })
+const A2uiView = Schema.Struct({ ...viewFields, ...WidgetResource.A2ui.fields })
+export type A2uiView = typeof A2uiView.Type
+
+export const View = Schema.Union([HxlView, A2uiView])
 export type View = typeof View.Type
 
 export const Presentation = Schema.Struct({

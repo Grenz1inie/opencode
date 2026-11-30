@@ -5,12 +5,14 @@ import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
-import { createMemo, For, Match, Show, Switch } from "solid-js"
+import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch } from "solid-js"
 import { useData, type ActionFollowupHost } from "../context"
 import { ActionWidget, renderActionWidget } from "./action-widget"
 import { createCardChange } from "./card-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
+
+const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
 
 const presentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
 
@@ -87,6 +89,7 @@ export function ActionResult(
 
   const controls = createMemo(() => {
     const state = followup.view()
+
     if (data.flag("action_ui") && state.available && state.result)
       return { operations: state.result.operations, busy: state.busy, run: followup.run }
   })
@@ -138,14 +141,18 @@ export function ActionResult(
   const operations = createMemo(() => {
     const tree = widget()?.tree
     const items = controls()?.operations
+
     if (!tree || !items?.length) return items
 
     const bound = new Set<string>()
+
     function visit(node: Widget.Rendered) {
       if (node.followup) bound.add(node.followup)
       node.children.forEach(visit)
     }
+
     visit(tree)
+
     return items.filter(({ id }) => !bound.has(id))
   })
 
@@ -212,6 +219,15 @@ export function ActionResult(
               <span role="status">{i18n.t("ui.actionOutput.completed")}</span>
             </Show>
           }>
+            <Match when={widget()?.a2ui} keyed>
+              {(a2ui) => (
+                <ErrorBoundary fallback={<p role="status">{i18n.t("ui.actionOutput.invalid", { path: a2ui.template.id })}</p>}>
+                  <Suspense fallback={<span role="status">{i18n.t("ui.actionOutput.pending")}</span>}>
+                    <ActionA2uiWidget template={a2ui.template} attributes={a2ui.attributes} />
+                  </Suspense>
+                </ErrorBoundary>
+              )}
+            </Match>
             <Match when={widget()?.tree}>
               {(tree) => (
                 <ActionWidget

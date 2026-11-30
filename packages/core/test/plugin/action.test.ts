@@ -938,6 +938,52 @@ it.live("resolves a late-registered Widget only in the producer's Location", () 
   }),
 )
 
+it.live("saves an A2UI Widget with only its bound user-visible Action data", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const { widget, ...action } = definition
+    const receipt = {
+      label: "Sample receipt",
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/reference" } }],
+    } as const
+    yield* plugins.activate([
+      extension("a2ui-receipt", {
+        actions: [{
+          ...action,
+          renderer: "sample/receipt-renderer",
+          outputs: { ...action.outputs, internal: { type: "sampleId" } },
+        }],
+        types,
+        targets: {
+          [action.target]: () => Effect.succeed({
+            receipt: { sampleID: "REF-87", marker: "visible" },
+            note: "not bound to this card",
+            internal: "model only",
+          }),
+        },
+        widgets: { [widget]: receipt },
+        renderers: {
+          "sample/receipt-renderer": {
+            type: "receipt",
+            output: "receipt",
+            widget,
+            bindings: { reference: "receipt.sampleID" },
+          },
+        },
+      }),
+    ])
+    const result = yield* execute(yield* tools.snapshot(), { sampleID: "REF-87" })
+    const saved = Schema.decodeUnknownSync(ActionOutput.Presentation)(result.metadata?.actionOutput)
+    expect(saved.view).toEqual({ ...receipt, id: widget, output: "receipt", attributes: { reference: "REF-87" } })
+    expect(saved.outputs).toEqual({ receipt: { sampleID: "REF-87", marker: "visible" }, note: "not bound to this card" })
+    expect(result.output).toEqual({ receipt: { sampleID: "REF-87", marker: "visible" }, internal: "model only" })
+  }),
+)
+
 it.live("renders a local Widget with a component registered by another plugin", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
@@ -966,6 +1012,7 @@ it.live("renders a local Widget with a component registered by another plugin", 
     const decode = Schema.decodeUnknownSync(Schema.Struct({ view: ActionOutput.View, outputs: Schema.JsonObject }))
     const render = (value: unknown) => {
       const { view, outputs } = decode(value)
+      if (view.format === "a2ui") throw new Error("Expected an HXL Widget")
       return Widget.render(view.id, view.body, outputs, view.components)
     }
 
