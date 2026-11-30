@@ -361,13 +361,28 @@ test("replays a receipt alongside an unchanged A2UI offer", async ({ page }) => 
   const firstDate = "2027-03-12"
   const neighborDate = "2027-03-13"
 
+  const template = {
+    format: "a2ui",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  }
+
+  const receiptData: JsonValue = {
+    outputs: { receipt: { reference: "SIM-SAVED" } },
+    view: {
+      ...template,
+      id: "receipt",
+      label: "Receipt",
+      attributes: { reference: "SIM-SAVED" },
+      body: [{ id: "root", component: "Text", text: "预订号 SIM-SAVED" }],
+    },
+  }
+
   const offer = (date: string) => {
     const view: JsonValue = {
       id: "offers",
       label: "Flight quote",
-      format: "a2ui",
-      version: "1.0",
-      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      ...template,
       attributes: { date },
       body: [
         { id: "root", component: "Column", children: ["date", "book"] },
@@ -420,7 +435,7 @@ test("replays a receipt alongside an unchanged A2UI offer", async ({ page }) => 
 
         if (decode(body).input.callID === selected.callID) {
           return runs.length
-            ? { revision: "saved-booking", status: "completed", operations: [], output: a2uiReceipt("SIM-SAVED") }
+            ? { revision: "saved-booking", status: "completed", operations: [], output: receiptData }
             : {
               revision: selected.callID,
               status: "completed",
