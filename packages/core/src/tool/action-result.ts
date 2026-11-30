@@ -26,9 +26,9 @@ export const referenceID = ({
 const name = "show_action_result"
 const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
 const unavailable = () => new Tool.Error({ message: "This Action result is unavailable for display in this session." })
-const displayFailure = (diagnostic: ActionOutput.Diagnostic) => new Tool.Error({
+const displayFailure = (diagnostic: ActionOutput.Diagnostic, outputs: Schema.JsonObject) => new Tool.Error({
   message: `Cannot display the saved Action result at ${diagnostic.package ? diagnostic.package + " / " : ""}${diagnostic.path}.`,
-  metadata: { actionDiagnostic: diagnostic },
+  metadata: { actionDiagnostic: diagnostic, actionOutput: { outputs } },
 })
 
 export const Plugin = {
@@ -75,7 +75,7 @@ export const Plugin = {
         if (!reference || reference.id !== resultId || !result) return yield* unavailable()
         if (metadata?.actionDiagnostic) {
           const diagnostic = Option.getOrUndefined(decodeDiagnostic(metadata.actionDiagnostic))
-          return yield* (diagnostic ? displayFailure(diagnostic) : unavailable())
+          return yield* (diagnostic ? displayFailure(diagnostic, result.outputs) : unavailable())
         }
 
         const selection = {
@@ -91,7 +91,10 @@ export const Plugin = {
             Widget.render(view.id, view.body, view.attributes, view.components)
           } catch (error) {
             if (!(error instanceof Widget.BindingError)) throw error
-            return yield* displayFailure({ stage: "widget", path: `widgets.${error.resource}${error.path.slice(1)}` })
+            return yield* displayFailure(
+              { stage: "widget", path: `widgets.${error.resource}${error.path.slice(1)}` },
+              result.outputs,
+            )
           }
         }
         return { content: "Selected the saved result for display.", metadata: { actionResultSelection: selection } }
