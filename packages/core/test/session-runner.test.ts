@@ -1699,17 +1699,21 @@ describe("SessionRunnerLLM", () => {
           displayable: Schema.Boolean,
           invalidView: Schema.optionalKey(Schema.Boolean),
           mismatchedAttributes: Schema.optionalKey(Schema.Boolean),
+          record: Schema.optionalKey(Schema.Literals(["second", "legacy"])),
         }),
         options: { action: true, codemode: false },
-        execute: ({ displayable, invalidView, mismatchedAttributes }, context) => Effect.sync(() => {
-          const id = ActionResult.referenceID(context)
+        execute: ({ displayable, invalidView, mismatchedAttributes, record }, context) => Effect.sync(() => {
+          const id = record === "legacy"
+            ? "result_" + Buffer.from(JSON.stringify([context.messageID, context.id]), "utf8").toString("base64url")
+            : ActionResult.referenceID(context)
+          const label = record === "legacy" ? "LEGACY-USER-RESULT" : record === "second" ? "SECOND-USER-RESULT" : "USER-RESULT"
           ids.push(id)
           return {
             content: JSON.stringify({ resultId: id, outputs: { modelOnly: "MODEL-PROJECTION" } }),
             metadata: {
               actionResult: { id, types: displayable ? { label: "text" } : {} },
               actionOutput: {
-                outputs: displayable ? { label: "USER-RESULT" } : {},
+                outputs: displayable ? { label } : {},
                 ...(mismatchedAttributes && { view: badAttributes }),
               },
               actionFollowup: true,
@@ -1726,26 +1730,34 @@ describe("SessionRunnerLLM", () => {
       TestLLM.toolCall("call-private", "read_result", { displayable: false }),
       TestLLM.toolCall("call-bad-result", "read_result", { displayable: true, invalidView: true }),
       TestLLM.toolCall("call-bad-attributes", "read_result", { displayable: true, mismatchedAttributes: true }),
+      TestLLM.toolCall("call-second", "read_result", { displayable: true, record: "second" }),
+      TestLLM.toolCall("call-legacy", "read_result", { displayable: true, record: "legacy" }),
       TestLLM.text("The records were read.", "read-done"),
     )
-    yield* s.runPrompt("Find the two records")
-    expect(ids).toHaveLength(4)
+    yield* s.runPrompt("Find the records")
+    expect(new Set(ids).size).toBe(6)
+    for (const id of ids.slice(0, 5)) expect(id.length).toBeLessThanOrEqual(24)
+    expect(ids[5]!.length).toBeGreaterThan(24)
+    const copied = ids[4]!
+    const mistyped = copied.slice(0, -1) + (copied.endsWith("a") ? "b" : "a")
     const selector = s.requests[1]?.tools.filter((tool) => tool.type === "tool").find(({ name }) => name === "show_action_result")
     expect(Object.keys(selector?.inputSchema.properties ?? {})).toEqual(["resultId"])
 
     yield* s.llm.push(
       route,
       TestLLM.toolCall("call-unknown", "show_action_result", { resultId: "unknown" }),
+      TestLLM.toolCall("call-mistyped", "show_action_result", { resultId: mistyped }),
       TestLLM.toolCall("call-hidden", "show_action_result", { resultId: ids[1]! }),
       TestLLM.toolCall("call-invalid-view", "show_action_result", { resultId: ids[2]! }),
       TestLLM.toolCall("call-invalid-attributes", "show_action_result", { resultId: ids[3]! }),
-      TestLLM.toolCall("call-show", "show_action_result", { resultId: ids[0]! }),
-      TestLLM.text("The selected record is shown.", "shown"),
+      TestLLM.toolCall("call-show", "show_action_result", { resultId: copied }),
+      TestLLM.toolCall("call-show-legacy", "show_action_result", { resultId: ids[5]! }),
+      TestLLM.text("The selected records are shown.", "shown"),
     )
-    yield* s.runPrompt("Show this result")
+    yield* s.runPrompt("Show the second and historical records")
     const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
     const toolsById = new Map(parts.flatMap((part) => part.type === "tool" ? [[part.id, part] as const] : []))
-    for (const id of ["call-unknown", "call-hidden"]) {
+    for (const id of ["call-unknown", "call-mistyped", "call-hidden"]) {
       expect(toolsById.get(id)?.state).toMatchObject({
         status: "error",
         error: { message: "This Action result is unavailable for display in this session." },
@@ -1764,9 +1776,19 @@ describe("SessionRunnerLLM", () => {
       status: "completed",
       metadata: {
         actionResultSelection: {
-          id: ids[0],
-          result: { outputs: { label: "USER-RESULT" } },
-          origin: { messageID: expect.any(String), callID: "call-result", followup: true },
+          id: copied,
+          result: { outputs: { label: "SECOND-USER-RESULT" } },
+          origin: { messageID: expect.any(String), callID: "call-second", followup: true },
+        },
+      },
+    })
+    expect(toolsById.get("call-show-legacy")?.state).toMatchObject({
+      status: "completed",
+      metadata: {
+        actionResultSelection: {
+          id: ids[5],
+          result: { outputs: { label: "LEGACY-USER-RESULT" } },
+          origin: { messageID: expect.any(String), callID: "call-legacy", followup: true },
         },
       },
     })
@@ -1776,16 +1798,23 @@ describe("SessionRunnerLLM", () => {
     yield* insertSession(otherSessionID)
     yield* s.llm.push(
       route,
-      TestLLM.toolCall("call-foreign", "show_action_result", { resultId: ids[0]! }),
+      TestLLM.toolCall("call-foreign", "show_action_result", { resultId: copied }),
       TestLLM.toolCall("call-foreign-invalid", "show_action_result", { resultId: ids[2]! }),
+      TestLLM.toolCall("call-foreign-legacy", "show_action_result", { resultId: ids[5]! }),
       TestLLM.text("The result is unavailable.", "no-result"),
     )
     yield* s.session.prompt({ sessionID: otherSessionID, text: "Show the result", resume: false })
     yield* s.session.resume(otherSessionID)
-    const foreign = JSON.stringify(yield* s.session.messages({ sessionID: otherSessionID }))
-    expect(foreign).toContain("This Action result is unavailable for display in this session.")
-    expect(foreign).not.toContain(diagnostic.path)
-    expect(ids).toHaveLength(4)
+    const foreign = (yield* s.session.messages({ sessionID: otherSessionID }))
+      .flatMap((message) => message.type === "assistant" ? message.content : [])
+    for (const id of ["call-foreign", "call-foreign-invalid", "call-foreign-legacy"]) {
+      const part = foreign.find((part) => part.type === "tool" && part.id === id)
+      expect(part).toMatchObject({
+        state: { status: "error", error: { message: "This Action result is unavailable for display in this session." } },
+      })
+    }
+    expect(JSON.stringify(foreign)).not.toContain(diagnostic.path)
+    expect(ids).toHaveLength(6)
   })
 
   scenario("executes a tool renamed by a session context hook", function* (s) {
