@@ -255,7 +255,7 @@ export function compile(
       bindings.push({ name, codec, required, read: input.bind })
       continue
     }
-    if (!required || input.is_user_input !== true) {
+    if (!required || input.is_user_input !== true || definition.invocation === "widget") {
       entries.push({ name, codec, required })
       continue
     }

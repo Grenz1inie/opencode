@@ -1,0 +1,65 @@
+{
+  "experimental": {
+    "action_ui": true,
+    "action_subagents": true
+  },
+  "plugins": [
+    "./extension"
+  ],
+  "default_agent": "flight-desk",
+  "agents": {
+    "flight-desk": {
+      "mode": "primary",
+      "main_agent": "flight-desk",
+      "subagents": {
+        "flight.booking": "v1"
+      }
+    }
+  },
+  "mcp": {
+    "servers": {
+      "ticketdesk": {
+        "type": "local",
+        "command": [
+          "bun",
+          "run",
+          "booking-mcp.ts"
+        ],
+        "protocol": "legacy",
+        "codemode": true
+      }
+    }
+  },
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "flight_search",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "flight_book",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "ticketdesk_search",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "ticketdesk_book",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "show_action_result",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
+}

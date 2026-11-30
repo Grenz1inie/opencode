@@ -1,0 +1,15 @@
+{
+  "type": "lightning__agentforceWidget",
+  "contentBody": {
+    "widgetBody": {
+      "definition": "tile/widget",
+      "children": [
+          {"definition": "tile/text", "attributes": {"text": "模拟预订成功", "variant": "h2"}},
+          {"definition": "tile/text", "attributes": {"text": "{!$attrs.route}"}},
+          {"definition": "tile/text", "attributes": {"text": "{!$attrs.date} · {!$attrs.flight} · {!$attrs.times}"}},
+          {"definition": "tile/text", "attributes": {"text": "票价 ¥{!$attrs.fare}"}},
+          {"definition": "tile/text", "attributes": {"text": "预订号 {!$attrs.reference}"}}
+      ]
+    }
+  }
+}

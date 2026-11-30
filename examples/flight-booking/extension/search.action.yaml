@@ -1,0 +1,30 @@
+name: flight_search
+description: 查询指定始发地、目的地和日期的两班模拟航班。缺少的字段留给表单。
+scope: subagent
+target: { kind: mcp, server: ticketdesk, tool: search }
+inputs:
+  origin: { type: text, title: 出发地, is_required: true, is_user_input: true }
+  destination: { type: text, title: 目的地, is_required: true, is_user_input: true }
+  date: { type: date, title: 出发日期, is_required: true, is_user_input: true }
+outputs:
+  offers:
+    type:
+      route: text
+      date: date
+      first: &offer { offerId: text, flight: text, times: text, fare: integer }
+      second: *offer
+    is_displayable: true
+    filter_from_agent: true
+renderer:
+  output: offers
+  widget: flightOffers
+  bindings:
+    route: offers.route
+    date: offers.date
+    first: offers.first
+    second: offers.second
+followups:
+  book-first: { kind: invoke, label: 预订 FB101, action: flight_book, inputs: { offerId: offers.first.offerId } }
+  book-second: { kind: invoke, label: 预订 FB205, action: flight_book, inputs: { offerId: offers.second.offerId } }
+  change-date: { kind: edit, field: date, label: 更改出发日期 }
+  retry: { kind: retry, label: 重试查询 }

@@ -12,6 +12,7 @@ export type Rendered = {
   attributes: Readonly<Record<string, string>>
   text?: string
   clicks?: readonly Click[]
+  followup?: string
   repeated: boolean
   children: readonly Rendered[]
 }
@@ -119,7 +120,8 @@ type Prepared = {
   path: string
   component: WidgetResource.Component
   attributes: Rendered["attributes"]
-  clicks: readonly Click[] | undefined
+  clicks?: readonly Click[]
+  followup?: string
   children: readonly Prepared[]
 }
 
@@ -142,24 +144,32 @@ function prepare(resource: string, node: Node, path: string, components: WidgetR
       throw new BindingError(resource, path + ".attributes." + key, "Missing required attribute")
   }
 
-  const clicks = prepareClicks(resource, path, node.attributes?.actions, component.click)
+  const interaction = prepareClicks(resource, path, node.attributes?.actions, component)
   const children = (node.children ?? []).map((child, index) => prepare(resource, child, `${path}.children[${index}]`, components))
-  return { node, path, component, attributes, clicks, children }
+  return { node, path, component, attributes, ...interaction, children }
 }
 
-function prepareClicks(resource: string, path: string, value: unknown, allowed: WidgetResource.Component["click"]) {
+function prepareClicks(resource: string, path: string, value: unknown, component: WidgetResource.Component) {
   if (value === undefined) return
   const attribute = path + ".attributes.actions"
+  const allowed = component.click
   if (!allowed) throw new BindingError(resource, attribute, "Unsupported interaction")
   const clicks = Option.getOrUndefined(decodeActions(value))?.click
   if (!clicks) throw new BindingError(resource, attribute, "Invalid click interaction")
   const unsupported = allowed === true ? -1 : clicks.findIndex((click) => !allowed.includes(click.definition))
   if (unsupported >= 0)
     throw new BindingError(resource, `${attribute}.click[${unsupported}].definition`, "Unsupported interaction", clicks[unsupported]?.definition)
-  return clicks
+  const followup = clicks.find((click) => click.definition === "action/followup")
+  if (!followup) return { clicks }
+
+  const operation = followup.attributes.operation
+  if (component.renderer !== "button" || clicks.length !== 1 || typeof operation !== "string" ||
+    !operation.trim() || Object.keys(followup.attributes).length !== 1)
+    throw new BindingError(resource, attribute + ".click", "Expected a single follow-up operation", followup.definition)
+  return { followup: operation }
 }
 
-function expand(resource: string, { node, path, component, attributes, clicks, children }: Prepared, scope: Scope): Rendered[] {
+function expand(resource: string, { node, path, component, attributes, clicks, followup, children }: Prepared, scope: Scope): Rendered[] {
   const scopes = node.meta?.forEach === undefined
     ? [scope]
     : (() => {
@@ -186,6 +196,7 @@ function expand(resource: string, { node, path, component, attributes, clicks, c
       ...(node.id ? { id: node.id } : {}),
       attributes: bound,
       text: bound.text,
+      ...(followup && { followup: interpolate(resource, path + ".attributes.actions.click[0].attributes.operation", followup, current) }),
       ...(clicks && { clicks: clicks.map((click, index) => ({
         definition: click.definition,
         attributes: Object.fromEntries(Object.entries(click.attributes).map(([key, value]) => [

@@ -150,6 +150,8 @@ const compile = Effect.fnUntraced(function* (
       )
 
   const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms))
+  if (definition.invocation === "widget" && !confirmation)
+    return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -157,7 +159,8 @@ const compile = Effect.fnUntraced(function* (
     )),
   )
   const action = normalizedName(definition)
-  const permissions = typeof target === "function" ? [action] : [...new Set([action, McpTool.name(target.server, target.tool)])]
+  const mcpTool = typeof target === "function" ? undefined : McpTool.name(target.server, target.tool)
+  const permissions = mcpTool ? [...new Set([action, mcpTool])] : [action]
   const operations = yield* Schema.decodeUnknownEffect(ActionFollowup.Operations)(definition.followups ?? {}).pipe(
     Effect.mapError((error) => new Tool.Error({ message: `Invalid follow-up operations for "${definition.name}": ${error.message}` })),
   )
@@ -175,8 +178,15 @@ const compile = Effect.fnUntraced(function* (
   )
   for (const [id, condition] of conditions)
     if (typeof condition !== "function") return yield* new Tool.Error({ message: `Invalid condition at followups.${id}.available` })
-  const registration = Object.keys(operations).length
+  const registration = Object.keys(operations).length || definition.invocation === "widget"
     ? {
+        owner: host.owner,
+        authorize: Effect.fnUntraced(function* (request: Tool.RequestContext, effective: Tool.Info) {
+          yield* requireScope(request)
+          yield* requireAvailable(request)
+          if (effective.available && effective.available !== discover && !(yield* effective.available(request)))
+            return yield* new Tool.Error({ message: `Action "${definition.name}" is not currently available` })
+        }),
         source: JSON.stringify([
           host.owner, action, definition.target,
           ...(typeof target === "function" ? [] : [target.server, target.tool, target.adapter]),
@@ -238,6 +248,9 @@ const compile = Effect.fnUntraced(function* (
         ...(context.businessHost && { businessHost: context.businessHost }),
       }
       const followup = ActionFollowupRuntime.attempt(context)
+      const invoke = followup?.operation.kind === "invoke"
+      if (definition.invocation === "widget" && !invoke)
+        return yield* new Tool.Error({ message: `Action "${definition.name}" requires a saved Widget selection` })
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
@@ -247,7 +260,7 @@ const compile = Effect.fnUntraced(function* (
       )
       if (context.actionSource === "rule") yield* assertNotDenied
       const values = yield* Effect.gen(function* () {
-        if (!followup) return yield* input.prepare(rawInput, context)
+        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, context)
 
         const original = yield* input.validate(followup.input)
 
@@ -262,7 +275,7 @@ const compile = Effect.fnUntraced(function* (
 
         return yield* edit(original, context, followup.operation.label)
       })
-      const bind = followup ? undefined : input.bind
+      const bind = !followup || invoke ? input.bind : undefined
       let bound: Schema.JsonObject | undefined
       if (input.collects || followup || confirmation) {
         const current = available || (confirmation && bind) ? yield* currentRequest(request) : request
@@ -279,7 +292,13 @@ const compile = Effect.fnUntraced(function* (
           metadata: {
             ...ActionInput.formMetadata(definition.name, context),
             operation: ActionConfirmation.operation,
-            message: confirmation.message,
+            message: invoke ? [
+              confirmation.message,
+              followup.operation.label,
+              ...Object.entries(followup.input).map(([name, value]) =>
+                `${definition.inputs[name]?.title ?? name}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+              ),
+            ].join("\n") : confirmation.message,
           },
           fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],
         }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
@@ -289,13 +308,13 @@ const compile = Effect.fnUntraced(function* (
         yield* requireScope(request)
       }
       yield* Effect.forEach(requests, host.permission.assert, { discard: true })
-      if (followup) yield* followup.check
       const current = available || (bind && !confirmation) ? yield* currentRequest(request) : request
       yield* requireAvailable(current)
       if (bind && !confirmation) bound = yield* bind(current)
       // A decision made in an open permission prompt cannot override a subsequent deny rule.
       yield* assertNotDenied
       yield* requireScope(request)
+      if (followup) yield* followup.check
 
       const deferredResult = context.subagent && !followup && context.actionSource !== "rule"
       const targetContext: Tool.Context = {
@@ -366,6 +385,7 @@ const compile = Effect.fnUntraced(function* (
       action: true as const,
       actionInvocation: definition.invocation,
       actionPermissions: permissions,
+      ...(mcpTool && { actionMcpTarget: mcpTool }),
       actionInputs: Object.entries(definition.inputs).flatMap(([name, input]) => input.bind ? [] : [name]),
     },
     input: input.schema,

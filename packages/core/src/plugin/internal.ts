@@ -101,7 +101,7 @@ import { SkillTool } from "../tool/plugin/skill.js"
 import { SubagentTool } from "../tool/plugin/subagent.js"
 import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
-import { FlightActionTool } from "../tool/plugin/flight-action.js"
+import { ActionExamples } from "../tool/plugin/action-examples.js"
 import { ActionFollowupRuntime } from "../tool/action-followup.js"
 import { ActionResult } from "../tool/action-result.js"
 import { TodoTool } from "../tool/plugin/todo.js"
@@ -253,7 +253,7 @@ const pre = [
   SubagentTool.Plugin,
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
-  FlightActionTool.Plugin,
+  ActionExamples.Plugin,
   ActionFollowupRuntime.Plugin,
   ActionResult.Plugin,
   WebFetchTool.Plugin,

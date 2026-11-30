@@ -75,9 +75,11 @@ export interface Options<
   readonly permission?: string
   /** Identifies tools compiled from declarative Actions. */
   readonly action?: true
-  readonly actionInvocation?: "rule"
+  readonly actionInvocation?: "rule" | "widget"
   /** Permissions required for the Action and its declared target. */
   readonly actionPermissions?: readonly string[]
+  /** Raw MCP registration used internally by this Action. */
+  readonly actionMcpTarget?: string
   /** Public Action input names that a host entry rule can supply. */
   readonly actionInputs?: readonly string[]
   readonly codemode?:

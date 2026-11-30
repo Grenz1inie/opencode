@@ -1,20 +1,7 @@
 import { expect, test } from "bun:test"
-import { FlightAction } from "@opencode/flight-action"
 import { initial, presentation, transition } from "./card-change-machine"
-import type { FlightCard } from "./flight-change"
 
-const target: FlightCard = {
-  card: { sessionID: "session", messageID: "message", callID: "original" },
-  view: {
-    definition: FlightAction.widget,
-    attributes: { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05", flights: [] },
-  },
-  host: {
-    get: async () => null,
-    change: async () => null,
-    listen: () => () => undefined,
-  },
-}
+const target = { card: { sessionID: "session", messageID: "message", callID: "original" } }
 
 const revised = { revision: "revised", outputs: {} }
 

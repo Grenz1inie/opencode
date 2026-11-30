@@ -38,6 +38,7 @@ const kvStoreLayer = (store: Map<string, KV.Value>) =>
         KV.Service.of({
           get: (key) => Effect.sync(() => store.get(key)),
           set: (key, value) => Effect.sync(() => void store.set(key, value)),
+          replace: () => Effect.die("unused"),
           remove: (key) => Effect.sync(() => void store.delete(key)),
           scan: () => Effect.succeed({ entries: [] }),
         }),

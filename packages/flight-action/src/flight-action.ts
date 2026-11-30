@@ -1,3 +1,4 @@
+import type { ActionConfig } from "@opencode/schema/mcp"
 export * as FlightAction from "./flight-action.js"
 
 export { CustomerReviews } from "./customer-reviews.js"
@@ -224,4 +225,33 @@ export function readBinding(expression: string, scope: Readonly<Record<string, u
     // SAFETY: the JSON binding reads one checked own property, including reactive store properties.
     return (value as Readonly<Record<string, unknown>>)[key]
   }, scope)
+}
+
+export function projectLegacyMcp(structured: Schema.JsonObject, action: ActionConfig) {
+  const results = decodeResults(structured.results)
+  if (results._tag === "Failure") {
+    return { error: { stage: "actionSchema", path: "$.structuredContent.results", outputs: {} } } as const
+  }
+
+  const projections = ActionOutput.project(
+    { ...definition.outputs, ...action.outputs },
+    { ...structured, results: results.success },
+  )
+  const binding = bind({ results: results.success }, action.attributes)
+  if (!binding.view) {
+    return { error: { stage: "widget", path: binding.path ?? "$.attributes", outputs: projections.user } } as const
+  }
+
+  const visible = Object.hasOwn(projections.user, "results")
+  const value = {
+    output: projections.model,
+    ...ActionOutput.result(
+      {
+        model: projections.model,
+        user: visible ? { ...projections.user, results: binding.view.attributes } : projections.user,
+      },
+      visible ? widget : undefined,
+    ),
+  }
+  return { value } as const
 }
