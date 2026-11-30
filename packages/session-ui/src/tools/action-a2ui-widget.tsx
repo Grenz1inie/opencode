@@ -3,28 +3,74 @@ import { MessageProcessor } from "@a2ui/web_core"
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1"
 import type { ActionOutput } from "@opencode/action-ui"
 import type { Schema } from "effect"
-import { createUniqueId, onCleanup } from "solid-js"
+import { createEffect, createMemo, createUniqueId, onCleanup } from "solid-js"
+import type { WidgetFollowup } from "./action-widget"
 
 const catalog = basicCatalog.derive<LitComponentApi>({
   catalogId: basicCatalog.id,
-  components: ["Column", "Text"],
-  functions: ["formatString"],
+  components: ["Button", "Column", "Row", "Text"],
+  functions: ["formatString", "not"],
 })
 
-export default function ActionA2uiWidget(props: { template: ActionOutput.A2uiView; attributes: Schema.JsonObject }) {
+export default function ActionA2uiWidget(props: {
+  template: ActionOutput.A2uiView
+  attributes: Schema.JsonObject
+  followup?: WidgetFollowup
+}) {
   const processor = new MessageProcessor([catalog])
   onCleanup(() => processor.dispose())
 
   const template = props.template
   const surfaceId = createUniqueId()
+
+  const allowed = (operation: string) => {
+    const followup = props.followup
+
+    return followup && !followup.busy && followup.operations.some(({ id }) => id === operation)
+  }
+
+  const buttons = template.body.filter((component) => component.component === "Button")
+
+  // Basic Catalog uses checks to disable its native button.
+  const checked = createMemo(() => buttons.map((button) => ({
+    ...button,
+    "@checks": allowed(button.action.event.name) ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
+  })))
+
+  const initial = checked()
+
   processor.processMessages([{
     version: template.version,
-    createSurface: { surfaceId, catalogId: template.catalogId, components: [...template.body], dataModel: props.attributes },
+    createSurface: {
+      surfaceId,
+      catalogId: template.catalogId,
+      components: [...template.body.filter((component) => component.component !== "Button"), ...initial],
+      dataModel: props.attributes,
+    },
   }])
 
   const surface = processor.getSurface(surfaceId)
 
   if (!surface) throw new Error("A2UI did not create a Surface")
+
+  const actions = surface.onAction.subscribe(({ surfaceId: source, sourceComponentId, name }) => {
+    if (source !== surfaceId || !allowed(name)) return
+
+    if (!buttons.some(({ id, action }) => id === sourceComponentId && action.event.name === name)) return
+
+    props.followup?.run(name)
+  })
+
+  onCleanup(() => actions.unsubscribe())
+
+  createEffect(() => {
+    const components = checked()
+
+    if (!components.length || components === initial) return
+
+    processor.processMessages([{ version: template.version, updateComponents: { surfaceId, components } }])
+  })
+
   const element = new A2uiSurface()
   element.surface = surface
 

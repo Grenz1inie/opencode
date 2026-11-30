@@ -139,10 +139,21 @@ export function ActionResult(
   })
 
   const operations = createMemo(() => {
-    const tree = widget()?.tree
+    const view = widget()
     const items = controls()?.operations
 
-    if (!tree || !items?.length) return items
+    if (!items?.length) return items
+
+    if (view?.a2ui) {
+      const { body } = view.a2ui.template
+
+      return items.filter(({ id }) =>
+        !body.some((component) => component.component === "Button" && component.action.event.name === id))
+    }
+
+    const tree = view?.tree
+
+    if (!tree) return items
 
     const bound = new Set<string>()
 
@@ -223,7 +234,7 @@ export function ActionResult(
               {(a2ui) => (
                 <ErrorBoundary fallback={<p role="status">{i18n.t("ui.actionOutput.invalid", { path: a2ui.template.id })}</p>}>
                   <Suspense fallback={<span role="status">{i18n.t("ui.actionOutput.pending")}</span>}>
-                    <ActionA2uiWidget template={a2ui.template} attributes={a2ui.attributes} />
+                    <ActionA2uiWidget template={a2ui.template} attributes={a2ui.attributes} followup={controls()} />
                   </Suspense>
                 </ErrorBoundary>
               )}
