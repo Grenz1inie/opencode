@@ -2,6 +2,7 @@ export * as PluginModule from "./module.js"
 
 import type { Plugin } from "@opencode/plugin/effect/plugin"
 import { Host } from "@opencode/plugin/host"
+import { Agent } from "@opencode/schema/agent"
 import { GuiBundle, type Source } from "@opencode/schema/plugin"
 import { createPluginSources } from "@opencode/plugin/source"
 import { Hash } from "@opencode/util/hash"
@@ -10,6 +11,7 @@ import { Deferred, Effect, FiberSet, PubSub, Schema, Stream } from "effect"
 import path from "path"
 import { readFile, stat } from "node:fs/promises"
 import { fileURLToPath, pathToFileURL } from "url"
+import { parse } from "yaml"
 import type { ConfigPluginSource } from "../config/plugin/source.js"
 import type { Generation } from "../plugin.js"
 import { PluginPromise } from "./promise.js"
@@ -119,7 +121,7 @@ const load = Effect.fn("PluginModule.load")(function* (
       : yield* Effect.sync(() => Host.resolve(installed ?? { directory: operation.target }))
   const entrypoint = entrypoints.server
   // A TUI-only package is not the server's to list; the TUI loads it from its own config.
-  const found = entrypoint || entrypoints.gui
+  const found = entrypoint || entrypoints.gui || operation.subagentFiles?.[0]
   if (!local && options?.install === false && !found) return { pending: true as const }
   if (!found) return yield* new LoadError({ message: `Plugin entrypoint not found: ${operation.target}` })
   yield* Effect.log({ msg: "loading plugin", id: operation.target, entrypoint: found })
@@ -128,11 +130,16 @@ const load = Effect.fn("PluginModule.load")(function* (
   const server = entrypoint
     ? yield* loadServer(entrypoint, local ? sources : undefined, installed?.revision)
     : undefined
+  const subagents = yield* Effect.forEach(operation.subagentFiles ?? [], loadSubagent)
   const plugin = server?.plugin ?? {
-    id: Host.packageID(installed ?? { directory: operation.target }),
+    id: entrypoints.gui ? Host.packageID(installed ?? { directory: operation.target }) : `business:${operation.target}`,
     effect: () => Effect.void,
   }
-  const revision = JSON.stringify([operation, server ? server.version : installed?.revision])
+  const revision = JSON.stringify([
+    operation,
+    server ? server.version : installed?.revision,
+    subagents.length > 0 ? Hash.sha256(JSON.stringify(subagents)) : undefined,
+  ])
   // A local plugin's `./gui-experimental` bundle is outside the server entry's import graph: watch it, and let its
   // content change the GUI's revision, so an edit reloads the GUI like a server or TUI edit reloads theirs. A package's
   // bundle changes only with its installed version. The GUI's revision is a hash: windows receive it, and the operation
@@ -151,7 +158,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   return {
     id: plugin.id,
     features: {
-      ...(entrypoint ? { server: true as const } : {}),
+      ...(entrypoint || subagents.length > 0 ? { server: true as const } : {}),
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoint && entrypoints.rpc ? { rpc: true as const } : {}),
       ...(entrypoints.gui ? { gui: true as const } : {}),
@@ -161,9 +168,23 @@ const load = Effect.fn("PluginModule.load")(function* (
       : undefined,
     revision,
     source: source(operation.target, installed?.version),
-    effect: (host) => plugin.effect({ ...host, options: operation.options }),
+    effect: Effect.fnUntraced(function* (host) {
+      for (const definition of subagents) yield* host.experimental.subagent.register(definition)
+      yield* plugin.effect({ ...host, options: operation.options })
+    }),
   } satisfies Generation
 })
+
+const decodeSubagent = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })
+const loadSubagent = (file: string) =>
+  Effect.tryPromise({
+    try: async () => decodeSubagent(parse(await readFile(file, "utf8"))),
+    catch: (cause) =>
+      new LoadError({
+        message: `Cannot load business subagent ${file}: ${cause instanceof Error ? cause.message : String(cause)}`,
+        cause,
+      }),
+  })
 
 const loadServer = Effect.fn("PluginModule.loadServer")(function* (
   entrypoint: string,

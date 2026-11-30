@@ -10,6 +10,7 @@ import path from "path"
 import { fileURLToPath, pathToFileURL } from "url"
 import { Config } from "../../config.js"
 import { Watcher } from "../../filesystem/watcher.js"
+import { Flag } from "../../flag.js"
 import { Location } from "../../location.js"
 import { PluginSourceDirectory } from "../../plugin/source-directory.js"
 import { ConfigEntryObserver } from "./entry-observer.js"
@@ -20,6 +21,7 @@ export type Operation =
       readonly target: string
       readonly options: Record<string, unknown>
       readonly mtime?: number
+      readonly subagentFiles?: readonly string[]
     }
   | {
       readonly type: "remove"
@@ -37,6 +39,7 @@ export const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const config = yield* Config.Service
+    const flags = yield* Flag.Service
     const watcher = yield* Watcher.Service
     const fs = yield* FSUtil.Service
     const location = yield* Location.Service
@@ -76,7 +79,8 @@ export const layer = Layer.effect(
     return Service.of({
       operations: Effect.fn("ConfigPluginSource.operations")(function* () {
         const entries = yield* config.entries()
-        const operations = yield* scan(fs, location, entries)
+        const loadSubagents = flags.resolve(entries).action_subagents.enabled
+        const operations = yield* scan(fs, location, entries, loadSubagents)
         yield* watchConfiguredSources(entries, operations)
         return operations
       }),
@@ -99,7 +103,7 @@ export const layer = Layer.effect(
 export const node = makeLocationNode({
   service: Service,
   layer,
-  deps: [Config.node, FSUtil.node, Watcher.node, Location.node],
+  deps: [Config.node, Flag.node, FSUtil.node, Watcher.node, Location.node],
 })
 
 export const empty = makeLocationNode({
@@ -127,6 +131,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
   fs: FSUtil.Interface,
   location: Location.Interface,
   entries: readonly Entry[],
+  loadSubagents: boolean,
 ) {
   const discovered = yield* Effect.forEach(
     entries.filter((entry): entry is Directory => entry.type === "directory"),
@@ -156,6 +161,14 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         yield* Effect.logWarning("configured plugin path must be a directory", { target: operation.target })
         return Option.none<Operation>()
       }
+      if (loadSubagents) {
+        const files = yield* fs.readDirectoryEntries(operation.target).pipe(Effect.orElseSucceed(() => []))
+        const subagentFiles = files
+          .filter((entry) => entry.type === "File" && entry.name.endsWith(".subagent.yaml"))
+          .map((entry) => path.join(operation.target, entry.name))
+          .toSorted()
+        if (subagentFiles.length > 0) return Option.some<Operation>({ ...operation, subagentFiles })
+      }
       return Option.some<Operation>(operation)
     }),
   ).pipe(Effect.map((operations) => operations.flatMap(Option.toArray)))
@@ -170,7 +183,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         : { server: pathToFileURL(operation.target).href }
       // A directory without a server part still lists for its GUI part. A TUI-only directory stays the TUI's own.
       const entrypoint = entrypoints.server ?? entrypoints.gui
-      if (!entrypoint) return []
+      if (!entrypoint) return operation.subagentFiles?.length ? [operation] : []
       if (directory) {
         const root = yield* fs.resolve(operation.target)
         const resolved = yield* fs.resolve(fileURLToPath(entrypoint))
