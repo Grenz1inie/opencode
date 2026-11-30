@@ -28,13 +28,13 @@ $project
 
 ## 业务包
 
-[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v1](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、卡片、改期和重试。[报价卡](./extension/uiWidgets/flightOffers/flightOffers.json)的每个按钮通过 `action/followup` 传递操作名。服务端从已保存的输出读取 `offers.first.offerId` 或 `offers.second.offerId`，交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。该 Action 使用 `invocation: widget` 和原生确认框。
+[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v1](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、卡片、改期和重试。[报价卡](./extension/uiWidgets/flightOffers/flightOffers.json)使用 A2UI `Button`。两行分别用 `action.event.name` 声明 `book-first` 和 `book-second`。服务端从已保存的输出读取 `offers.first.offerId` 或 `offers.second.offerId`，交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。该 Action 使用 `invocation: widget` 和原生确认框。
 
-[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板的数据模型。模板声明 v1.0 Basic Catalog，用 `/reference` 等数据路径显示本次预订的结果。OpenCode 在同一个会话中渲染 HXL 报价和 A2UI 回执。
+[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板的数据模型。模板声明 v1.0 Basic Catalog，用 `/reference` 等数据路径显示本次预订的结果。确认完成后，回执会替换原报价卡。
 
 ## 测试
 
-从仓库内的示例目录运行。测试读取生产 YAML 加载器和 Widget 渲染器，通过标准 MCP 客户端启动本地服务，检查两行按钮绑定、回执、重复预订、无效报价、日期和失败重试。
+从仓库内的示例目录运行。测试读取生产 YAML 和 Widget 加载器，通过标准 MCP 客户端启动本地服务，检查两行按钮绑定、回执、重复预订、无效报价、日期和失败重试。
 
 ```sh
 cd examples/flight-booking

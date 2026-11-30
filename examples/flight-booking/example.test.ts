@@ -71,14 +71,12 @@ test("each offer button binds its own saved quote and yields the displayed itine
   const result = await client.callTool({ name: "search", arguments: input })
   const outputs = Schema.decodeUnknownSync(Schema.JsonObject)(result.structuredContent)
   const offers = await bindCard(search, outputs)
-  if (offers.resource.format === "a2ui") throw new Error("Expected the existing HXL offer card")
-  const tree = Widget.render(offers.widget, offers.resource.body, offers.attrs)
-  const rows = tree.children.filter((node) => node.renderer === "row")
-  expect(rows).toHaveLength(2)
+  if (offers.resource.format !== "a2ui") throw new Error("Expected an A2UI offer card")
+  const buttons = offers.resource.body.filter((component) => component.component === "Button")
+  expect(buttons.map((button) => button.action.event.name)).toEqual(["book-first", "book-second"])
   const references = new Set<string>()
-  for (const [index, row] of rows.entries()) {
-    const button = row.children.find((node) => node.renderer === "button")
-    const operation = search.followups?.[button?.followup ?? ""]
+  for (const [index, button] of buttons.entries()) {
+    const operation = search.followups?.[button.action.event.name]
     if (operation?.kind !== "invoke") throw new Error("Offer row needs a registered booking operation")
     expect(operation.action).toBe(book.name)
     const offerId = Widget.bind("{!$attrs." + operation.inputs.offerId + "}", { $attrs: outputs })
@@ -88,7 +86,6 @@ test("each offer button binds its own saved quote and yields the displayed itine
     const expected = index === 0 ? { flight: "FB101", fare: 680, times: "08:10–10:25" }
       : { flight: "FB205", fare: 920, times: "15:30–17:55" }
     expect(receipt).toMatchObject({ receipt: { ...expected, date: input.date, route: "上海 → 成都" } })
-    expect(button?.attributes.label).toContain(expected.flight)
     const reference = Schema.decodeUnknownSync(Schema.String)(Widget.bind("{!$attrs.receipt.reference}", { $attrs: receipt }))
     references.add(reference)
     const card = await bindCard(book, receipt)

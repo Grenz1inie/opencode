@@ -1,53 +1,22 @@
 {
-  "type": "lightning__agentforceWidget",
-  "contentBody": {
-    "widgetBody": {
-      "definition": "tile/widget",
-      "children": [
-          {"definition": "tile/text", "attributes": {"text": "{!$attrs.route}", "variant": "h2"}},
-          {"definition": "tile/text", "attributes": {"text": "{!$attrs.date} · 单程模拟报价"}},
-          {
-            "definition": "tile/row",
-            "attributes": { "justify": "between", "align": "center" },
-            "children": [
-              {
-                "definition": "tile/column",
-                "children": [
-                  { "definition": "tile/text", "attributes": { "variant": "h4", "text": "{!$attrs.first.flight} · ¥{!$attrs.first.fare}" } },
-                  { "definition": "tile/text", "attributes": { "text": "{!$attrs.first.times}" } }
-                ]
-              },
-              {
-                "definition": "tile/button",
-                "attributes": {
-                  "label": "预订 {!$attrs.first.flight}",
-                  "actions": { "click": [{ "definition": "action/followup", "attributes": { "operation": "book-first" } }] }
-                }
-              }
-            ]
-          },
-          {"definition": "tile/separator"},
-          {
-            "definition": "tile/row",
-            "attributes": { "justify": "between", "align": "center" },
-            "children": [
-              {
-                "definition": "tile/column",
-                "children": [
-                  { "definition": "tile/text", "attributes": { "variant": "h4", "text": "{!$attrs.second.flight} · ¥{!$attrs.second.fare}" } },
-                  { "definition": "tile/text", "attributes": { "text": "{!$attrs.second.times}" } }
-                ]
-              },
-              {
-                "definition": "tile/button",
-                "attributes": {
-                  "label": "预订 {!$attrs.second.flight}",
-                  "actions": { "click": [{ "definition": "action/followup", "attributes": { "operation": "book-second" } }] }
-                }
-              }
-            ]
-          }
-      ]
-    }
-  }
+  "format": "a2ui",
+  "version": "1.0",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "body": [
+    {"id": "root", "component": "Column", "children": ["route", "date", "first_row", "second_row"]},
+    {"id": "route", "component": "Text", "text": {"@path": "/route"}},
+    {"id": "date", "component": "Text", "text": {"@call": "formatString", "args": {"value": "${/date} · 单程模拟报价"}}},
+    {"id": "first_row", "component": "Row", "justify": "spaceBetween", "align": "center", "children": ["first_details", "first_button"]},
+    {"id": "first_details", "component": "Column", "children": ["first_fare", "first_times"]},
+    {"id": "first_fare", "component": "Text", "text": {"@call": "formatString", "args": {"value": "${/first/flight} · ¥${/first/fare}"}}},
+    {"id": "first_times", "component": "Text", "text": {"@path": "/first/times"}},
+    {"id": "first_button", "component": "Button", "child": "first_label", "action": {"event": {"name": "book-first"}}},
+    {"id": "first_label", "component": "Text", "text": {"@call": "formatString", "args": {"value": "预订 ${/first/flight}"}}},
+    {"id": "second_row", "component": "Row", "justify": "spaceBetween", "align": "center", "children": ["second_details", "second_button"]},
+    {"id": "second_details", "component": "Column", "children": ["second_fare", "second_times"]},
+    {"id": "second_fare", "component": "Text", "text": {"@call": "formatString", "args": {"value": "${/second/flight} · ¥${/second/fare}"}}},
+    {"id": "second_times", "component": "Text", "text": {"@path": "/second/times"}},
+    {"id": "second_button", "component": "Button", "child": "second_label", "action": {"event": {"name": "book-second"}}},
+    {"id": "second_label", "component": "Text", "text": {"@call": "formatString", "args": {"value": "预订 ${/second/flight}"}}}
+  ]
 }
