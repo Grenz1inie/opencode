@@ -350,6 +350,8 @@ it.live("mounts one portable main Agent in two hosts with independent settings",
     const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
     const first = Agent.ID.make("desk-a")
     const second = Agent.ID.make("desk-b")
+    const inline = Agent.ID.make("desk-inline")
+    const missing = Agent.ID.make("desk-missing")
     const route = { target: "portable.reader", when: { field: "channel", equals: "library" }, bind: { desk: "desk" } }
     const override = { target: "portable.reader", when: { field: "channel", equals: "archives" } }
     yield* Effect.promise(async () => {
@@ -365,6 +367,12 @@ it.live("mounts one portable main Agent in two hosts with independent settings",
             subagents: { "portable.reader": "v2" },
             subagent_routes: [override],
           },
+          [inline]: {
+            main_agent: "unavailable-desk",
+            subagents: { "portable.reader": "v1" },
+            subagent_routes: [override],
+          },
+          [missing]: { main_agent: "unavailable-desk", subagents: { "portable.reader": "v1" } },
         },
       }))
       await Bun.write(path.join(directory.path, "router/library.agent.yaml"), `name: library-desk
@@ -403,6 +411,11 @@ actions: [lookup_inventory]
         variables: { channel: "library", desk: "secondary" },
         candidates: [{ name: "portable.reader", version: "v2", instructions: "Use reader v2." }],
       })
+      expect(yield* agents.businessRouting(inline)).toMatchObject({
+        rules: [override],
+        candidates: [{ name: "portable.reader", version: "v1" }],
+      })
+      expect(yield* agents.businessRouting(missing)).toEqual({ rules: [], candidates: [] })
     }).pipe(Effect.provide(locations.get(location)))
   }),
 )

@@ -340,11 +340,12 @@ const layer = Layer.effect(
         const data = state.get()
         const host = data.mainAgentMounts.get(id)
         const definition = mainAgent(data, id)
+        const inlineRules = data.routes.get(id)
         if (host?.reference && !definition) {
           yield* Effect.logWarning("Main Agent declaration is unavailable", { host: id, mainAgent: host.reference })
-          return { rules: [], candidates: [] }
+          if (inlineRules === undefined) return { rules: [], candidates: [] }
         }
-        const rules = data.routes.get(id) ?? definition?.subagent_routes ?? []
+        const rules = inlineRules ?? definition?.subagent_routes ?? []
         if (rules.length === 0 && Object.keys(data.mounts.get(id) ?? {}).length === 0) return
         const variables = definition?.variables || host?.variables ? { ...definition?.variables, ...host?.variables } : undefined
         return { rules, candidates: yield* businessSubagents(id), variables }
