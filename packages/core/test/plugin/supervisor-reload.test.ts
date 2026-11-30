@@ -4,6 +4,7 @@ import path from "path"
 import { Deferred, Duration, Effect, Fiber, Layer, LayerMap, Logger, Schedule } from "effect"
 import { TestClock } from "effect/testing"
 import { define } from "@opencode/plugin/effect/plugin"
+import { createMcpHandler, Server } from "@modelcontextprotocol/server"
 import { Event } from "@opencode/schema/config"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Agent } from "@opencode/core/agent"
@@ -20,6 +21,7 @@ import { Watcher } from "@opencode/core/filesystem/watcher"
 import { Instance } from "@opencode/core/instance"
 import { LocationServiceMap } from "@opencode/core/location-services"
 import { Location } from "@opencode/core/location"
+import { Mcp } from "@opencode/core/mcp/index"
 import { Plugin } from "@opencode/core/plugin"
 import { Rpc } from "@opencode/core/rpc"
 import { SdkPlugins } from "@opencode/core/plugin/sdk"
@@ -338,6 +340,131 @@ it.live("identifies a YAML package and the invalid name or version in a host pin
     }).pipe(Effect.provide(locations.get(location)))
   }).pipe(Effect.provide(Logger.layer([logger])))
 })
+
+const inventoryRole = { name: "inventory.reader", version: "v1" }
+const inventoryHost = Agent.ID.make("inventory")
+const inventoryAction = "lookup_inventory"
+const inventoryInput = { reference: "STOCK-70", date: "2028-02-29", weight: 1.25, count: 0, reserved: false }
+const inventoryYaml = `name: lookup_inventory
+description: Read the specified inventory.
+scope: subagent
+target:
+  kind: mcp
+  server: warehouses
+  tool: read_inventory
+inputs:
+  reference: { type: text, is_required: true }
+  date: { type: date, is_required: true }
+  weight: { type: number, is_required: true }
+  count: { type: integer, is_required: true }
+  reserved: { type: boolean, is_required: true }
+outputs:
+  receipt: { type: text, is_displayable: true }
+  date: { type: date }
+  weight: { type: number }
+  count: { type: integer }
+  reserved: { type: boolean }
+`
+
+const inventoryServer = Effect.fnUntraced(function* (warehouse: string) {
+  const calls: { name: string; args: object | undefined }[] = []
+  const handler = createMcpHandler(() => {
+    const server = new Server({ name: warehouse, version: "1.0.0" }, { capabilities: { tools: {} } })
+    server.setRequestHandler("tools/list", async () => ({
+      tools: [{ name: "read_inventory", inputSchema: { type: "object" as const } }],
+    }))
+    server.setRequestHandler("tools/call", async ({ params }) => {
+      calls.push({ name: params.name, args: params.arguments })
+      const { reference, ...values } = params.arguments ?? {}
+      return {
+        content: [{ type: "text" as const, text: "UNSTRUCTURED_COPY" }],
+        structuredContent: { ...values, receipt: `${warehouse}/${reference}`, extra: "UNDECLARED" },
+      }
+    })
+    return server
+  })
+  const http = yield* Effect.acquireRelease(
+    Effect.sync(() => Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => handler.fetch(request) })),
+    (server) =>
+      Effect.promise(async () => {
+        await handler.close()
+        await server.stop(true)
+      }),
+  )
+  return { url: http.url.href, calls }
+})
+
+const writeInventoryProject = (directory: string, url: string, yaml = inventoryYaml, deny?: string) =>
+  Effect.promise(async () => {
+    await Bun.write(
+      path.join(directory, "opencode.json"),
+      JSON.stringify({
+        experimental: { action_ui: true, action_subagents: true },
+        plugins: ["./inventory"],
+        agents: { [inventoryHost]: { subagents: { [inventoryRole.name]: inventoryRole.version } } },
+        mcp: { servers: { warehouses: { type: "remote", url, oauth: false } } },
+        permissions: [
+          { action: "*", resource: "*", effect: "deny" },
+          ...[inventoryAction, "warehouses_read_inventory", "warehouses_not_listed"].map((action) => ({
+            action,
+            resource: "*",
+            effect: action === deny ? "deny" : "allow",
+          })),
+        ],
+      }),
+    )
+    await Bun.write(
+      path.join(directory, "inventory/reader.subagent.yaml"),
+      `name: inventory.reader
+version: v1
+description: Read inventory.
+instructions: Read only the requested record.
+actions: [lookup_inventory]
+`,
+    )
+    await Bun.write(path.join(directory, "inventory/lookup.action.yaml"), yaml)
+  })
+
+it.live("calls the configured MCP tool with all five standard types from Action YAML", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const mcp = yield* inventoryServer("warehouse-a")
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    yield* writeInventoryProject(directory.path, mcp.url)
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const mcpClient = yield* Mcp.Service
+      const tools = yield* Tool.Service
+      const sessions = yield* Session.Service
+      yield* plugins.awaitActivation
+      yield* mcpClient.awaitStartup()
+      expect((yield* mcpClient.tools()).map(({ server, name }) => [server, name])).toEqual([
+        ["warehouses", "read_inventory"],
+      ])
+      const session = yield* sessions.create({ location, agent: inventoryHost })
+      const snapshot = yield* tools.snapshot(undefined, {
+        actions: new Set([inventoryAction]),
+        context: { sessionID: session.id, agent: inventoryHost, subagent: inventoryRole },
+      })
+      expect(snapshot.definitions.map(({ name }) => name)).toContain(inventoryAction)
+      const result = yield* snapshot.execute({
+        sessionID: session.id,
+        agent: inventoryHost,
+        messageID: SessionMessage.ID.create(),
+        call: { type: "tool-call", id: "inventory_70", name: inventoryAction, input: inventoryInput },
+      })
+      expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
+      expect(result.output).toEqual({
+        receipt: "warehouse-a/STOCK-70",
+        date: "2028-02-29",
+        weight: 1.25,
+        count: 0,
+        reserved: false,
+      })
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
 
 describe("PluginSupervisor reload", () => {
   ;(
