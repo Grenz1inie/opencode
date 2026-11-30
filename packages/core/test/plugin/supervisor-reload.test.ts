@@ -1,9 +1,10 @@
 import { describe, expect, setDefaultTimeout } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Deferred, Duration, Effect, Exit, Fiber, Layer, LayerMap, Logger, Schedule, type Schema } from "effect"
+import { Deferred, Duration, Effect, Exit, Fiber, Layer, LayerMap, Logger, Schedule, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { define } from "@opencode/plugin/effect/plugin"
+import { ActionOutput } from "@opencode/action-ui"
 import { createMcpHandler, Server } from "@modelcontextprotocol/server"
 import { Event } from "@opencode/schema/config"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -443,7 +444,11 @@ actions: [lookup_inventory]
     await Bun.write(path.join(directory, "inventory/lookup.action.yaml"), yaml)
   })
 
-const inventoryRequest = Effect.fnUntraced(function* (location: Location.Ref, metadata?: Schema.JsonObject) {
+const inventoryRequest = Effect.fnUntraced(function* (
+  location: Location.Ref,
+  metadata?: Schema.JsonObject,
+  action = inventoryAction,
+) {
   const plugins = yield* Plugin.Service
   const mcp = yield* Mcp.Service
   const tools = yield* Tool.Service
@@ -452,7 +457,7 @@ const inventoryRequest = Effect.fnUntraced(function* (location: Location.Ref, me
   yield* mcp.awaitStartup()
   const session = yield* sessions.create({ location, agent: inventoryHost, metadata })
   const snapshot = yield* tools.snapshot(undefined, {
-    actions: new Set([inventoryAction]),
+    actions: new Set([action]),
     context: { sessionID: session.id, agent: inventoryHost, subagent: inventoryRole, sessionMetadata: metadata },
   })
   return {
@@ -464,7 +469,7 @@ const inventoryRequest = Effect.fnUntraced(function* (location: Location.Ref, me
         sessionID: session.id,
         agent: inventoryHost,
         messageID: SessionMessage.ID.create(),
-        call: { type: "tool-call", id: "inventory_70", name: inventoryAction, input },
+        call: { type: "tool-call", id: "inventory_70", name: action, input },
       }),
   }
 })
@@ -595,6 +600,79 @@ it.live("binds a YAML Action's displayable nested output to a published Widget",
       for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) expect(presentation).not.toContain(hidden)
       expect(content).not.toContain("RECEIPT-72")
     }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("shares a named result type and Widget while preserving the extracted Action identity", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const inline = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "inline")) })
+    const shared = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "shared")) })
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", {
+      ...receiptOutputs,
+      receipt: receiptOutputs.record,
+    })
+    yield* writeInventoryProject(inline.directory, mcp.url, receiptYaml, undefined, ["./receipt-provider"])
+    yield* writeReceiptProvider(inline.directory)
+
+    const extracted = receiptYaml
+      .slice(0, receiptYaml.indexOf("renderer:"))
+      .replace("type: { details: { caption: text }, loanNumber: text, asOf: date }", "type: loan-receipt")
+    yield* writeInventoryProject(shared.directory, mcp.url, extracted, undefined, ["./receipt-provider"])
+    yield* writeReceiptProvider(shared.directory)
+    const alternate = "lookup_inventory_alternate"
+    yield* Effect.promise(async () => {
+      const config = path.join(shared.directory, "opencode.json")
+      const parsed = await Bun.file(config).json()
+      parsed.permissions.push({ action: alternate, resource: "*", effect: "allow" })
+      await Bun.write(config, JSON.stringify(parsed))
+      const role = path.join(shared.directory, "inventory/reader.subagent.yaml")
+      const source = await Bun.file(role).text()
+      await Bun.write(role, source.replace("actions: [lookup_inventory]", `actions: [lookup_inventory, ${alternate}]`))
+      await Bun.write(
+        path.join(shared.directory, "inventory/loan-receipt.type.json"),
+        JSON.stringify({
+          fields: { details: { caption: "text" }, loanNumber: "text", asOf: "date" },
+          origin: { action: inventoryAction, output: "record" },
+          renderer: {
+            widget: receiptWidget,
+            bindings: { label: "details.caption", reference: "loanNumber", date: "asOf" },
+          },
+        }),
+      )
+      await Bun.write(
+        path.join(shared.directory, "inventory/alternate.action.yaml"),
+        extracted
+          .replace("name: lookup_inventory", `name: ${alternate}`)
+          .replace("  record:", "  receipt:")
+          .replace("    filter_from_agent: true\n", ""),
+      )
+    })
+    const locations = yield* LocationServiceMap.Service
+    const run = (location: Location.Ref, action?: string) =>
+      Effect.gen(function* () {
+        const request = yield* inventoryRequest(location, undefined, action)
+        expect(request.toolNames).toContain(action ?? inventoryAction)
+        return yield* request.invoke(inventoryInput)
+      }).pipe(Effect.provide(locations.get(location)))
+    const initial = yield* run(inline)
+    const after = yield* run(shared)
+    const second = yield* run(shared, alternate)
+    const reference = Schema.decodeUnknownSync(ActionOutput.Reference)
+    const beforeType = reference(initial.metadata?.actionResult).types.record
+    expect(beforeType).toEqual(expect.any(String))
+    expect(reference(after.metadata?.actionResult).types.record).toBe(beforeType)
+    expect(reference(second.metadata?.actionResult).types.receipt).toBe(beforeType)
+    expect(after.metadata?.actionOutput).toEqual(initial.metadata?.actionOutput)
+    expect(second.metadata?.actionOutput).toMatchObject({
+      view: {
+        id: receiptWidget,
+        attributes: { label: "RECEIPT-72", reference: "STOCK-70", date: "2028-02-29" },
+      },
+    })
+    expect(after.output).not.toHaveProperty("record")
+    expect(second.output).toMatchObject({ receipt: { details: { caption: "RECEIPT-72" } } })
+    expect(mcp.calls).toHaveLength(3)
   }),
 )
 
