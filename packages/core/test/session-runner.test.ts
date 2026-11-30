@@ -1314,6 +1314,66 @@ describe("SessionRunnerLLM", () => {
     expect(calls).toHaveLength(1)
   })
 
+  scenario("binds portable routing defaults and lets session values take precedence", function* (s) {
+    const agents = yield* Agent.Service
+    const tools = yield* Tool.Service
+    const calls: string[] = []
+    yield* agents.registerSubagent("library-extension", {
+      name: "portable.reader",
+      version: "v1",
+      description: "Read a portable record",
+      instructions: "Use the reader role.",
+      actions: ["read_portable_record"],
+    })
+    yield* agents.transform((editor) => {
+      editor.addMainAgent({
+        name: "library-main",
+        system: "Use the portable library desk.",
+        variables: { lane: "library", reference: "DECLARED-75" },
+        subagent_routes: [{
+          target: "portable.reader",
+          when: { field: "lane", equals: "library" },
+          bind: { reference: "reference" },
+        }],
+      })
+      editor.configureMainAgent(Agent.defaultID, { main_agent: "library-main", variables: { reference: "HOST-75" } })
+      editor.mountSubagents(Agent.defaultID, { "portable.reader": "v1" })
+    })
+    yield* tools.transform((editor) =>
+      editor.add({
+        name: "read_portable_record",
+        description: "Read the bound record",
+        input: Schema.Struct({ reference: Schema.String }),
+        options: { action: true, actionInputs: ["reference"], codemode: false },
+        execute: ({ reference }) => Effect.sync(() => {
+          calls.push(reference)
+          return { content: reference }
+        }),
+      }),
+    )
+
+    yield* s.llm.push(
+      TestLLM.toolCall("call-portable-default", "read_portable_record", {}),
+      TestLLM.text("Read the default record", "done"),
+    )
+    yield* s.runPrompt("Read the current record")
+
+    yield* s.session.setMetadata({ sessionID, metadata: { reference: "SESSION-75" } })
+    yield* s.llm.push(
+      TestLLM.toolCall("call-portable-session", "read_portable_record", {}),
+      TestLLM.text("Read the current session record", "done"),
+    )
+    yield* s.runPrompt("Read the updated record")
+
+    expect(calls).toEqual(["HOST-75", "SESSION-75"])
+    expect(s.requests).toHaveLength(4)
+    for (const request of s.requests) {
+      const system = request.system.map((part) => part.text).join("\n")
+      expect(system).toContain("Use the portable library desk.")
+      expect(system).toContain("Use the reader role.")
+    }
+  })
+
   scenario("runs a private Action once for a matched entry rule and binds its output", function* (s) {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
