@@ -3,6 +3,7 @@ export * as PluginModule from "./module.js"
 import type { Plugin } from "@opencode/plugin/effect/plugin"
 import { Host } from "@opencode/plugin/host"
 import { Agent } from "@opencode/schema/agent"
+import { ConfigAgent } from "@opencode/schema/config/agent"
 import { GuiBundle, type Source } from "@opencode/schema/plugin"
 import { createPluginSources } from "@opencode/plugin/source"
 import { Hash } from "@opencode/util/hash"
@@ -155,7 +156,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   const declarations = (yield* Effect.forEach(
     files.filter((file) => !file.endsWith(".type.json")),
     (file) => {
-      const kind = file.endsWith(".action.yaml") ? "Action" : "subagent"
+      const kind = file.endsWith(".action.yaml") ? "Action" : file.endsWith(".agent.yaml") ? "main Agent" : "subagent"
       const definition = loadDeclaration(file, kind, operation.target, sources.read, namedTypes)
       if (kind === "subagent" && !server && !entrypoints.gui) return definition
       // An invalid Action must lose its registration without disabling the rest of the package.
@@ -170,6 +171,7 @@ const load = Effect.fn("PluginModule.load")(function* (
   )).filter((definition) => definition !== undefined)
   const actions = declarations.flatMap((declaration) => (declaration.kind === "Action" ? [declaration.value] : []))
   const subagents = declarations.flatMap((declaration) => (declaration.kind === "subagent" ? [declaration.value] : []))
+  const mainAgents = declarations.flatMap((declaration) => (declaration.kind === "main Agent" ? [declaration.value] : []))
   const widgets = yield* Effect.forEach(operation.widgetDirectories ?? [], (directory) =>
     BusinessWidget.load(directory).pipe(
       Effect.tap(({ name, asset }) =>
@@ -210,6 +212,7 @@ const load = Effect.fn("PluginModule.load")(function* (
     : {}
   return {
     id: plugin.id,
+    ...(mainAgents.length > 0 && { mainAgents }),
     ...(actions.length > 0 || widgets.length > 0
       ? {
           declarations: {
@@ -240,9 +243,10 @@ const load = Effect.fn("PluginModule.load")(function* (
 })
 
 const decodeSubagent = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })
+const decodeMainAgent = Schema.decodeUnknownSync(ConfigAgent.MainAgent, { onExcessProperty: "error" })
 const loadDeclaration = (
   file: string,
-  kind: "Action" | "subagent",
+  kind: "Action" | "main Agent" | "subagent",
   directory: string,
   read: ReturnType<typeof createPluginSources>["read"],
   namedTypes: ReadonlyMap<string, ActionYaml.NamedType>,
@@ -251,6 +255,7 @@ const loadDeclaration = (
     try: async () => {
       const yaml: unknown = parse(await readFile(file, "utf8"))
       if (kind === "Action") return { kind, value: await ActionYaml.load(yaml, directory, read, namedTypes) } as const
+      if (kind === "main Agent") return { kind, value: decodeMainAgent(yaml) } as const
       return { kind, value: decodeSubagent(yaml) } as const
     },
     catch: (cause) =>

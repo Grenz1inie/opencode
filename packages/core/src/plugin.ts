@@ -80,11 +80,12 @@ const layer = Layer.effect(
           release: holdUnsafe(),
         })
       })
-      const { registerActions, ...host } = yield* PluginHost.make({ list, actionResources }, plugin.id).pipe(
+      const { registerActions, registerMainAgent, ...host } = yield* PluginHost.make({ list, actionResources }, plugin.id).pipe(
         Effect.provideContext(hostContext),
       )
       const exit = yield* Effect.gen(function* () {
         if (plugin.declarations) yield* registerActions(plugin.declarations.actions, plugin.declarations.widgets)
+        for (const definition of plugin.mainAgents ?? []) yield* registerMainAgent(definition)
         yield* plugin.effect(host)
       }).pipe(
         grouped,

@@ -344,6 +344,82 @@ it.live("identifies a YAML package and the invalid name or version in a host pin
   }).pipe(Effect.provide(Logger.layer([logger])))
 })
 
+it.live("mounts one portable main Agent in two hosts with independent settings", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const first = Agent.ID.make("desk-a")
+    const second = Agent.ID.make("desk-b")
+    const inline = Agent.ID.make("desk-inline")
+    const missing = Agent.ID.make("desk-missing")
+    const route = { target: "portable.reader", when: { field: "channel", equals: "library" }, bind: { desk: "desk" } }
+    const override = { target: "portable.reader", when: { field: "channel", equals: "archives" } }
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(directory.path, "opencode.json"), JSON.stringify({
+        experimental: { action_subagents: true },
+        plugins: ["./duties", "./router"],
+        agents: {
+          [first]: { main_agent: "library-desk", subagents: { "portable.reader": "v1" } },
+          [second]: {
+            main_agent: "library-desk",
+            system: "Use the archives desk.",
+            variables: { desk: "secondary" },
+            subagents: { "portable.reader": "v2" },
+            subagent_routes: [override],
+          },
+          [inline]: {
+            main_agent: "unavailable-desk",
+            subagents: { "portable.reader": "v1" },
+            subagent_routes: [override],
+          },
+          [missing]: { main_agent: "unavailable-desk", subagents: { "portable.reader": "v1" } },
+        },
+      }))
+      await Bun.write(path.join(directory.path, "router/library.agent.yaml"), `name: library-desk
+system: Use the shared library desk.
+variables:
+  channel: library
+  desk: primary
+subagent_routes:
+  - target: portable.reader
+    when: { field: channel, equals: library }
+    bind: { desk: desk }
+`)
+      for (const version of ["v1", "v2"]) {
+        await Bun.write(path.join(directory.path, `duties/reader-${version}.subagent.yaml`), `name: portable.reader
+version: ${version}
+description: Read a library receipt.
+instructions: Use reader ${version}.
+actions: [lookup_inventory]
+`)
+      }
+    })
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      yield* plugins.awaitActivation
+      const agents = yield* Agent.Service
+      expect(yield* agents.get(first)).toMatchObject({ system: "Use the shared library desk." })
+      expect(yield* agents.resolve(second)).toMatchObject({ system: "Use the archives desk." })
+      expect(yield* agents.businessRouting(first)).toMatchObject({
+        rules: [route],
+        variables: { channel: "library", desk: "primary" },
+        candidates: [{ name: "portable.reader", version: "v1", instructions: "Use reader v1." }],
+      })
+      expect(yield* agents.businessRouting(second)).toMatchObject({
+        rules: [override],
+        variables: { channel: "library", desk: "secondary" },
+        candidates: [{ name: "portable.reader", version: "v2", instructions: "Use reader v2." }],
+      })
+      expect(yield* agents.businessRouting(inline)).toMatchObject({
+        rules: [override],
+        candidates: [{ name: "portable.reader", version: "v1" }],
+      })
+      expect(yield* agents.businessRouting(missing)).toEqual({ rules: [], candidates: [] })
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
 const inventoryRole = { name: "inventory.reader", version: "v1" }
 const inventoryHost = Agent.ID.make("inventory")
 const inventoryAction = "lookup_inventory"

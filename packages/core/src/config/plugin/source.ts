@@ -83,6 +83,7 @@ export const layer = Layer.effect(
         const enabled = flags.resolve(entries)
         const extensions = [
           enabled.action_subagents.enabled && ".subagent.yaml",
+          enabled.action_subagents.enabled && ".agent.yaml",
           enabled.action_ui.enabled && ".action.yaml",
           enabled.action_ui.enabled && ".type.json",
         ].filter((extension) => extension !== false)

@@ -27,6 +27,7 @@ export type BusinessSubagentSelection = Agent.BusinessSubagentSelection
 interface BusinessRouting {
   readonly candidates: readonly Agent.BusinessSubagent[]
   readonly rules: readonly ConfigAgent.SubagentRoute[]
+  readonly variables?: Schema.JsonObject
 }
 
 export { Event } from "@opencode/schema/agent"
@@ -50,10 +51,20 @@ type Mount = {
   readonly unavailable: readonly string[]
 }
 
+type MainAgentConfig = Pick<ConfigAgent.Info, "main_agent" | "system" | "variables">
+
+type MainAgentMount = {
+  reference?: string | null
+  overrideSystem?: boolean
+  variables?: Schema.JsonObject
+}
+
 type Data = {
   agents: Map<ID, Types.DeepMutable<Info>>
   mounts: Map<ID, Readonly<Record<string, ConfigAgent.SubagentMount>>>
   routes: Map<ID, readonly ConfigAgent.SubagentRoute[]>
+  mainAgentMounts: Map<ID, MainAgentMount>
+  mainAgents: Map<string, ConfigAgent.MainAgent>
   subagents: Map<string, Adoption[]>
   actionCatalogs: ActionPublication[]
   default?: ID
@@ -67,6 +78,8 @@ export type Editor = {
   remove: (id: ID) => void
   mountSubagents: (id: ID, pins: Readonly<Record<string, ConfigAgent.SubagentMount>>) => void
   setSubagentRoutes: (id: ID, routes: readonly ConfigAgent.SubagentRoute[]) => void
+  configureMainAgent: (id: ID, config: MainAgentConfig) => void
+  addMainAgent: (definition: ConfigAgent.MainAgent) => void
   addSubagent: (publication: Adoption) => void
   addActionCatalog: (publication: ActionPublication) => void
 }
@@ -109,11 +122,19 @@ const layer = Layer.effect(
         if (fallback) return fallback
       }
     }
+    const mainAgent = (data: Data, id: ID) => {
+      const reference = data.mainAgentMounts.get(id)?.reference
+      if (reference) return data.mainAgents.get(reference)
+    }
+    const effectiveAgent = (data: Data, agent: Info): Info => {
+      const system = mainAgent(data, agent.id)?.system
+      return system === undefined || data.mainAgentMounts.get(agent.id)?.overrideSystem ? agent : { ...agent, system }
+    }
     const list = (data: Data) => {
       const agents = Array.fromIterable(data.agents.values())
       const selected = selectedDefault(data)
-      if (!selected) return agents
-      return [selected, ...agents.filter((agent) => agent.id !== selected.id)]
+      const ordered = selected ? [selected, ...agents.filter((agent) => agent.id !== selected.id)] : agents
+      return ordered.map((agent) => effectiveAgent(data, agent))
     }
     const resolveMount = (id: ID, name: string, options?: { adopt: true }) =>
       adoptionLock.withPermit(
@@ -171,7 +192,15 @@ const layer = Layer.effect(
     })
     const state: State.Interface<Data, Editor> = State.create<Data, Editor>({
       name: "agent",
-      initial: () => ({ agents: new Map(), mounts: new Map(), routes: new Map(), subagents: new Map(), actionCatalogs: [] }),
+      initial: () => ({
+        agents: new Map(),
+        mounts: new Map(),
+        routes: new Map(),
+        mainAgentMounts: new Map(),
+        mainAgents: new Map(),
+        subagents: new Map(),
+        actionCatalogs: [],
+      }),
       editor: (editor) => ({
         list: () => Array.fromIterable(editor.agents.values()),
         get: (id) => editor.agents.get(id),
@@ -188,9 +217,20 @@ const layer = Layer.effect(
           editor.agents.delete(id)
           editor.mounts.delete(id)
           editor.routes.delete(id)
+          editor.mainAgentMounts.delete(id)
         },
         mountSubagents: (id, pins) => editor.mounts.set(id, pins),
         setSubagentRoutes: (id, routes) => editor.routes.set(id, routes),
+        configureMainAgent: (id, config) => {
+          if (config.main_agent === undefined && config.system === undefined && config.variables === undefined) return
+          const previous = editor.mainAgentMounts.get(id)
+          editor.mainAgentMounts.set(id, {
+            reference: config.main_agent !== undefined ? config.main_agent : previous?.reference,
+            overrideSystem: config.system !== undefined || previous?.overrideSystem,
+            variables: config.variables === undefined ? previous?.variables : { ...previous?.variables, ...config.variables },
+          })
+        },
+        addMainAgent: (definition) => editor.mainAgents.set(definition.name, definition),
         addSubagent: (publication) => {
           const { name } = publication.definition
           const published = editor.subagents.get(name)
@@ -236,16 +276,19 @@ const layer = Layer.effect(
       transform: state.transform,
       reload: state.reload,
       get: Effect.fn("Agent.get")(function* (id) {
-        return state.get().agents.get(id)
+        const data = state.get()
+        const agent = data.agents.get(id)
+        return agent && effectiveAgent(data, agent)
       }),
       resolve: Effect.fnUntraced(function* (id) {
-        if (id !== undefined) return state.get().agents.get(ID.make(id))
-        return selectedDefault(state.get())
+        const data = state.get()
+        const agent = id === undefined ? selectedDefault(data) : data.agents.get(ID.make(id))
+        return agent && effectiveAgent(data, agent)
       }),
       select: Effect.fn("Agent.select")(function* (id) {
-        if (id !== undefined) return { id, info: state.get().agents.get(id) }
-        const info = selectedDefault(state.get())
-        return { id: info?.id ?? defaultID, info }
+        const data = state.get()
+        const agent = id === undefined ? selectedDefault(data) : data.agents.get(id)
+        return { id: id ?? agent?.id ?? defaultID, info: agent && effectiveAgent(data, agent) }
       }),
       list: Effect.fn("Agent.list")(function* () {
         return list(state.get())
@@ -295,9 +338,17 @@ const layer = Layer.effect(
       businessSubagents,
       businessRouting: Effect.fnUntraced(function* (id) {
         const data = state.get()
-        const rules = data.routes.get(id) ?? []
+        const host = data.mainAgentMounts.get(id)
+        const definition = mainAgent(data, id)
+        const inlineRules = data.routes.get(id)
+        if (host?.reference && !definition) {
+          yield* Effect.logWarning("Main Agent declaration is unavailable", { host: id, mainAgent: host.reference })
+          if (inlineRules === undefined) return { rules: [], candidates: [] }
+        }
+        const rules = inlineRules ?? definition?.subagent_routes ?? []
         if (rules.length === 0 && Object.keys(data.mounts.get(id) ?? {}).length === 0) return
-        return { rules, candidates: yield* businessSubagents(id) }
+        const variables = definition?.variables || host?.variables ? { ...definition?.variables, ...host?.variables } : undefined
+        return { rules, candidates: yield* businessSubagents(id), variables }
       }),
       businessSubagent: Effect.fn("Agent.businessSubagent")(function* (id) {
         const candidates = yield* businessSubagents(id)

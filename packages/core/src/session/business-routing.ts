@@ -67,6 +67,7 @@ const decodeAnswer = Schema.decodeUnknownOption(
 export interface Routes {
   readonly candidates: readonly Agent.BusinessSubagent[]
   readonly rules: readonly ConfigAgent.SubagentRoute[]
+  readonly variables?: Schema.JsonObject
 }
 
 export interface Step {
@@ -273,7 +274,7 @@ export const make = Effect.gen(function* () {
       return routed(completed)
     }
 
-    const metadata = input.session.metadata ?? {}
+    const metadata = { ...input.variables, ...input.session.metadata }
     const rule = input.rules.find(
       ({ when }) => Object.hasOwn(metadata, when.field) && metadata[when.field] === when.equals,
     )
