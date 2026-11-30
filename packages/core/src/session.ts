@@ -157,6 +157,7 @@ export interface Interface {
     messageID: SessionMessage.ID
     before?: SessionMessage.ID
   }) => Effect.Effect<SessionMessage.Info | undefined>
+  readonly actionResultSource: SessionStore.Interface["actionResultSource"]
   /** Experimental: {@link Interface.messages} with files stored in `blob` left as `media:` refs when the session's location enables `experimental.media_blob`. */
   readonly messagesWithRefs: (
     input: SessionStore.MessagesInput,
@@ -466,6 +467,7 @@ const layer = Layer.effect(
         return yield* store.messages(input)
       }),
       message: (input) => sessions.forSession(input.sessionID).message(input.messageID, input.before),
+      actionResultSource: store.actionResultSource,
       messagesWithRefs: Effect.fn("Session.messagesWithRefs")(function* (input) {
         const session = yield* result.get(input.sessionID)
         if (!(yield* mediaBlob(session))) return yield* store.messages(input)

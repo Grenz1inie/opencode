@@ -4,18 +4,24 @@ import { ActionOutput, Widget } from "@opencode/action-ui"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
+import { Hash } from "@opencode/util/hash"
 import { Effect, Option, Schema } from "effect"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 
 const prefix = "result_"
-const decodeID = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([SessionMessage.ID, Tool.CallID])))
+const shortReference = /^result_[0-9a-f]{16}$/
+const decodeLegacyID = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([SessionMessage.ID, Tool.CallID])))
 const decodeReference = Schema.decodeUnknownOption(ActionOutput.Reference)
 const decodePresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
 const decodeDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 
-export const referenceID = (context: Pick<Tool.Context, "messageID" | "id">) =>
-  prefix + Buffer.from(JSON.stringify([context.messageID, context.id]), "utf8").toString("base64url")
+export const referenceID = ({
+  sessionID,
+  messageID,
+  id,
+}: Pick<Tool.Context, "sessionID" | "messageID"> & { readonly id: string }) =>
+  prefix + Hash.sha256(JSON.stringify([sessionID, messageID, id])).slice(0, 16)
 
 const name = "show_action_result"
 const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
@@ -39,9 +45,11 @@ export const Plugin = {
       input: Schema.Struct({ resultId: Schema.NonEmptyString }),
       execute: Effect.fn("ActionResult.show")(function* ({ resultId }, context) {
         if (!businessRequest(context) || !resultId.startsWith(prefix)) return yield* unavailable()
-        const source = Option.getOrUndefined(decodeID(Buffer.from(resultId.slice(prefix.length), "base64url").toString("utf8")))
-        if (!source) return yield* unavailable()
-        const [messageID, callID] = source
+        const short = shortReference.test(resultId)
+        const legacy = short
+          ? undefined
+          : Option.getOrUndefined(decodeLegacyID(Buffer.from(resultId.slice(prefix.length), "base64url").toString("utf8")))
+        if (!short && !legacy) return yield* unavailable()
 
         yield* permission.assertNotDenied({ action: name, resources: ["*"], save: [], ...Permission.invocation(context) })
           .pipe(Effect.mapError((error) => new Tool.Error({ message: error.message, error })))
@@ -52,10 +60,15 @@ export const Plugin = {
           session.location.workspaceID !== ctx.location.workspaceID
         ) return yield* unavailable()
 
+        const source = short ? yield* sessions.actionResultSource(session.id, resultId) : legacy
+        if (!source) return yield* unavailable()
+        const [messageID, callID] = source
         const message = yield* sessions.message({ sessionID: context.sessionID, messageID, before: session.revert?.messageID })
         if (message?.type !== "assistant") return yield* unavailable()
         const part = message.content.find((part) => part.type === "tool" && part.id === callID)
         if (part?.type !== "tool" || part.state.status !== "completed") return yield* unavailable()
+        if (short && referenceID({ sessionID: session.id, messageID, id: part.id }) !== resultId)
+          return yield* unavailable()
         const metadata = part.state.metadata
         const reference = Option.getOrUndefined(decodeReference(metadata?.actionResult))
         const result = Option.getOrUndefined(decodePresentation(metadata?.actionOutput))
