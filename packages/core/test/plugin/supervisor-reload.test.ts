@@ -631,6 +631,238 @@ it.live("keeps the adopted YAML Action condition after reloading its source", ()
   }),
 )
 
+const loanRole = { name: "loans.reader", version: "v1" }
+const loanHost = Agent.ID.make("loans")
+const loanAction = "lookup_loan"
+const loanCall = "loan_lookup_call"
+const loanYaml = `name: lookup_loan
+description: Read a loan record.
+scope: subagent
+target: { kind: typescript, file: ./lookup.ts, export: lookup }
+inputs:
+  reference: { type: text, is_required: true }
+  visitDate: { type: date, title: Visit date, is_required: true, is_user_input: true }
+outputs:
+  caption: { type: text, is_displayable: true }
+  state: { type: text, is_displayable: true }
+`
+
+const loanHttp = Effect.fnUntraced(function* () {
+  const calls: { method: string; input: unknown; output: { caption: string; state: string } }[] = []
+  const server = yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        async fetch(request) {
+          const output = { caption: crypto.randomUUID(), state: "on loan" }
+          calls.push({ method: request.method, input: await request.json(), output })
+          return Response.json(output)
+        },
+      }),
+    ),
+    (server) => Effect.promise(() => server.stop(true)),
+  )
+  return { url: server.url.href, calls }
+})
+
+const writeLoanProject = (directory: string, url: string, calls: string) =>
+  Effect.promise(async () => {
+    await Bun.write(
+      path.join(directory, "opencode.json"),
+      JSON.stringify({
+        experimental: { action_ui: true, action_subagents: true },
+        plugins: ["./loans"],
+        agents: { [loanHost]: { subagents: { [loanRole.name]: loanRole.version } } },
+        permissions: [{ action: loanAction, resource: "*", effect: "allow" }],
+      }),
+    )
+    await Bun.write(
+      path.join(directory, "loans/reader.subagent.yaml"),
+      `name: loans.reader
+version: v1
+description: Read exhibit loans.
+instructions: Use the loan lookup.
+actions: [lookup_loan]
+`,
+    )
+    await Bun.write(path.join(directory, "loans/lookup.action.yaml"), loanYaml)
+    await Bun.write(
+      path.join(directory, "loans/lookup.ts"),
+      `import { appendFile } from "node:fs/promises"
+export async function lookup(input: { reference: string; visitDate: string }) {
+  await appendFile(${JSON.stringify(calls)}, JSON.stringify(input) + "\\n")
+  const reply = await fetch(${JSON.stringify(url)}, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  })
+  return reply.json()
+}
+export const revision = "fixture"`,
+    )
+  })
+
+const loanRequest = Effect.fnUntraced(function* (location: Location.Ref) {
+  const plugins = yield* Plugin.Service
+  const tools = yield* Tool.Service
+  const sessions = yield* Session.Service
+  yield* plugins.awaitActivation
+  const { id: sessionID } = yield* sessions.create({ location, agent: loanHost })
+  const messageID = SessionMessage.ID.create()
+  const snapshot = yield* tools.snapshot(undefined, {
+    actions: new Set([loanAction]),
+    context: { sessionID, agent: loanHost, subagent: loanRole },
+  })
+  return {
+    sessionID,
+    messageID,
+    toolNames: snapshot.definitions.map(({ name }) => name),
+    invoke: (input: Schema.JsonObject) =>
+      snapshot.execute({
+        sessionID,
+        agent: loanHost,
+        messageID,
+        call: { type: "tool-call", id: loanCall, name: loanAction, input },
+      }),
+  }
+})
+
+it.live("fills only the missing date before invoking an async YAML Action target", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "project")) })
+    const ledger = path.join(directory.path, "target-calls.jsonl")
+    const http = yield* loanHttp()
+    yield* writeLoanProject(location.directory, http.url, ledger)
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const forms = yield* Form.Service
+      const request = yield* loanRequest(location)
+      expect(request.toolNames).toContain(loanAction)
+      const fiber = yield* request.invoke({ reference: "EX-17" }).pipe(Effect.forkScoped({ startImmediately: true }))
+      const [form] = yield* eventually(forms.list({ sessionID: request.sessionID }), (pending) => pending.length > 0)
+      if (!form) throw new Error("Expected a date form")
+      expect(form.sessionID).toBe(request.sessionID)
+      expect(form.metadata).toMatchObject({
+        action: loanAction,
+        agent: loanHost,
+        subagent: loanRole,
+        tool: { id: loanCall, messageID: request.messageID },
+      })
+      expect(form.fields).toMatchObject([{ key: "visitDate", title: "Visit date", format: "date", required: true }])
+      expect(form.fields).toHaveLength(1)
+      expect((yield* forms.reply({ id: form.id, answer: { visitDate: "2027-02-29" } }).pipe(Effect.flip))._tag).toBe(
+        "Form.InvalidAnswerError",
+      )
+      expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
+      expect(http.calls).toEqual([])
+
+      const visitDate = "2027-03-12"
+      const answer = { id: form.id, answer: { visitDate } }
+      yield* forms.reply(answer)
+      const result = yield* Fiber.join(fiber)
+      expect((yield* forms.reply(answer).pipe(Effect.flip))._tag).toBe("Form.AlreadySettledError")
+      const input = { reference: "EX-17", visitDate }
+      expect(yield* Effect.promise(() => fs.readFile(ledger, "utf8"))).toBe(JSON.stringify(input) + "\n")
+      expect(http.calls).toEqual([{ method: "POST", input, output: { caption: expect.any(String), state: "on loan" } }])
+      expect(result.output).toEqual(http.calls[0]?.output)
+      expect(result.metadata?.actionOutput).toMatchObject({ outputs: http.calls[0]?.output })
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("keeps YAML TypeScript targets idle on cancellation or revocation", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "project")) })
+    const ledger = path.join(directory.path, "target-calls.jsonl")
+    const http = yield* loanHttp()
+    yield* writeLoanProject(location.directory, http.url, ledger)
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const forms = yield* Form.Service
+      const sessions = yield* Session.Service
+      for (const decision of ["cancel", "revoke"]) {
+        const request = yield* loanRequest(location)
+        const fiber = yield* request.invoke({ reference: "EX-17" }).pipe(Effect.forkScoped({ startImmediately: true }))
+        const [form] = yield* eventually(forms.list({ sessionID: request.sessionID }), (pending) => pending.length > 0)
+        if (!form) throw new Error("Expected a date form")
+        if (decision === "cancel") yield* forms.cancel(form.id)
+        else {
+          yield* sessions.setPermissions({
+            sessionID: request.sessionID,
+            permissions: [{ action: loanAction, resource: "*", effect: "deny" }],
+          })
+          yield* forms.reply({ id: form.id, answer: { visitDate: "2027-03-12" } })
+        }
+        expect(Exit.isFailure(yield* Fiber.await(fiber))).toBe(true)
+        expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
+        expect(http.calls).toEqual([])
+      }
+
+      const complete = yield* loanRequest(location)
+      const input = { reference: "EX-22", visitDate: "2027-03-13" }
+      const result = yield* complete.invoke(input)
+      expect(yield* forms.list({ sessionID: complete.sessionID })).toEqual([])
+      expect(yield* Effect.promise(() => fs.readFile(ledger, "utf8"))).toBe(JSON.stringify(input) + "\n")
+      expect(http.calls).toEqual([{ method: "POST", input, output: { caption: expect.any(String), state: "on loan" } }])
+      expect(result.output).toEqual(http.calls[0]?.output)
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("skips invalid YAML TypeScript target references", () => {
+  const warnings: unknown[] = []
+  const logger = Logger.map(Logger.formatStructured, (entry) => {
+    if (Array.isArray(entry.message) && entry.message[0] === "failed to load business Action")
+      warnings.push(entry.message[1])
+  })
+  return Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const ledger = path.join(directory.path, "target-calls.jsonl")
+    const evaluated = path.join(directory.path, "external-evaluated")
+    const http = yield* loanHttp()
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.promise(() =>
+      Bun.write(
+        path.join(directory.path, "external.ts"),
+        `await Bun.write(${JSON.stringify(evaluated)}, "evaluated")
+export async function lookup() { return {} }`,
+      ),
+    )
+    for (const [name, target, diagnostic] of [
+      ["outside", "file: ../../external.ts, export: lookup", "target.file"],
+      ["missing", "file: ./missing.ts, export: lookup", "missing.ts#lookup"],
+      ["unknown", "file: ./lookup.ts, export: absent", "target.export"],
+      ["not-callable", "file: ./lookup.ts, export: revision", "target.export"],
+    ]) {
+      const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, name)) })
+      yield* writeLoanProject(location.directory, http.url, ledger)
+      const file = path.join(location.directory, "loans/lookup.action.yaml")
+      yield* Effect.promise(() => Bun.write(file, loanYaml.replace("file: ./lookup.ts, export: lookup", target)))
+      yield* Effect.gen(function* () {
+        const request = yield* loanRequest(location)
+        expect(request.toolNames).not.toContain(loanAction)
+        expect(
+          Exit.isFailure(yield* request.invoke({ reference: "EX-17", visitDate: "2027-03-12" }).pipe(Effect.exit)),
+        ).toBe(true)
+      }).pipe(Effect.provide(locations.get(location)))
+      expect(warnings).toContainEqual({
+        target: path.join(location.directory, "loans"),
+        error: expect.stringContaining(`Action "${loanAction}" at target`),
+      })
+      expect(warnings).toContainEqual({
+        target: path.join(location.directory, "loans"),
+        error: expect.stringContaining(diagnostic),
+      })
+    }
+    expect(yield* Effect.promise(() => Bun.file(evaluated).exists())).toBe(false)
+    expect(yield* Effect.promise(() => Bun.file(ledger).exists())).toBe(false)
+    expect(http.calls).toEqual([])
+  }).pipe(Effect.provide(Logger.layer([logger])))
+})
+
 describe("PluginSupervisor reload", () => {
   ;(
     [
