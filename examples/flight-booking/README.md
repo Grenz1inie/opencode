@@ -32,6 +32,27 @@ $project
 
 [模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板的数据模型。模板声明 v1.0 Basic Catalog，用 `/reference` 等数据路径显示本次预订的结果。确认完成后，回执会替换原报价卡。
 
+## 只读回执预览
+
+在示例目录安装依赖并启动预览。页面用 A2UI SDK 加载原回执模板和脱敏样例数据。[回执模板](./extension/uiWidgets/flightReceipt/flightReceipt.json) · [脱敏数据](./receipt-preview/receipt.json)
+
+```sh
+cd examples/flight-booking
+bun install --frozen-lockfile --ignore-scripts
+bun run receipt-preview/serve.ts
+```
+
+在浏览器打开本地预览地址。[A2UI 回执预览](http://127.0.0.1:4370/)
+
+预览保持运行时，在 `packages/app` 运行原生聊天的回执回归。把 `e2e/test-results` 中生成的 `opencode-receipt.json` 路径传给第二条命令。
+
+```sh
+bun run test:e2e:built regression/flight-action.spec.ts --project chromium -g 'replays the published A2UI receipt'
+bun run e2e/utils/check-receipt-preview.ts http://127.0.0.1:4370/ path/to/opencode-receipt.json e2e/test-results/receipt-preview
+```
+
+两端从实际挂载的 Surface 读取模板、Catalog 和数据，并逐项核对卡片文字。检查结果含哈希、请求计数和截图。
+
 ## 测试
 
 从仓库内的示例目录运行。测试读取生产 YAML 和 Widget 加载器，通过标准 MCP 客户端启动本地服务，检查两行按钮绑定、回执、重复预订、无效报价、日期和失败重试。
