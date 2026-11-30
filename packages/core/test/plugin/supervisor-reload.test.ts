@@ -594,6 +594,43 @@ confirmation: { title: Confirm lookup, message: Confirm inventory lookup. }
   }),
 )
 
+it.live("keeps the adopted YAML Action condition after reloading its source", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const mcp = yield* inventoryServer("warehouse-a")
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const initial = inventoryYaml + "available: { field: release, equals: true }\n"
+    yield* writeInventoryProject(directory.path, mcp.url, initial)
+    const watcher = yield* Watcher.Test
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const tools = yield* Tool.Service
+      const first = yield* inventoryRequest(location, { release: true })
+      expect(first.toolNames).toContain(inventoryAction)
+      const file = path.join(directory.path, "inventory/lookup.action.yaml")
+      const description = "Read updated inventory."
+      yield* Effect.promise(() =>
+        Bun.write(
+          file,
+          initial.replace("Read the specified inventory.", description).replace("equals: true", "equals: false"),
+        ),
+      )
+      yield* watcher.emit({ path: file, type: "update" })
+      yield* eventually(tools.list(), (tools) =>
+        tools.some((tool) => tool.name === inventoryAction && tool.description === description),
+      )
+      const allowed = yield* inventoryRequest(location, { release: true })
+      const denied = yield* inventoryRequest(location, { release: false })
+      expect(allowed.toolNames).toContain(inventoryAction)
+      expect(denied.toolNames).not.toContain(inventoryAction)
+      expect(Exit.isFailure(yield* denied.invoke(inventoryInput).pipe(Effect.exit))).toBe(true)
+      expect(mcp.calls).toEqual([])
+      yield* allowed.invoke(inventoryInput)
+      expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
 describe("PluginSupervisor reload", () => {
   ;(
     [

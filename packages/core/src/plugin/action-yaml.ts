@@ -1,8 +1,8 @@
 export * as ActionYaml from "./action-yaml.js"
 
-import { McpTarget, type ActionContext, type Catalog, type StandardInputType } from "@opencode/plugin/action"
+import { McpTarget, type Catalog, type StandardInputType } from "@opencode/plugin/action"
 import { ConfigAgent } from "@opencode/schema/config/agent"
-import { Effect, Option, Result, Schema } from "effect"
+import { Option, Result, Schema } from "effect"
 import { ActionInput } from "../tool/action-input.js"
 
 const types = {
@@ -60,14 +60,7 @@ export function catalog(declarations: readonly (typeof Declaration.Type)[]): Cat
       target: JSON.stringify([definition.name, target]),
       inputs: standardFields(inputs),
       outputs: standardFields(outputs),
-      ...(available && {
-        available: ({ sessionMetadata }: ActionContext) =>
-          Effect.succeed(
-            sessionMetadata !== undefined &&
-              Object.hasOwn(sessionMetadata, available.field) &&
-              sessionMetadata[available.field] === available.equals,
-          ),
-      }),
+      ...(available && { availableWhen: available }),
     },
   }))
   return {

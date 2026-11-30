@@ -117,9 +117,18 @@ const compile = Effect.fnUntraced(function* (
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
   if (!target) return yield* new Tool.Error({ message: `Unknown or invalid target "${definition.target}" at target` })
-  const available = definition.available
-  if (available !== undefined && typeof available !== "function")
+  const callback = definition.available
+  if (callback !== undefined && typeof callback !== "function")
     return yield* new Tool.Error({ message: `Invalid availability condition for "${definition.name}" at available` })
+  const when = definition.availableWhen
+  const available = when === undefined
+    ? callback
+    : (context: Tool.RequestContext) => {
+        const metadata = context.sessionMetadata
+        if (!metadata || !Object.hasOwn(metadata, when.field) || metadata[when.field] !== when.equals)
+          return Effect.succeed(false)
+        return callback?.(context) ?? Effect.succeed(true)
+      }
   const confirmation = definition.confirmation === undefined
     ? undefined
     : yield* Schema.decodeUnknownEffect(Confirmation)(definition.confirmation).pipe(
