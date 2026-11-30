@@ -1,15 +1,13 @@
 {
-  "type": "lightning__agentforceWidget",
-  "contentBody": {
-    "widgetBody": {
-      "definition": "tile/widget",
-      "children": [
-          {"definition": "tile/text", "attributes": {"text": "模拟预订成功", "variant": "h2"}},
-          {"definition": "tile/text", "attributes": {"text": "{!$attrs.route}"}},
-          {"definition": "tile/text", "attributes": {"text": "{!$attrs.date} · {!$attrs.flight} · {!$attrs.times}"}},
-          {"definition": "tile/text", "attributes": {"text": "票价 ¥{!$attrs.fare}"}},
-          {"definition": "tile/text", "attributes": {"text": "预订号 {!$attrs.reference}"}}
-      ]
-    }
-  }
+  "format": "a2ui",
+  "version": "1.0",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "body": [
+    {"id": "root", "component": "Column", "children": ["title", "route", "itinerary", "fare", "reference"]},
+    {"id": "title", "component": "Text", "variant": "h2", "text": "模拟预订成功"},
+    {"id": "route", "component": "Text", "text": {"@path": "/route"}},
+    {"id": "itinerary", "component": "Text", "text": {"@call": "formatString", "args": {"value": "${/date} · ${/flight} · ${/times}"}}},
+    {"id": "fare", "component": "Text", "text": {"@call": "formatString", "args": {"value": "票价 ¥${/fare}"}}},
+    {"id": "reference", "component": "Text", "text": {"@call": "formatString", "args": {"value": "预订号 ${/reference}"}}}
+  ]
 }

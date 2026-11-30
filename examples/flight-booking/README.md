@@ -30,7 +30,7 @@ $project
 
 [宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v1](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、卡片、改期和重试。[报价卡](./extension/uiWidgets/flightOffers/flightOffers.json)的每个按钮通过 `action/followup` 传递操作名。服务端从已保存的输出读取 `offers.first.offerId` 或 `offers.second.offerId`，交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。该 Action 使用 `invocation: widget` 和原生确认框。
 
-[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。[回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)展示所选航班的预订结果。
+[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板的数据模型。模板声明 v1.0 Basic Catalog，用 `/reference` 等数据路径显示本次预订的结果。OpenCode 在同一个会话中渲染 HXL 报价和 A2UI 回执。
 
 ## 测试
 

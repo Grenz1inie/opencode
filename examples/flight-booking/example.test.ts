@@ -55,7 +55,7 @@ test("the host mounts both actions and requires confirmation for widget bookings
   }
 })
 
-async function render(action: NonNullable<typeof search>, outputs: Schema.JsonObject) {
+async function bindCard(action: NonNullable<typeof search>, outputs: Schema.JsonObject) {
   const renderer = catalog.renderers?.[action.renderer!]
   if (!renderer?.output) throw new Error("Missing card renderer")
   Schema.decodeUnknownSync(catalog.types[renderer.type]!)(outputs[renderer.output])
@@ -64,13 +64,15 @@ async function render(action: NonNullable<typeof search>, outputs: Schema.JsonOb
   const attrs = Schema.decodeUnknownSync(Schema.JsonObject)(Object.fromEntries(Object.entries(renderer.bindings ?? {})
     .map(([key, field]) => [key, Widget.bind("{!$attrs." + field + "}", { $attrs: outputs })])))
   expect(asset.invalidAttribute(attrs)).toBeUndefined()
-  return Widget.render(renderer.widget, asset.resource.body, attrs)
+  return { widget: renderer.widget, resource: asset.resource, attrs }
 }
 
 test("each offer button binds its own saved quote and yields the displayed itinerary and price", async () => {
   const result = await client.callTool({ name: "search", arguments: input })
   const outputs = Schema.decodeUnknownSync(Schema.JsonObject)(result.structuredContent)
-  const tree = await render(search, outputs)
+  const offers = await bindCard(search, outputs)
+  if (offers.resource.format === "a2ui") throw new Error("Expected the existing HXL offer card")
+  const tree = Widget.render(offers.widget, offers.resource.body, offers.attrs)
   const rows = tree.children.filter((node) => node.renderer === "row")
   expect(rows).toHaveLength(2)
   const references = new Set<string>()
@@ -89,8 +91,14 @@ test("each offer button binds its own saved quote and yields the displayed itine
     expect(button?.attributes.label).toContain(expected.flight)
     const reference = Schema.decodeUnknownSync(Schema.String)(Widget.bind("{!$attrs.receipt.reference}", { $attrs: receipt }))
     references.add(reference)
-    const card = await render(book, receipt)
-    expect(card.children.map((node) => node.text)).toContain("预订号 " + reference)
+    const card = await bindCard(book, receipt)
+    expect(card.widget).toBe("flightReceipt")
+    expect(card.resource).toMatchObject({
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    })
+    expect(card.attrs).toEqual({ ...expected, date: input.date, route: "上海 → 成都", reference })
     expect((await client.callTool({ name: "book", arguments: args })).structuredContent).toEqual(receipt)
   }
   expect(references.size).toBe(2)
