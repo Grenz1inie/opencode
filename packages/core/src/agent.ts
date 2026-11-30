@@ -131,12 +131,11 @@ const layer = Layer.effect(
           const saved = adoptions.get(key)
           const published = data.subagents.get(name) ?? []
           const eligible = saved ? published.filter((entry) => entry.provider === saved.provider) : published
-          if (eligible.length === 0) return { version }
 
           // A later version keeps the publisher eligible without changing an adopted definition.
           const publishedVersion = eligible.find((entry) => entry.definition.version === version)
-          const source = saved?.definition.version === version ? saved : publishedVersion
-          if (!source) return { version }
+          const source = eligible.length > 0 && saved?.definition.version === version ? saved : publishedVersion
+          if (!source) return { version, provider: saved?.provider }
           const definition = typeof mount === "string" ? source.definition : { ...source.definition, ...mount }
           const existing = source.actions ?? {}
           const unavailable = publishedVersion ? [] : source.definition.actions.filter((name) => !Object.hasOwn(existing, name))
@@ -213,8 +212,13 @@ const layer = Layer.effect(
       for (const name of Object.keys(data.mounts.get(id) ?? {})) {
         const mount = yield* resolveMount(id, name)
         if (!mount) continue
-        if (mount.definition) candidates.push(mount)
-        else yield* Effect.logWarning("Unknown business subagent", { host: id, name, version: mount.version })
+        if (mount.definition) {
+          candidates.push(mount)
+          continue
+        }
+        const published = data.subagents.get(name) ?? Array.fromIterable(data.subagents.values()).flat()
+        const providers = mount.provider ? [mount.provider] : [...new Set(published.map((entry) => entry.provider))]
+        yield* Effect.logWarning("Unknown business subagent", { host: id, name, version: mount.version, providers })
       }
       return candidates
     })

@@ -1,7 +1,7 @@
 import { describe, expect, setDefaultTimeout } from "bun:test"
 import fs from "fs/promises"
 import path from "path"
-import { Deferred, Duration, Effect, Fiber, Layer, LayerMap, Schedule } from "effect"
+import { Deferred, Duration, Effect, Fiber, Layer, LayerMap, Logger, Schedule } from "effect"
 import { TestClock } from "effect/testing"
 import { define } from "@opencode/plugin/effect/plugin"
 import { Event } from "@opencode/schema/config"
@@ -88,11 +88,10 @@ const instances = Layer.effect(
 ).pipe(Layer.provide(Watcher.testLayer))
 
 const it = testEffect(
-  AppNodeBuilder.build(LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, Session.node]), [
-    Global.node.replace(tempGlobalLayer),
-    offlineModels,
-    LocationServiceMap.node.replace(instances),
-  ]).pipe(Layer.provideMerge(Watcher.testLayer)),
+  AppNodeBuilder.build(
+    LayerNode.group([Database.node, Bus.node, SdkPlugins.node, LocationServiceMap.node, Session.node]),
+    [Global.node.replace(tempGlobalLayer), offlineModels, LocationServiceMap.node.replace(instances)],
+  ).pipe(Layer.provideMerge(Watcher.testLayer)),
 )
 
 const greeter = (command: string) => `export default {
@@ -119,6 +118,17 @@ const failed = (plugins: Plugin.Interface) =>
     Effect.retry({ times: 200, schedule: Schedule.spaced("25 millis") }),
   )
 
+const calibration = { name: "calibration.inspector", version: "v1" }
+const calibrationYaml = `name: calibration.inspector
+version: v1
+description: Inspect instrument calibration.
+instructions: |-
+  Use the calibration Action.
+  Report its marker.
+actions:
+  - inspect_calibration
+`
+
 it.live("mounts a YAML business subagent and runs an installed Action", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()
@@ -126,7 +136,6 @@ it.live("mounts a YAML business subagent and runs an installed Action", () =>
     const provider = path.join(directory.path, "instrument-provider")
     const calls = path.join(directory.path, "calls.jsonl")
     const host = Agent.ID.make("inspections")
-    const selection = { name: "calibration.inspector", version: "v1" }
     yield* Effect.promise(async () => {
       await Bun.write(
         path.join(provider, "index.ts"),
@@ -160,25 +169,14 @@ export default {
         JSON.stringify({
           experimental: { action_ui: true, action_subagents: true },
           plugins: [provider, "./calibration"],
-          agents: { [host]: { subagents: { [selection.name]: selection.version } } },
+          agents: { [host]: { subagents: { [calibration.name]: calibration.version } } },
           permissions: [
             { action: "*", resource: "*", effect: "deny" },
             { action: "inspect_calibration", resource: "*", effect: "allow" },
           ],
         }),
       )
-      await Bun.write(
-        path.join(location.directory, "calibration/inspector.subagent.yaml"),
-        `name: calibration.inspector
-version: v1
-description: Inspect instrument calibration.
-instructions: |-
-  Use the calibration Action.
-  Report its marker.
-actions:
-  - inspect_calibration
-`,
-      )
+      await Bun.write(path.join(location.directory, "calibration/inspector.subagent.yaml"), calibrationYaml)
     })
     const locations = yield* LocationServiceMap.Service
     yield* Effect.gen(function* () {
@@ -189,7 +187,7 @@ actions:
       yield* plugins.awaitActivation
       expect(yield* agents.businessSubagents(host)).toEqual([
         {
-          ...selection,
+          ...calibration,
           description: "Inspect instrument calibration.",
           instructions: "Use the calibration Action.\nReport its marker.",
           actions: ["inspect_calibration"],
@@ -198,20 +196,128 @@ actions:
       const session = yield* sessions.create({ location, agent: host })
       const snapshot = yield* tools.snapshot(undefined, {
         actions: new Set(["inspect_calibration"]),
-        context: { sessionID: session.id, agent: host, subagent: selection },
+        context: { sessionID: session.id, agent: host, subagent: calibration },
       })
       expect(snapshot.definitions.map((tool) => tool.name)).toContain("inspect_calibration")
       const result = yield* snapshot.execute({
         sessionID: session.id,
         agent: host,
         messageID: SessionMessage.ID.create(),
-        call: { type: "tool-call", id: "calibration_call", name: "inspect_calibration", input: { instrument: "CAL-69" } },
+        call: {
+          type: "tool-call",
+          id: "calibration_call",
+          name: "inspect_calibration",
+          input: { instrument: "CAL-69" },
+        },
       })
       expect(result.output).toEqual({ marker: "CALIBRATION-OK" })
       expect(yield* Effect.promise(() => Bun.file(calls).text())).toBe('{"instrument":"CAL-69"}\n')
     }).pipe(Effect.provide(locations.get(location)))
   }),
 )
+
+it.live("isolates YAML subagents and keeps one pinned registration through reload and disable", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "enabled")) })
+    const other = Location.Ref.make({ directory: AbsolutePath.make(path.join(directory.path, "other")) })
+    const file = path.join(location.directory, "opencode.json")
+    const role = path.join(location.directory, ".opencode/plugins/calibration/inspector.subagent.yaml")
+    const host = Agent.ID.make("inspections")
+    const preview = Agent.ID.make("preview")
+    const config = (plugins: string[], version?: string) =>
+      JSON.stringify({
+        experimental: { action_subagents: true },
+        plugins,
+        agents: {
+          [host]: { subagents: version === undefined ? {} : { [calibration.name]: version } },
+          [preview]: { subagents: { [calibration.name]: "v2" } },
+        },
+      })
+    yield* Effect.promise(async () => {
+      await Bun.write(role, calibrationYaml)
+      await Bun.write(file, config([], "v1"))
+      await Bun.write(path.join(other.directory, "opencode.json"), config([], "v1"))
+    })
+    const watcher = yield* Watcher.Test
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const agent = yield* Agent.Service
+      const plugins = yield* Plugin.Service
+      const enable = ["./.opencode/plugins/calibration"]
+      const update = (file: string, content: string) =>
+        Effect.promise(() => Bun.write(file, content)).pipe(
+          Effect.andThen(watcher.emit({ type: "update", path: file })),
+        )
+      const expectVersion = (version?: string, agentID = host) =>
+        agent.businessSubagents(agentID).pipe(
+          Effect.filterOrFail(
+            (roles) =>
+              version === undefined ? roles.length === 0 : roles.length === 1 && roles[0].version === version,
+            (roles) => new Error(`Expected ${version ?? "no role"}, got ${JSON.stringify(roles)}`),
+          ),
+          Effect.retry(Schedule.spaced("25 millis")),
+          Effect.timeout("5 seconds"),
+        )
+      yield* plugins.awaitActivation
+      expect(yield* agent.businessSubagents(host)).toEqual([])
+      yield* update(file, config(enable, "v1"))
+      yield* expectVersion("v1")
+      yield* Plugin.Service.use((registry) => registry.awaitActivation).pipe(Effect.provide(locations.get(other)))
+      expect(
+        yield* Agent.Service.use((agent) => agent.businessSubagents(host)).pipe(Effect.provide(locations.get(other))),
+      ).toEqual([])
+      yield* expectVersion(undefined, preview)
+      yield* update(role, calibrationYaml.replace("version: v1", "version: v2"))
+      yield* expectVersion("v2", preview)
+      yield* expectVersion("v1")
+      yield* update(file, config(enable, "v2"))
+      yield* expectVersion("v2")
+      yield* update(file, config(enable))
+      yield* expectVersion()
+      yield* update(file, config(enable, "v2"))
+      yield* expectVersion("v2")
+      yield* update(file, config([], "v2"))
+      yield* expectVersion()
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("identifies a YAML package and the invalid name or version in a host pin", () => {
+  const warnings: unknown[] = []
+  const logger = Logger.map(Logger.formatStructured, (entry) => {
+    if (Array.isArray(entry.message) && entry.message[0] === "Unknown business subagent")
+      warnings.push(entry.message[1])
+  })
+  return Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const folder = path.join(directory.path, "calibration")
+    const host = Agent.ID.make("inspections")
+    yield* Effect.promise(async () => {
+      await Bun.write(path.join(folder, "inspector.subagent.yaml"), calibrationYaml)
+      await Bun.write(
+        path.join(directory.path, "opencode.json"),
+        JSON.stringify({
+          experimental: { action_subagents: true },
+          plugins: ["./calibration"],
+          agents: { [host]: { subagents: { "calibration.typo": "v1", [calibration.name]: "v9" } } },
+        }),
+      )
+    })
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const plugins = yield* Plugin.Service
+      const agents = yield* Agent.Service
+      yield* plugins.awaitActivation
+      expect(yield* agents.businessSubagents(host)).toEqual([])
+      expect(warnings).toEqual([
+        { host, name: "calibration.typo", version: "v1", providers: [`business:${folder}`] },
+        { host, name: calibration.name, version: "v9", providers: [`business:${folder}`] },
+      ])
+    }).pipe(Effect.provide(locations.get(location)))
+  }).pipe(Effect.provide(Logger.layer([logger])))
+})
 
 describe("PluginSupervisor reload", () => {
   ;(
