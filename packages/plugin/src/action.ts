@@ -58,8 +58,8 @@ export interface Definition {
   readonly target: string
   /** Restrict this Action to a mounted business subagent that declares it. */
   readonly scope?: "subagent"
-  /** Keep this Action available to a host entry rule and out of the model's tools. */
-  readonly invocation?: "rule"
+  /** Restrict execution to a host entry rule or a confirmed Widget follow-up on a saved result. */
+  readonly invocation?: "rule" | "widget"
   readonly widget?: string
   /** Selects a registered renderer for a displayable output type and takes precedence over the direct Widget. */
   readonly renderer?: string

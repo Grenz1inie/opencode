@@ -1,7 +1,7 @@
 export * as ActionFollowupRuntime from "./action-followup.js"
 
 import { ActionOutput } from "@opencode/action-ui"
-import type { FollowupCondition } from "@opencode/plugin/action"
+import type { ActionContext, FollowupCondition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { SessionID } from "@opencode/schema/session-id"
@@ -13,6 +13,7 @@ import { KV } from "../kv.js"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 import { Tool } from "../tool.js"
+import { normalizedName } from "./runtime.js"
 
 const Saved = Schema.Struct({
   ...ActionFollowup.Snapshot.fields,
@@ -29,6 +30,8 @@ const readSessionID = Schema.decodeUnknownOption(SessionID)
 const readMessageID = Schema.decodeUnknownOption(SessionMessage.ID)
 
 type Registration = {
+  readonly owner: string
+  readonly authorize: (request: ActionContext, tool: Tool.Info) => Effect.Effect<void, Tool.Error>
   readonly source: string
   readonly permissions: readonly string[]
   readonly operations: Readonly<Record<string, ActionFollowup.Operation>>
@@ -37,6 +40,7 @@ type Registration = {
 }
 type Attempt = {
   readonly card: ActionFollowup.Card
+  readonly previous: Schema.Json
   readonly operation: ActionFollowup.Operation
   readonly input: Schema.JsonObject
   readonly check: Effect.Effect<void, Tool.Error>
@@ -53,11 +57,37 @@ function key(card: ActionFollowup.Card) {
 }
 
 function semantics(operation: ActionFollowup.Operation) {
+  if (operation.kind === "invoke") return JSON.stringify([
+    "invoke", operation.action, Object.keys(operation.inputs).sort().map((name) => [name, operation.inputs[name]]),
+  ])
   return operation.kind === "edit" ? "edit:" + operation.field : "retry"
 }
 
 function operationAllowed(saved: Saved, id: string, operation: ActionFollowup.Operation) {
-  return saved.operations[id] === semantics(operation) && saved.status === (operation.kind === "edit" ? "completed" : "failed")
+  return saved.operations[id] === semantics(operation) && saved.status === (operation.kind === "retry" ? "failed" : "completed")
+}
+
+const readPresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
+
+function selectedInput(saved: Saved, operation: Extract<ActionFollowup.Operation, { kind: "invoke" }>) {
+  const presentation = Option.getOrUndefined(readPresentation(saved.output))
+  if (!presentation || saved.diagnostic) return
+  const inputs: [string, Schema.Json][] = []
+  for (const [name, path] of Object.entries(operation.inputs)) {
+    let value: Schema.Json | undefined = presentation.outputs
+    for (const key of path.split(".")) {
+      if (!key || !value || typeof value !== "object" || !Object.hasOwn(value, key)) return
+      if (Array.isArray(value)) {
+        if (!/^(0|[1-9]\d*)$/.test(key)) return
+        value = value[Number(key)]
+      } else {
+        value = (value as Schema.JsonObject)[key]
+      }
+    }
+    if (value === undefined) return
+    inputs.push([name, value])
+  }
+  return Object.fromEntries(inputs)
 }
 
 function visible(saved: Saved, operations: ActionFollowup.Result["operations"]): ActionFollowup.Result {
@@ -79,7 +109,8 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
   input: Schema.JsonObject,
   execute: Effect.Effect<ActionResult, Tool.Error>,
 ) {
-  const card = attempt(context)?.card ?? {
+  const followup = attempt(context)
+  const card = followup?.card ?? {
     sessionID: context.sessionID,
     messageID: context.messageID,
     callID: context.id,
@@ -96,7 +127,11 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
       // Claim this version before entering the target. A retried delivery cannot reuse the previous version.
-      yield* storage.set(address, { ...revision, status: "running" })
+      const running = { ...revision, status: "running" }
+      if (followup) {
+        if (!(yield* storage.replace(address, followup.previous, running)))
+          return yield* new Tool.Error({ message: "This Action result has changed.", metadata: { actionFollowupReason: "conflict" } })
+      } else yield* storage.set(address, running)
       const result = yield* restore(execute.pipe(Effect.result)).pipe(
         Effect.onError(() => storage.set(address, { ...revision, status: "unconfirmed" })),
       )
@@ -160,11 +195,14 @@ export const Plugin = {
 
       if (part?.type !== "tool" || (part.state.status !== "completed" && part.state.status !== "error")) return
 
-      const saved = yield* load(card)
-      if (!saved) return
+      const previous = yield* storage.get(key(card))
+      const saved = Option.getOrUndefined(readSaved(previous))
+      if (previous === undefined || !saved) return
 
       return {
         saved,
+        previous,
+        currentAgent: session.agent ?? message.agent,
         name: part.name,
         messageID,
         request: {
@@ -212,10 +250,30 @@ export const Plugin = {
           })))
     }
     const rejection = (failure: Tool.Error) => {
+      if (failure.metadata?.actionFollowupReason === "conflict") return "Conflict"
       if (failure.error instanceof Permission.BlockedError || failure.error instanceof Permission.CorrectedError)
         return "PermissionDenied"
       return failure.metadata?.actionFollowupReason === "condition" ? "ConditionFailed" : "Rejected"
     }
+
+    const dispatch = Effect.fn("ActionFollowup.dispatch")(function* (source: Source, card: ActionFollowup.Card, operation: ActionFollowup.Operation) {
+      const originalInput = yield* source.installed.encode(source.saved.input)
+      if (operation.kind !== "invoke") return { tool: source.tool, input: originalInput }
+      yield* source.installed.authorize(source.request, source.tool)
+      const input = selectedInput(source.saved, operation)
+      const unavailable = () => new Tool.Error({ message: "This saved selection has no available Widget Action." })
+      if (!input || source.currentAgent !== source.request.agent) return yield* unavailable()
+      const tool = yield* tools.findAction(normalizedName({ name: operation.action }), source.request)
+      const installed = tool && registrations.get(tool.execute)
+      if (!tool || !installed || tool.name !== operation.action || tool.options?.actionInvocation !== "widget" ||
+        installed.owner !== source.installed.owner) return yield* unavailable()
+      const bindings = source.request.subagent?.bindings ?? {}
+      if (Object.keys(input).some((key) => !tool.options?.actionInputs?.includes(key) || Object.hasOwn(bindings, key)))
+        return yield* unavailable()
+      yield* installed.authorize(source.request, tool)
+      yield* assertAccess({ ...source, tool, installed }, card)
+      return { tool, input }
+    })
 
     const eligible = (check: Effect.Effect<boolean, Tool.Error>) =>
       check.pipe(Effect.orElseSucceed(() => false), Effect.catchDefect(() => Effect.succeed(false)))
@@ -228,13 +286,13 @@ export const Plugin = {
       )
       if (!candidates.length) return []
       const available = Effect.suspend(() => source.tool.available?.(source.request) ?? Effect.succeed(true))
-      const allowed = assertAccess(source, card).pipe(
-        Effect.andThen(available),
-        Effect.flatMap((allowed) => allowed ? source.installed.encode(source.saved.input).pipe(Effect.as(true)) : Effect.succeed(false)),
-      )
+      const allowed = assertAccess(source, card).pipe(Effect.andThen(available))
       if (!(yield* eligible(allowed))) return []
 
-      const operations = yield* Effect.filter(candidates, ([id]) => eligible(assertCondition(source, id).pipe(Effect.as(true))))
+      const operations = yield* Effect.filter(candidates, ([id, operation]) => eligible(assertCondition(source, id).pipe(
+        Effect.andThen(dispatch(source, card, operation)),
+        Effect.as(true),
+      )))
       return operations.map(([id, { label }]) => ({ id, label }))
     })
     const readResult = Effect.fn("ActionFollowup.readResult")(function* (card: ActionFollowup.Card, original: CardSource) {
@@ -281,11 +339,11 @@ export const Plugin = {
             Effect.gen(function* () {
               if (!claimed) return yield* Effect.fail(call.error("Conflict", "An operation on this Action result is already running.", null))
 
-              const source = yield* resolve(yield* readCard(card))
-
-              if (!source) return yield* Effect.fail(call.error("Unavailable", "Action result is unavailable in this session.", null))
-              if (source.saved.revision !== revision)
+              const original = yield* readCard(card)
+              if (original && original.saved.revision !== revision)
                 return yield* Effect.fail(call.error("Conflict", "This Action result has a newer revision.", null))
+              const source = yield* resolve(original)
+              if (!source) return yield* Effect.fail(call.error("Unavailable", "Action result is unavailable in this session.", null))
 
               const operation = Object.hasOwn(source.installed.operations, id) ? source.installed.operations[id] : undefined
 
@@ -295,7 +353,7 @@ export const Plugin = {
               const toRejection = (failure: Tool.Error) => call.error(rejection(failure), failure.message, null)
               yield* assertAccess(source, card).pipe(Effect.mapError(toRejection))
               yield* assertCondition(source, id).pipe(Effect.mapError(toRejection))
-              const publicInput = yield* source.installed.encode(source.saved.input).pipe(Effect.mapError(toRejection))
+              const selected = yield* dispatch(source, card, operation).pipe(Effect.mapError(toRejection))
 
               const context: Tool.Context = {
                 sessionID: source.request.sessionID,
@@ -312,10 +370,16 @@ export const Plugin = {
                   return yield* new Tool.Error({ message: "The Action result or its registration changed." })
                 yield* assertAccess(current, card)
                 yield* assertCondition(current, id)
+                if (operation.kind === "invoke" && (yield* dispatch(current, card, operation)).tool.execute !== selected.tool.execute)
+                  return yield* new Tool.Error({ message: "The selected Widget Action registration changed." })
               })
-              attempts.set(context, { card, operation, input: source.saved.input, check })
+              attempts.set(context, {
+                card, previous: source.previous, operation,
+                input: operation.kind === "invoke" ? selected.input : source.saved.input,
+                check,
+              })
 
-              const execution = yield* tools.executeRegistered(source.tool, publicInput, context).pipe(
+              const execution = yield* tools.executeRegistered(selected.tool, selected.input, context).pipe(
                 Effect.as(Result.succeed(true)),
                 Effect.catch((failure) => Effect.succeed(Result.fail(failure))),
                 Effect.catchDefect((cause) => {

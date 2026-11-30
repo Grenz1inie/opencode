@@ -3,7 +3,10 @@ import { Agent } from "@opencode/core/agent"
 import { Flag } from "@opencode/core/flag"
 import { Mcp } from "@opencode/core/mcp/index"
 import { Plugin } from "@opencode/core/plugin"
+import { PermissionPolicy } from "@opencode/core/permission/policy"
 import { Tool } from "@opencode/core/tool"
+import { McpTool } from "@opencode/core/tool/mcp"
+import { ToolOutput } from "@opencode/core/tool-output"
 import { CustomerReviews } from "@opencode/flight-action"
 import { Session } from "@opencode/schema/session"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -20,6 +23,9 @@ const calls: Array<Parameters<Mcp.Interface["callTool"]>[0]> = []
 const reviews = CustomerReviews.sample(false)
 const mcp = Mcp.Service.of({
   ...emptyMcp,
+  tools: () => Effect.succeed(["lookup_stock", "reserve_stock", "hours"].map((name) => ({
+    name, server: Mcp.ServerName.make(server), inputSchema: { type: "object" as const },
+  }))),
   callTool: (input) => Effect.sync(() => {
     calls.push(input)
     if (input.name === "reviews_invocable") {
@@ -41,7 +47,71 @@ const mcp = Mcp.Service.of({
 })
 const it = testEffect(makePluginTestLayer(undefined, undefined, [
   Mcp.node.replace(Layer.succeed(Mcp.Service, mcp)),
-]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui"))))
+]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui,action_subagents"))))
+
+it.live("keeps wrapped MCP targets out of routed model execution while the selected Action can call its target", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const mcpTools = yield* McpTool.Service
+    const agents = yield* Agent.Service
+    const subagent = { name: "stock.clerk", version: "v1" }
+    const actions = ["stock_search", "stock_reserve"]
+    yield* plugins.activate([{
+      id: "routed-stock", revision: "1",
+      effect: Effect.fnUntraced(function* (ctx) {
+        yield* ctx.experimental.action.register({
+          actions: actions.map((name) => ({
+            name, description: name, target: name, scope: "subagent", inputs: {},
+            outputs: { item: { type: "item", is_displayable: true } },
+            ...(name === "stock_reserve" && { invocation: "widget", confirmation: { title: "Reserve?", message: "Reserve stock?" } }),
+          })),
+          types: { item: Schema.Struct({ count: Schema.Int }) },
+          targets: {
+            stock_search: { kind: "mcp", server, tool: "lookup_stock" },
+            stock_reserve: { kind: "mcp", server, tool: "reserve_stock" },
+            hours: { kind: "mcp", server, tool: "hours" },
+          },
+        })
+        yield* ctx.experimental.subagent.register({ ...subagent, description: "Stock", instructions: "Inspect stock.", actions })
+      }),
+    }])
+    yield* agents.transform((editor) => {
+      editor.update(Agent.defaultID, (agent) => { agent.mode = "primary" })
+      editor.mountSubagents(Agent.defaultID, { [subagent.name]: subagent.version })
+    })
+    yield* mcpTools.flush
+    const context = { sessionID, agent: Agent.defaultID }
+    const direct = PermissionPolicy.fromRules([{ action: "execute", resource: "*", effect: "deny" }])
+    const names = ["lookup_stock", "reserve_stock"].map((tool) => McpTool.name(server, tool))
+    const ordinary = yield* tools.snapshot(direct)
+    expect(ordinary.definitions.map(({ name }) => name)).toEqual(expect.arrayContaining(names))
+    const snapshots = [
+      yield* tools.snapshot(direct, { actions: new Set<string>(), context }),
+      yield* tools.snapshot(direct, { actions: new Set(actions), context: { ...context, subagent } }),
+      yield* tools.snapshot(undefined, { actions: new Set(actions), context: { ...context, subagent } }),
+    ] as const
+    const invoke = (snapshot: Tool.Snapshot, name: string) => snapshot.execute({
+      ...context, messageID: SessionMessage.ID.make("msg_stock"), call: { type: "tool-call", id: name, name, input: {} },
+    })
+    for (const snapshot of snapshots) {
+      for (const name of names) {
+        expect(snapshot.definitions.map((definition) => definition.name)).not.toContain(name)
+        expect((yield* invoke(snapshot, name).pipe(Effect.flip)).message).toContain("No tool named")
+      }
+    }
+    const [, active, codeMode] = snapshots
+    expect(active.definitions.map(({ name }) => name)).toContain(McpTool.name(server, "hours"))
+    expect(active.definitions.map(({ name }) => name)).not.toContain("stock_reserve")
+    expect(JSON.stringify(codeMode.codeModeCatalog)).toContain("hours")
+    expect(JSON.stringify(codeMode.codeModeCatalog)).not.toMatch(/lookup_stock|reserve_stock/)
+    expect(calls.some((call) => call.name.endsWith("_stock"))).toBe(false)
+    expect((yield* invoke(active, "stock_search")).output).toEqual({ item: { count: 5 } })
+    expect(calls.filter((call) => call.name.endsWith("_stock"))).toEqual([
+      { server, name: "lookup_stock", args: {}, sessionID, configuredOnly: true },
+    ])
+  }).pipe(Effect.provide(McpTool.layer.pipe(Layer.provide(Layer.mock(ToolOutput.Service, {}))))),
+)
 
 it.live("passes only the declared MCP target's structured output through the Action projections", () =>
   Effect.gen(function* () {

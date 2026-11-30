@@ -14,6 +14,13 @@ export const Card = Schema.Struct({
 export const Operation = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("edit"), label: Schema.NonEmptyString, field: Schema.NonEmptyString }),
   Schema.Struct({ kind: Schema.Literal("retry"), label: Schema.NonEmptyString }),
+  Schema.Struct({
+    kind: Schema.Literal("invoke"),
+    label: Schema.NonEmptyString,
+    action: Schema.NonEmptyString,
+    /** Target input names mapped to dotted paths (including array indices) in the saved user outputs. */
+    inputs: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+  }),
 ])
 export type Operation = typeof Operation.Type
 

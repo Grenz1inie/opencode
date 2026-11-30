@@ -58,6 +58,7 @@ export interface Editor {
 
 type Data = {
   tools: Map<string, RegisteredTool>
+  actionMcpTools: Set<string>
   // Converted once at registration; schemas cannot change without re-registering the tool.
   definitions: Map<string, ToolDefinition>
   namespaces: Map<string, Tool.Namespace>
@@ -266,6 +267,7 @@ const layer = Layer.effect(
       name: "tool",
       initial: () => ({
         tools: new Map(),
+        actionMcpTools: new Set(),
         definitions: new Map(),
         namespaces: new Map(),
         errors: [],
@@ -349,7 +351,10 @@ const layer = Layer.effect(
       )) return previous.data
 
       // Restore at the publisher's registration position so later tool transforms still apply.
-      const data = state.project((initial) => { initial.actionCopies = copies })
+      const data = state.project((initial) => {
+        initial.actionCopies = copies
+        initial.actionMcpTools = new Set(installed.actionMcpTools)
+      })
       hostCatalogs.set(key, { copies, data })
       return data
     })
@@ -365,12 +370,14 @@ const layer = Layer.effect(
       list: () => Effect.sync(() => Array.from(state.get().tools.values())),
       findAction,
       executeRegistered: Effect.fn("Tool.executeRegistered")(function* (tool, input, context) {
-        const event = yield* beforeExecute(tool.id, tool, input, context)
+        // Widget confirmation authorizes the exact selection reconstructed from the saved card.
+        const widget = tool.options?.actionInvocation === "widget"
+        const event = yield* beforeExecute(tool.id, tool, widget ? structuredClone(input) : input, context)
         const current = tool.options?.action ? yield* findAction(tool.id, context) : state.get().tools.get(tool.id)
         // A local operation is pinned to the selected executor and cannot be redirected by the hook.
         if (event.tool !== tool.id || current?.execute !== tool.execute)
           return yield* new Tool.Error({ message: "The selected tool registration changed." })
-        return yield* executeTool(current, tool.id, event.input, context)
+        return yield* executeTool(current, tool.id, widget ? input : event.input, context)
       }),
       codeModeTools: (paths) => Effect.sync(() => new Map(codeModeTools(state.get().tools, paths))),
       snapshot: Effect.fn("Tool.snapshot")((input, options) =>
@@ -400,10 +407,13 @@ const layer = Layer.effect(
           const keepDirect = options?.tools?.direct
           const direct = new Map<string, Tool.Info>()
           const codemodeEntries: Array<[string, Tool.Info]> = []
+          // Routed hosts and their subagents reach these MCP targets through the Action's leaf policy.
+          const routed = options?.actions !== undefined || options?.context?.subagent || options?.context?.businessHost
           for (const [name, tool] of data.tools) {
             if (hidden?.has(name)) continue
+            if (routed && !tool.options?.action && data.actionMcpTools.has(name)) continue
             if (tool.options?.action && options?.actions && !options.actions.has(tool.name)) continue
-            if (tool.options?.actionInvocation === "rule") continue
+            if (tool.options?.actionInvocation) continue
             if (
               tool.options?.actionPermissions?.some((action) => PermissionPolicy.evaluate(policy, action, "*").effect === "deny")
             ) continue
@@ -575,6 +585,7 @@ function commit(editor: Data, id: string, input: RegisteredTool) {
     return
   }
   editor.tools.set(id, tool)
+  if (tool.options?.actionMcpTarget) editor.actionMcpTools.add(tool.options.actionMcpTarget)
   editor.definitions.set(id, registered.success)
 }
 

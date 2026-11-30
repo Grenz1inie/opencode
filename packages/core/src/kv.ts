@@ -27,6 +27,7 @@ export interface ScanResult {
 export interface Interface {
   readonly get: (key: string) => Effect.Effect<Value | undefined>
   readonly set: (key: string, value: Value) => Effect.Effect<void>
+  readonly replace: (key: string, previous: Value, value: Value) => Effect.Effect<boolean>
   readonly remove: (key: string) => Effect.Effect<void>
   readonly scan: (options: ScanOptions) => Effect.Effect<ScanResult>
 }
@@ -53,6 +54,12 @@ const layer = Layer.effect(
           .onConflictDoUpdate({ target: KVTable.key, set: { value, time_updated: Date.now() } })
           .run()
           .pipe(Effect.orDie)
+      }),
+      replace: Effect.fn("KV.replace")(function* (key, previous, value) {
+        const row = yield* db.update(KVTable).set({ value, time_updated: Date.now() })
+          .where(and(eq(KVTable.key, key), eq(KVTable.value, previous)))
+          .returning({ key: KVTable.key }).get().pipe(Effect.orDie)
+        return row !== undefined
       }),
       remove: Effect.fn("KV.remove")(function* (key) {
         yield* db.delete(KVTable).where(eq(KVTable.key, key)).run().pipe(Effect.orDie)

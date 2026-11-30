@@ -3,6 +3,7 @@ export * as ActionYaml from "./action-yaml.js"
 import { McpTarget, type Catalog, type Renderer, type StandardInputType, type Target } from "@opencode/plugin/action"
 import type { createPluginSources } from "@opencode/plugin/source"
 import { ConfigAgent } from "@opencode/schema/config/agent"
+import { ActionFollowup } from "@opencode/schema/action-followup"
 import { Tool } from "@opencode/schema/tool"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Hash } from "@opencode/util/hash"
@@ -72,6 +73,8 @@ const Declaration = Schema.Struct({
   description: Schema.NonEmptyString,
   target: Schema.Union([McpTarget, TypeScriptTarget]),
   scope: Schema.optionalKey(Schema.Literal("subagent")),
+  invocation: Schema.optionalKey(Schema.Literal("widget")),
+  followups: Schema.optionalKey(ActionFollowup.Operations),
   available: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })),
   renderer: Schema.optionalKey(RendererDeclaration),

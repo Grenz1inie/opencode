@@ -10,7 +10,7 @@ const Declaration = Schema.Struct({
   description: Schema.String,
   target: Schema.String,
   scope: Schema.optionalKey(Schema.Literal("subagent")),
-  invocation: Schema.optionalKey(Schema.Literal("rule")),
+  invocation: Schema.optionalKey(Schema.Literals(["rule", "widget"])),
   widget: Schema.optionalKey(Schema.String),
   renderer: Schema.optionalKey(Schema.String),
   availableWhen: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),

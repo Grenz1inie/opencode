@@ -4,16 +4,23 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
+import { KV } from "@opencode/core/kv"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { Permission } from "@opencode/core/permission"
 import { Tool } from "@opencode/core/tool"
+import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
 import type { Catalog, Definition } from "@opencode/plugin/action"
+import { ActionFollowup } from "@opencode/schema/action-followup"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
+import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { bookingEditor, bookingType } from "../fixture/action-input"
 import { testEffect } from "../lib/effect"
-import { PluginTestLayer } from "./fixture"
+import { makePluginTestLayer, PluginTestLayer } from "./fixture"
 
 const actionLayer = PluginTestLayer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")))
 const it = testEffect(actionLayer)
@@ -99,6 +106,151 @@ const openForm = <A, E>(invocation: Effect.Effect<A, E>) =>
   })
 
 const scopedSession = Session.ID.make("ses_action")
+
+const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succeed(true)) {
+  const plugins = yield* Plugin.Service
+  const host = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
+  yield* ActionFollowupRuntime.Plugin.effect(host)
+  const bus = yield* Bus.Service
+  const tools = yield* Tool.Service
+  const { id: sessionID } = yield* host.session.create()
+  const received: Schema.JsonObject[] = []
+  const source = "sample_choices"
+  const action = "sample_reserve"
+  const choose = { kind: "invoke", label: "Reserve second", action, inputs: { code: "rows.1.code" } } as const
+  yield* plugins.activate([extension("sample-reservations", {
+    actions: [{
+      name: source, target: "list", description: "List choices", scope: "subagent", inputs: {},
+      outputs: { rows: { type: "rows", is_displayable: true, filter_from_agent: true } },
+      followups: { choose: { ...choose, available: condition }, missing: { ...choose, inputs: { code: "rows.2.code" } } },
+    }, {
+      name: action, target: "reserve", description: "Reserve a choice", scope: "subagent", invocation: "widget",
+      confirmation: { title: "Reserve?", message: "Confirm the selected code." },
+      inputs: { code: { type: "lightning__textType", is_required: true } },
+      outputs: { receipt: { type: "text", is_displayable: true } },
+    }],
+    types: { rows: Schema.Array(Schema.Struct({ code: Schema.String })), text: Schema.String },
+    targets: {
+      list: () => Effect.succeed({ rows: [{ code: "one" }, { code: "two" }] }),
+      reserve: (input) => Effect.sync(() => {
+        received.push(input)
+        return { receipt: input.code }
+      }),
+    },
+  })])
+  const subagent = { name: "sample.reservations", version: "v1" }
+  const actions = [source, action]
+  const publisher = yield* PluginHost.make(plugins, "sample-reservations")
+  yield* publisher.experimental.subagent.register({
+    ...subagent, description: "Sample reservations", instructions: "Show the choices.", actions,
+  })
+  const agents = yield* Agent.Service
+  yield* agents.transform((editor) => {
+    editor.update(Agent.defaultID, (agent) => { agent.mode = "primary" })
+    editor.mountSubagents(Agent.defaultID, { [subagent.name]: subagent.version })
+  })
+  const context = { sessionID, agent: Agent.defaultID, subagent }
+  const snapshot = yield* tools.snapshot(undefined, { actions: new Set(actions), context })
+  expect(snapshot.definitions.map(({ name }) => name)).not.toContain(action)
+  const messageID = SessionMessage.ID.create()
+  const target = yield* tools.findAction(action, context)
+  if (!target) return yield* Effect.die("Expected a mounted Widget Action")
+  const direct = yield* tools.executeRegistered(target, { code: "forged" }, {
+    ...context, messageID, id: Tool.CallID.make("direct"), progress: () => Effect.void,
+  }).pipe(Effect.flip)
+  expect(direct.message).toContain("requires a saved Widget selection")
+  const callID = "saved-choices"
+  const card = { sessionID, messageID, callID }
+  const event = { sessionID, assistantMessageID: messageID }
+  yield* bus.publish(SessionEvent.Step.Started, {
+    ...event, agent: Agent.defaultID, model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }, started: 0,
+  })
+  yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: callID, name: source })
+  yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: callID, input: {}, executed: true })
+  const result = yield* snapshot.execute({
+    ...card, agent: Agent.defaultID, call: { type: "tool-call", id: callID, name: source, input: {} },
+  })
+  expect(result.output).toEqual({})
+  yield* bus.publish(SessionEvent.Tool.Success, {
+    ...event, id: callID, metadata: result.metadata, content: [{ type: "text", text: "{}" }], executed: true,
+  })
+  const client = host.rpc(ActionFollowup.Definition)
+  const request = { card, revision: callID, operation: "choose" }
+  return { client, card, request, received, host }
+})
+
+scoped.live("confirms the server-selected row, consumes the revision once and returns the saved receipt on reload", () =>
+  Effect.gen(function* () {
+    const { client, card, request, received, host } = yield* selectionCard()
+    const forms = yield* Form.Service
+    yield* host.tool.hook("execute.before", (event) => Effect.sync(() => {
+      if (event.tool === "sample_reserve") event.input = { code: "rewritten" }
+    }))
+    expect((yield* client.get(card)).operations).toEqual([{ id: "choose", label: "Reserve second" }])
+    expect(yield* client.run({ ...request, operation: "missing" }).pipe(Effect.flip)).toMatchObject({ type: "Rejected" })
+    const other = yield* host.session.create()
+    expect(yield* client.run({ ...request, card: { ...card, sessionID: other.id } }).pipe(Effect.flip))
+      .toMatchObject({ type: "Unavailable" })
+    const first = yield* openForm(client.run(request))
+    expect(received).toEqual([])
+    yield* forms.cancel(first.form.id)
+    expect(yield* Fiber.join(first.fiber)).toBeNull()
+    const forged = { ...request, action: "list", inputs: { code: "client-value" }, confirmed: true }
+    const next = yield* openForm(client.run(forged))
+    expect(next.form.metadata?.message).toContain("Reserve second\ncode: two")
+    expect(yield* client.run(request).pipe(Effect.flip)).toMatchObject({ type: "Conflict" })
+    expect(received).toEqual([])
+    yield* forms.reply({ id: next.form.id, answer: { confirmed: true } })
+    const receipt = yield* Fiber.join(next.fiber)
+    expect(receipt).toMatchObject({ status: "completed", output: { outputs: { receipt: "two" } }, operations: [] })
+    expect(receipt).toEqual(yield* client.get(card))
+    expect(yield* client.run(request).pipe(Effect.flip)).toMatchObject({ type: "Conflict" })
+    expect(received).toEqual([{ code: "two" }])
+  }),
+)
+
+scoped.live("preserves an independent writer's durable claim made between the final check and dispatch", () =>
+  Effect.gen(function* () {
+    let competingClaim = Effect.void
+    const { card, client, request, received } = yield* selectionCard(() => competingClaim.pipe(Effect.as(true)))
+    const forms = yield* Form.Service
+    const storage = yield* KV.Service
+    const pending = yield* openForm(client.run(request))
+    const key = "opencode.action-followup:" + JSON.stringify([card.sessionID, card.messageID, card.callID])
+    const previous = Schema.decodeUnknownSync(Schema.JsonObject)(yield* storage.get(key))
+    competingClaim = storage.replace(key, previous, { ...previous, revision: "other-worker", status: "running" })
+      .pipe(Effect.tap((replaced) => Effect.sync(() => expect(replaced).toBe(true))), Effect.asVoid)
+    yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
+    expect(yield* Fiber.join(pending.fiber).pipe(Effect.flip)).toMatchObject({ type: "Conflict" })
+    expect(yield* client.get(card)).toMatchObject({ revision: "other-worker", status: "unconfirmed", operations: [] })
+    expect(yield* client.run(request).pipe(Effect.flip)).toMatchObject({ type: "Conflict" })
+    expect(received).toEqual([])
+  }),
+)
+
+const deniedWidgetActions = new Set<string>()
+const restricted = testEffect(makePluginTestLayer(Layer.mock(Permission.Service, {
+  assertNotDenied: ({ action, resources }) => deniedWidgetActions.has(action)
+    ? new Permission.BlockedError({ rules: [], permission: action, resources })
+    : Effect.void,
+  assert: () => Effect.void,
+})).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui,action_subagents"))))
+
+restricted.live("checks both registrations again when permission changes during confirmation", () =>
+  Effect.gen(function* () {
+    const { client, card, request, received } = yield* selectionCard()
+    const forms = yield* Form.Service
+    for (const action of ["sample_choices", "sample_reserve"]) {
+      const pending = yield* openForm(client.run(request))
+      deniedWidgetActions.add(action)
+      yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
+      expect(yield* Fiber.join(pending.fiber).pipe(Effect.flip)).toMatchObject({ type: "PermissionDenied" })
+      expect((yield* client.get(card)).operations).toEqual([])
+      deniedWidgetActions.delete(action)
+    }
+    expect(received).toEqual([])
+  }).pipe(Effect.ensuring(Effect.sync(() => deniedWidgetActions.clear()))),
+)
 const reviewer = {
   name: "sample.reviewer",
   version: "v1",
