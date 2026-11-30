@@ -88,6 +88,7 @@ const isWidgetAttributes = Schema.is(Schema.JsonObject)
 
 type WidgetResult = {
   tree?: Widget.Rendered
+  a2ui?: { template: ActionOutput.A2uiView; attributes: Schema.JsonObject }
   label?: Registration["label"]
   title?: string
   diagnostic?: string
@@ -107,9 +108,9 @@ export function renderActionWidget(
     const attributes = view.attributes ??
       (view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined)
 
-    return attributes
-      ? { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
-      : { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
+    if (!attributes) return { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
+    if (view.format === "a2ui") return { a2ui: { template: view, attributes }, title: view.label }
+    return { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
   }
 
   const entry = registry.find((registration) => registration.widget === widget)

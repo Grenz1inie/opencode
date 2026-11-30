@@ -487,17 +487,25 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   const resource = asset?.resource ?? owner?.widgets?.[widget]
   if (!owner || !resource) return failure()
 
-  const decoded = decodeView({ id: widget, label: resource.label, body: resource.body, ...(output !== undefined && { output }) })
+  const decoded = decodeView({
+    id: widget,
+    label: resource.label,
+    body: resource.body,
+    ...(resource.format === "a2ui" && { format: resource.format, version: resource.version, catalogId: resource.catalogId }),
+    ...(output !== undefined && { output }),
+  })
   if (Result.isFailure(decoded)) return failure(...firstIssuePath(decoded.failure.issue))
-  const componentsByName = Object.fromEntries(
-    [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
-  )
-  const selected = Widget.selectComponents(decoded.success.body, componentsByName)
   const presentation = {
     ...(renderer && { renderer }),
     ...(bindings !== undefined && { bindings }),
     ...(asset && packageName !== undefined && { contract: { package: packageName, validate: asset.invalidAttribute } }),
   }
+  if (decoded.success.format === "a2ui") return { view: decoded.success, ...presentation }
+
+  const componentsByName = Object.fromEntries(
+    [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
+  )
+  const selected = Widget.selectComponents(decoded.success.body, componentsByName)
   if (Object.keys(selected).length === 0) return { view: decoded.success, ...presentation }
 
   // A saved result must be renderable after its producing plugin is unloaded.

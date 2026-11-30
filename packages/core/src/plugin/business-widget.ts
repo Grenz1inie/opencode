@@ -58,12 +58,13 @@ const decodeContract = Schema.decodeUnknownResult(
   ),
 )
 const decodeComposition = Schema.decodeUnknownResult(
-  Schema.fromJsonString(
+  Schema.fromJsonString(Schema.Union([
+    WidgetResource.A2uiTemplate,
     Schema.Struct({
       type: Schema.Literal("lightning__agentforceWidget"),
       contentBody: Schema.Struct({ widgetBody: WidgetResource.Node }),
     }),
-  ),
+  ])),
 )
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
@@ -128,8 +129,11 @@ export const load = Effect.fnUntraced(function* (directory: string) {
   const validate = Schema.decodeUnknownResult(compile(checked.success.properties.attributes), {
     onExcessProperty: "error",
   })
+  const label = checked.success.title ?? name
   const asset: Asset = {
-    resource: { label: checked.success.title ?? name, body: decoded.success.contentBody.widgetBody },
+    resource: "format" in decoded.success
+      ? { label, ...decoded.success }
+      : { label, body: decoded.success.contentBody.widgetBody },
     invalidAttribute: (attributes) => {
       const result = validate(attributes)
       if (Result.isFailure(result)) return issuePath(result.failure.issue)

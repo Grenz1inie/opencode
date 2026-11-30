@@ -101,7 +101,7 @@ test("keeps an empty result and a failed query separate from an earlier success"
   await expect(failure.getByRole("button")).toHaveCount(0)
 })
 
-test("runs the selected widget operation on its producing card and replays the receipt", async ({ page }) => {
+test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }) => {
   const card = { sessionID, messageID: "msg_source", callID: "prt_source" }
   const result = {
     outputs: { offers: [{ operation: "reserve-A" }, { operation: "reserve-B" }] },
@@ -122,7 +122,15 @@ test("runs the selected widget operation on its producing card and replays the r
   const runs: unknown[] = []
   const receipt = {
     outputs: { confirmation: "Booked B" },
-    view: { id: "receipt", label: "Receipt", body: { definition: "tile/text", attributes: { text: "{!$attrs.confirmation}" } } },
+    view: {
+      id: "receipt",
+      label: "Receipt",
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/reference" } }],
+      attributes: { reference: "SIM-RECEIPT-B" },
+    },
   }
   await setupTimeline(page, {
     flags: { action_ui: true },
@@ -147,8 +155,9 @@ test("runs the selected widget operation on its producing card and replays the r
   await expect(page.getByRole("button", { name: "Reserve second" })).toHaveCount(0)
   await offers.getByRole("button", { name: "Choose reserve-B" }).click()
   const saved = page.getByRole("region", { name: "Receipt" })
-  await expect(saved).toHaveText("Booked B")
+  await expect(saved.getByText("SIM-RECEIPT-B", { exact: true })).toBeVisible()
+  await expect(offers).toHaveCount(0)
   await page.reload()
-  await expect(saved).toHaveText("Booked B")
+  await expect(saved.getByText("SIM-RECEIPT-B", { exact: true })).toBeVisible()
   expect(runs).toEqual([{ input: { card, revision: "updated-offers", operation: "reserve-B" } }])
 })

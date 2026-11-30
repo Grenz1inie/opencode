@@ -44,8 +44,40 @@ export const Node: Schema.Codec<Node> = Schema.Struct({
   ),
 })
 
-export const Definition = Schema.Struct({
+export const Hxl = Schema.Struct({
+  format: Schema.optionalKey(Schema.Literal("hxl")),
   label: Schema.NonEmptyString,
   body: Node,
 })
+
+const A2uiComponent = Schema.Union([
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("Column"),
+    children: Schema.Array(Schema.NonEmptyString),
+  }),
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("Text"),
+    text: Schema.Union([
+      Schema.String,
+      Schema.Struct({ "@path": Schema.NonEmptyString }),
+      Schema.Struct({ "@call": Schema.Literal("formatString"), args: Schema.Struct({ value: Schema.String }) }),
+    ]),
+    variant: Schema.optionalKey(Schema.Literals(["h1", "h2", "h3", "h4", "h5", "body", "caption"])),
+  }),
+])
+
+export const A2uiTemplate = Schema.Struct({
+  format: Schema.Literal("a2ui"),
+  version: Schema.Literal("1.0"),
+  catalogId: Schema.Literal("https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"),
+  body: Schema.Array(A2uiComponent).check(
+    Schema.makeFilter((components) => components.some((component) => component.id === "root") || "Expected a root component"),
+  ),
+})
+
+export const A2ui = Schema.Struct({ label: Schema.NonEmptyString, ...A2uiTemplate.fields })
+
+export const Definition = Schema.Union([Hxl, A2ui])
 export type Definition = typeof Definition.Type
