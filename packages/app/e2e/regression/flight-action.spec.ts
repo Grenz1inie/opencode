@@ -248,3 +248,100 @@ test("uses server-bound A2UI attributes and reports a receipt without them", asy
   await expect(incompleteCard.locator("a2ui-surface")).toHaveCount(0)
   await expect(page.getByRole("region", { name: "Receipt" }).getByText("预订号 BOUND", { exact: true })).toBeVisible()
 })
+
+test("keeps a failed date change until the user retries the quote", async ({ page }) => {
+  const source = { sessionID, messageID: "msg_offer", callID: "prt_offer" }
+  const shown = "prt_retry_offer"
+  const initialDate = "2027-03-12"
+  const newDate = "2027-03-13"
+
+  const components: JsonValue[] = [
+    { id: "root", component: "Column", children: ["date", "morning", "afternoon"] },
+    { id: "date", component: "Text", text: { "@path": "/date" } },
+    { id: "morning", component: "Button", child: "morning_label", action: { event: { name: "book-first" } } },
+    { id: "morning_label", component: "Text", text: "Book FB101" },
+    { id: "afternoon", component: "Button", child: "afternoon_label", action: { event: { name: "book-second" } } },
+    { id: "afternoon_label", component: "Text", text: "Book FB205" },
+  ]
+
+  const quote = (date: string) => ({
+    outputs: { offers: { date } },
+    view: {
+      id: "offers",
+      label: "Flight quote",
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: components,
+      attributes: { date },
+    },
+  })
+
+  const initial = quote(initialDate)
+
+  const operations = [
+    { id: "change-date", label: "Change date" },
+    { id: "book-first", label: "Book FB101" },
+    { id: "book-second", label: "Book FB205" },
+  ]
+
+  const runs: unknown[] = []
+
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([toolPart(shown, "show_action_result", "completed", {}, {
+      metadata: { actionResultSelection: {
+        id: "saved-offer",
+        types: { offers: "offer-list" },
+        renderer: { widget: "offers", type: "offer-list" },
+        origin: { messageID: source.messageID, callID: source.callID, followup: true },
+        result: initial,
+      } },
+    })])],
+    actionFollowup: (method, body): JsonValue => {
+      if (method === "run") runs.push(body)
+
+      if (runs.length === 0) return { revision: source.callID, status: "completed", operations, output: initial }
+
+      if (runs.length === 1) {
+        return {
+          revision: "changed-date",
+          status: "failed",
+          operations: [{ id: "retry", label: "Retry search" }],
+          diagnostic: { stage: "call", path: "$" },
+        }
+      }
+
+      return { revision: "retried-date", status: "completed", operations, output: quote(newDate) }
+    },
+  })
+
+  const slot = page.locator('[data-timeline-part-id="' + shown + '"]')
+  const dateChange = slot.getByRole("button", { name: "Change date", exact: true })
+  const retry = slot.getByRole("button", { name: "Retry search", exact: true })
+  const offers = slot.getByRole("region", { name: "Flight quote" }).locator("a2ui-surface")
+  const failure = slot.getByRole("alert").filter({ hasText: "The MCP tool call failed." })
+
+  await expect(offers.getByText(initialDate, { exact: true })).toBeVisible()
+  await dateChange.click()
+  await expect(failure).toBeVisible()
+  await expect(retry).toBeEnabled()
+  await expect(offers).toHaveCount(0)
+
+  await page.reload()
+  await expect(failure).toBeVisible()
+  await expect(retry).toBeEnabled()
+  expect(runs).toEqual([{ input: { card: source, revision: source.callID, operation: "change-date" } }])
+
+  await retry.click()
+  await expect(offers.getByText(newDate, { exact: true })).toBeVisible()
+  await expect(offers.getByText(initialDate, { exact: true })).toHaveCount(0)
+  await expect(offers.getByRole("button", { name: "Book FB101", exact: true })).toBeEnabled()
+  await expect(offers.getByRole("button", { name: "Book FB205", exact: true })).toBeEnabled()
+  await expect(failure).toHaveCount(0)
+  await expect(retry).toHaveCount(0)
+  expect(runs).toEqual([
+    { input: { card: source, revision: source.callID, operation: "change-date" } },
+    { input: { card: source, revision: "changed-date", operation: "retry" } },
+  ])
+})
