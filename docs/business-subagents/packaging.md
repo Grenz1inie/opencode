@@ -15,6 +15,17 @@
 }
 ```
 
+保存初始配置后，从包含 `four/` 和 `seven/` 的上一级目录运行下面的命令。两次 `git status --short` 都应为空。接着再按各自的文件清单修改。
+
+```powershell
+foreach ($project in @('four', 'seven')) {
+  git -C $project init -q
+  git -C $project add -- opencode.json
+  git -C $project -c 'user.name=OpenCode Guide' -c 'user.email=guide@example.invalid' -c commit.gpgSign=false commit -qm '记录初始配置'
+  git -C $project status --short
+}
+```
+
 把下面三个文件放在两个项目目录旁。它们是预装依赖，单独记录文件与哈希。验收脚本同样放在这两个项目之外。
 
 | 预装路径 | 谁维护 | 用途 |
