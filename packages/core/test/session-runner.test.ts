@@ -1614,6 +1614,13 @@ describe("SessionRunnerLLM", () => {
       tool: { ...pluginHost.tool, transform: tools.transform },
     }).pipe(Effect.provide(permissionLayer({ assertNotDenied: () => Effect.void })))
     const ids: string[] = []
+    const diagnostic = { stage: "renderer", path: "widgets.library/loan-receipt.bindings.label" }
+    const badAttributes = {
+      id: "library/loan-receipt",
+      label: "Receipt",
+      body: { definition: "tile/text", attributes: { text: "{!$attrs.label}" } },
+      attributes: { titel: "USER-RESULT" },
+    }
     yield* agents.registerSubagent("case-extension", {
       name: "example.results",
       version: "v1",
@@ -1628,17 +1635,25 @@ describe("SessionRunnerLLM", () => {
       editor.add({
         name: "read_result",
         description: "Read a record",
-        input: Schema.Struct({ displayable: Schema.Boolean }),
+        input: Schema.Struct({
+          displayable: Schema.Boolean,
+          invalidView: Schema.optionalKey(Schema.Boolean),
+          mismatchedAttributes: Schema.optionalKey(Schema.Boolean),
+        }),
         options: { action: true, codemode: false },
-        execute: ({ displayable }, context) => Effect.sync(() => {
+        execute: ({ displayable, invalidView, mismatchedAttributes }, context) => Effect.sync(() => {
           const id = ActionResult.referenceID(context)
           ids.push(id)
           return {
             content: JSON.stringify({ resultId: id, outputs: { modelOnly: "MODEL-PROJECTION" } }),
             metadata: {
               actionResult: { id, types: displayable ? { label: "text" } : {} },
-              actionOutput: { outputs: displayable ? { label: "USER-RESULT" } : {} },
+              actionOutput: {
+                outputs: displayable ? { label: "USER-RESULT" } : {},
+                ...(mismatchedAttributes && { view: badAttributes }),
+              },
               actionFollowup: true,
+              ...(invalidView && { actionDiagnostic: diagnostic }),
             },
           }
         }),
@@ -1649,10 +1664,12 @@ describe("SessionRunnerLLM", () => {
       route,
       TestLLM.toolCall("call-result", "read_result", { displayable: true }),
       TestLLM.toolCall("call-private", "read_result", { displayable: false }),
+      TestLLM.toolCall("call-bad-result", "read_result", { displayable: true, invalidView: true }),
+      TestLLM.toolCall("call-bad-attributes", "read_result", { displayable: true, mismatchedAttributes: true }),
       TestLLM.text("The records were read.", "read-done"),
     )
     yield* s.runPrompt("Find the two records")
-    expect(ids).toHaveLength(2)
+    expect(ids).toHaveLength(4)
     const selector = s.requests[1]?.tools.filter((tool) => tool.type === "tool").find(({ name }) => name === "show_action_result")
     expect(Object.keys(selector?.inputSchema.properties ?? {})).toEqual(["resultId"])
 
@@ -1660,6 +1677,8 @@ describe("SessionRunnerLLM", () => {
       route,
       TestLLM.toolCall("call-unknown", "show_action_result", { resultId: "unknown" }),
       TestLLM.toolCall("call-hidden", "show_action_result", { resultId: ids[1]! }),
+      TestLLM.toolCall("call-invalid-view", "show_action_result", { resultId: ids[2]! }),
+      TestLLM.toolCall("call-invalid-attributes", "show_action_result", { resultId: ids[3]! }),
       TestLLM.toolCall("call-show", "show_action_result", { resultId: ids[0]! }),
       TestLLM.text("The selected record is shown.", "shown"),
     )
@@ -1672,6 +1691,14 @@ describe("SessionRunnerLLM", () => {
         error: { message: "This Action result is unavailable for display in this session." },
       })
     }
+    expect(toolsById.get("call-invalid-view")?.state).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining(diagnostic.path) },
+    })
+    expect(toolsById.get("call-invalid-attributes")?.state).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("widgets.library/loan-receipt.attributes.text") },
+    })
     const state = toolsById.get("call-show")?.state
     expect(state).toMatchObject({
       status: "completed",
@@ -1690,14 +1717,15 @@ describe("SessionRunnerLLM", () => {
     yield* s.llm.push(
       route,
       TestLLM.toolCall("call-foreign", "show_action_result", { resultId: ids[0]! }),
+      TestLLM.toolCall("call-foreign-invalid", "show_action_result", { resultId: ids[2]! }),
       TestLLM.text("The result is unavailable.", "no-result"),
     )
     yield* s.session.prompt({ sessionID: otherSessionID, text: "Show the result", resume: false })
     yield* s.session.resume(otherSessionID)
-    expect(JSON.stringify(yield* s.session.messages({ sessionID: otherSessionID }))).toContain(
-      "This Action result is unavailable for display in this session.",
-    )
-    expect(ids).toHaveLength(2)
+    const foreign = JSON.stringify(yield* s.session.messages({ sessionID: otherSessionID }))
+    expect(foreign).toContain("This Action result is unavailable for display in this session.")
+    expect(foreign).not.toContain(diagnostic.path)
+    expect(ids).toHaveLength(4)
   })
 
   scenario("executes a tool renamed by a session context hook", function* (s) {

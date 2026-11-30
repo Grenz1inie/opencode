@@ -368,7 +368,11 @@ outputs:
   reserved: { type: boolean }
 `
 
-const inventoryServer = Effect.fnUntraced(function* (warehouse: string, tool = "read_inventory") {
+const inventoryServer = Effect.fnUntraced(function* (
+  warehouse: string,
+  tool = "read_inventory",
+  extra?: Schema.JsonObject,
+) {
   const calls: { name: string; args: object | undefined }[] = []
   const handler = createMcpHandler(() => {
     const server = new Server({ name: warehouse, version: "1.0.0" }, { capabilities: { tools: {} } })
@@ -385,6 +389,7 @@ const inventoryServer = Effect.fnUntraced(function* (warehouse: string, tool = "
           count: reference === "BAD-OUTPUT" ? 0.25 : values.count,
           receipt: `${warehouse}/${reference}`,
           extra: "UNDECLARED",
+          ...extra,
         },
       }
     })
@@ -401,13 +406,19 @@ const inventoryServer = Effect.fnUntraced(function* (warehouse: string, tool = "
   return { url: http.url.href, calls }
 })
 
-const writeInventoryProject = (directory: string, url: string, yaml = inventoryYaml, deny?: string) =>
+const writeInventoryProject = (
+  directory: string,
+  url: string,
+  yaml = inventoryYaml,
+  deny?: string,
+  widgetProviders: readonly string[] = [],
+) =>
   Effect.promise(async () => {
     await Bun.write(
       path.join(directory, "opencode.json"),
       JSON.stringify({
         experimental: { action_ui: true, action_subagents: true },
-        plugins: ["./inventory"],
+        plugins: ["./inventory", ...widgetProviders],
         agents: { [inventoryHost]: { subagents: { [inventoryRole.name]: inventoryRole.version } } },
         mcp: { servers: { warehouses: { type: "remote", url, oauth: false } } },
         permissions: [
@@ -496,6 +507,131 @@ it.live("calls the configured MCP tool with all five standard types from Action 
       expect(invalidOutput.message).toContain("outputs.count")
       expect(mcp.calls).toHaveLength(2)
     }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+const receiptWidget = "library/loan-receipt"
+const receiptOutputs = {
+  record: {
+    details: { caption: "RECEIPT-72", undisclosed: "NESTED-PRIVATE" },
+    loanNumber: "STOCK-70",
+    asOf: "2028-02-29",
+  },
+  both: "BOTH-72",
+  modelOnly: "MODEL-72",
+  neither: "NEITHER-72",
+}
+const receiptYaml =
+  inventoryYaml.slice(0, inventoryYaml.indexOf("outputs:")) +
+  `outputs:
+  record:
+    type: { details: { caption: text }, loanNumber: text, asOf: date }
+    is_displayable: true
+    filter_from_agent: true
+  both: { type: text, is_displayable: true }
+  modelOnly: { type: text }
+  neither: { type: text, filter_from_agent: true }
+renderer:
+  output: record
+  widget: ${receiptWidget}
+  bindings:
+    label: record.details.caption
+    reference: record.loanNumber
+    date: record.asOf
+`
+
+const writeReceiptProvider = (directory: string) =>
+  Effect.promise(() =>
+    Bun.write(
+      path.join(directory, "receipt-provider/index.ts"),
+      `import { Effect } from ${JSON.stringify(import.meta.resolve("effect"))}
+export default {
+  id: "receipt-provider",
+  effect: (ctx) => ctx.experimental.action.register({
+    actions: [],
+    types: {},
+    targets: {},
+    widgets: { ${JSON.stringify(receiptWidget)}: {
+      label: "Cross-plugin receipt",
+      body: { definition: "tile/widget", children: [
+        { definition: "tile/text", attributes: { text: "{!$attrs.label}" } },
+        { definition: "tile/text", attributes: { text: "{!$attrs.reference} · {!$attrs.date}" } },
+      ] },
+    } },
+  }).pipe(Effect.asVoid),
+}`,
+    ),
+  )
+
+it.live("binds a YAML Action's displayable nested output to a published Widget", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+    yield* writeInventoryProject(directory.path, mcp.url, receiptYaml, undefined, ["./receipt-provider"])
+    yield* writeReceiptProvider(directory.path)
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const request = yield* inventoryRequest(location)
+      expect(request.toolNames).toContain(inventoryAction)
+      const result = yield* request.invoke(inventoryInput)
+      expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
+      expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+      const content = result.content.find((part) => part.type === "text")?.text
+      if (!content) throw new Error("Expected the model result envelope")
+      expect(JSON.parse(content)).toMatchObject({ outputs: result.output, resultId: expect.any(String) })
+      expect(result.metadata?.actionOutput).toMatchObject({
+        outputs: {
+          record: { details: { caption: "RECEIPT-72" }, loanNumber: "STOCK-70", asOf: "2028-02-29" },
+          both: "BOTH-72",
+        },
+        view: {
+          id: receiptWidget,
+          label: "Cross-plugin receipt",
+          attributes: { label: "RECEIPT-72", reference: "STOCK-70", date: "2028-02-29" },
+        },
+      })
+      const presentation = JSON.stringify(result.metadata?.actionOutput)
+      for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) expect(presentation).not.toContain(hidden)
+      expect(content).not.toContain("RECEIPT-72")
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
+it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", receiptOutputs)
+    const locations = yield* LocationServiceMap.Service
+    for (const [index, [yaml, diagnostic]] of (
+      [
+        [
+          receiptYaml.replace("record.details.caption", "record.details.absent"),
+          { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
+        ],
+        [
+          receiptYaml.replace("record.details.caption", "modelOnly"),
+          { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
+        ],
+        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing" }],
+      ] as const
+    ).entries()) {
+      const project = path.join(directory.path, String(index))
+      const location = Location.Ref.make({ directory: AbsolutePath.make(project) })
+      yield* writeInventoryProject(project, mcp.url, yaml, undefined, ["./receipt-provider"])
+      yield* writeReceiptProvider(project)
+      yield* Effect.gen(function* () {
+        const request = yield* inventoryRequest(location)
+        const result = yield* request.invoke(inventoryInput)
+        expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+        expect(result.metadata?.actionDiagnostic).toEqual(diagnostic)
+        expect(result.metadata?.actionOutput).not.toHaveProperty("view")
+        for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) {
+          expect(JSON.stringify(result.metadata?.actionOutput)).not.toContain(hidden)
+        }
+      }).pipe(Effect.provide(locations.get(location)))
+      expect(mcp.calls).toHaveLength(index + 1)
+    }
   }),
 )
 
