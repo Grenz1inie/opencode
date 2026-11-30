@@ -12,6 +12,7 @@ const prefix = "result_"
 const decodeID = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([SessionMessage.ID, Tool.CallID])))
 const decodeReference = Schema.decodeUnknownOption(ActionOutput.Reference)
 const decodePresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
+const decodeDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 
 export const referenceID = (context: Pick<Tool.Context, "messageID" | "id">) =>
   prefix + Buffer.from(JSON.stringify([context.messageID, context.id]), "utf8").toString("base64url")
@@ -54,7 +55,15 @@ export const Plugin = {
         const metadata = part.state.metadata
         const reference = Option.getOrUndefined(decodeReference(metadata?.actionResult))
         const result = Option.getOrUndefined(decodePresentation(metadata?.actionOutput))
-        if (!reference || reference.id !== resultId || !result || metadata?.actionDiagnostic) return yield* unavailable()
+        if (!reference || reference.id !== resultId || !result) return yield* unavailable()
+        if (metadata?.actionDiagnostic) {
+          const diagnostic = Option.getOrUndefined(decodeDiagnostic(metadata.actionDiagnostic))
+          if (!diagnostic) return yield* unavailable()
+          return yield* new Tool.Error({
+            message: `Cannot display the saved Action result at ${diagnostic.path}.`,
+            metadata: { actionDiagnostic: diagnostic },
+          })
+        }
 
         const selection = {
           ...reference,
