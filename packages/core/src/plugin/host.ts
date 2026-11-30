@@ -1,6 +1,7 @@
 export * as PluginHost from "./host.js"
 
 import { Plugin } from "@opencode/plugin/effect"
+import type { Catalog } from "@opencode/plugin/action"
 import type { IntegrationMethodRegistration } from "@opencode/plugin/effect/integration"
 import { EventManifest } from "@opencode/schema/event-manifest"
 import type { Event } from "@opencode/schema/event"
@@ -41,6 +42,7 @@ import { Worktree } from "../worktree.js"
 import { WorktreeStrategies } from "../worktree/strategies.js"
 import { Generate } from "../generate.js"
 import { Permission } from "../permission.js"
+import type { BusinessWidget } from "./business-widget.js"
 import { PluginHooks } from "./hooks.js"
 import type { Interface } from "../plugin.js"
 import { LayerNode } from "@opencode/util/effect/layer-node"
@@ -136,6 +138,40 @@ export const make = Effect.fn("PluginHost.make")(function* (
     ).pipe(Effect.orDie),
   )
   const subagentsEnabled = flags.enabled("action_subagents")
+
+  const registerActions = (catalog: Catalog, dynamic?: BusinessWidget.Catalog) =>
+    Effect.flatMap(plugin.actionResources, (resources) =>
+      ActionTool.register(
+        catalog,
+        {
+          enabled: flags.enabled("action_ui"),
+          resources,
+          tool: context.tool,
+          event: context.event,
+          permission: context.permission,
+          owner: pluginID,
+          publishActions: (publication, declared, active) => Effect.gen(function* () {
+            yield* tools.transform((editor) => {
+              if (active()) editor.addActions(publication, declared)
+            })
+            yield* agents.registerActionCatalog(publication)
+          }),
+          subagentActions: Effect.fnUntraced(function* (request) {
+            const selected = request.subagent
+            if (!(yield* subagentsEnabled)) return selected ? [] : undefined
+            if (!selected) return (yield* agents.businessSubagent(request.agent))?.actions
+            const candidates = yield* agents.businessSubagents(request.agent)
+            return candidates.find(({ name, version }) => name === selected.name && version === selected.version)?.actions ?? []
+          }),
+          storage: kv,
+          assertNotDenied: permission.assertNotDenied,
+          readSession: context.session.get,
+          forms,
+          mcp,
+        },
+        dynamic,
+      ),
+    )
 
   // Keep the instance graph's inferred types independent of Session handles.
   const context: Plugin.Context = {
@@ -298,35 +334,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
     },
     experimental: {
       action: {
-        register: (catalog) =>
-          Effect.flatMap(plugin.actionResources, (resources) =>
-            ActionTool.register(catalog, {
-              enabled: flags.enabled("action_ui"),
-              resources,
-              tool: context.tool,
-              event: context.event,
-              permission: context.permission,
-              owner: pluginID,
-              publishActions: (publication, declared, active) => Effect.gen(function* () {
-                yield* tools.transform((editor) => {
-                  if (active()) editor.addActions(publication, declared)
-                })
-                yield* agents.registerActionCatalog(publication)
-              }),
-              subagentActions: Effect.fnUntraced(function* (request) {
-                const selected = request.subagent
-                if (!(yield* subagentsEnabled)) return selected ? [] : undefined
-                if (!selected) return (yield* agents.businessSubagent(request.agent))?.actions
-                const candidates = yield* agents.businessSubagents(request.agent)
-                return candidates.find(({ name, version }) => name === selected.name && version === selected.version)?.actions ?? []
-              }),
-              storage: kv,
-              assertNotDenied: permission.assertNotDenied,
-              readSession: context.session.get,
-              forms,
-              mcp,
-            }),
-          ),
+        register: (catalog) => registerActions(catalog),
       },
       subagent: {
         register: (definition) => agents.registerSubagent(pluginID, definition),
@@ -694,7 +702,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
       },
     },
   }
-  return context
+  return { ...context, registerActions }
 })
 
 export const requirements = LayerNode.group([

@@ -3,9 +3,11 @@ export * as Plugin from "./service.js"
 // The service tag lives apart from the layer so Session entry points can wait on activation without
 // importing the plugin host, which itself depends on Session.
 import { Plugin } from "@opencode/schema/plugin"
+import type { Catalog } from "@opencode/plugin/action"
 import type { Plugin as PluginDefinition } from "@opencode/plugin/effect/plugin"
 import { Context, type Effect, type Exit } from "effect"
 import type { ActionTool } from "../tool/action.js"
+import type { BusinessWidget } from "./business-widget.js"
 
 export interface Interface {
   readonly activate: (plugins: readonly Generation[], failures?: readonly Failure[]) => Effect.Effect<void>
@@ -26,6 +28,7 @@ export type Generation = PluginDefinition & {
   readonly revision: string
   readonly source?: Plugin.Source
   readonly features?: Plugin.Features
+  readonly declarations?: { readonly actions: Catalog; readonly widgets: BusinessWidget.Catalog }
   /**
    * The package's `./gui-experimental` bundle: its file URL, the plugin's options, and an opaque revision that changes
    * with the plugin, its options or the bundle's content. A change to the bundle alone reloads it in the app without

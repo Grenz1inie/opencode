@@ -11,6 +11,7 @@ export type Binding<View> = { view?: View; path?: string; rejectedOutput?: strin
 export const Diagnostic = Schema.Struct({
   stage: Schema.Literals(["call", "structured", "mcpSchema", "actionSchema", "actionResult", "renderer", "widget"]),
   path: Schema.String,
+  package: Schema.optionalKey(Schema.String),
 })
 export type Diagnostic = typeof Diagnostic.Type
 

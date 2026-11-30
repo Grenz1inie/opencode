@@ -19,6 +19,7 @@ import { Config } from "../config.js"
 import { ManagedPolicy } from "../managed-policy.js"
 import { Watcher } from "../filesystem/watcher.js"
 import { ActionYaml } from "./action-yaml.js"
+import { BusinessWidget } from "./business-widget.js"
 
 export const make = Effect.fn("PluginModule.make")(function* () {
   const config = yield* Config.Service
@@ -122,7 +123,7 @@ const load = Effect.fn("PluginModule.load")(function* (
       : yield* Effect.sync(() => Host.resolve(installed ?? { directory: operation.target }))
   const entrypoint = entrypoints.server
   // A TUI-only package is not the server's to list; the TUI loads it from its own config.
-  const found = entrypoint || entrypoints.gui || operation.declarationFiles?.[0]
+  const found = entrypoint || entrypoints.gui || operation.declarationFiles?.[0] || operation.widgetDirectories?.[0]
   if (!local && options?.install === false && !found) return { pending: true as const }
   if (!found) return yield* new LoadError({ message: `Plugin entrypoint not found: ${operation.target}` })
   yield* Effect.log({ msg: "loading plugin", id: operation.target, entrypoint: found })
@@ -169,6 +170,19 @@ const load = Effect.fn("PluginModule.load")(function* (
   )).filter((definition) => definition !== undefined)
   const actions = declarations.flatMap((declaration) => (declaration.kind === "Action" ? [declaration.value] : []))
   const subagents = declarations.flatMap((declaration) => (declaration.kind === "subagent" ? [declaration.value] : []))
+  const widgets = yield* Effect.forEach(operation.widgetDirectories ?? [], (directory) =>
+    BusinessWidget.load(directory).pipe(
+      Effect.tap(({ name, asset }) =>
+        "field" in asset
+          ? Effect.logWarning("failed to load business Widget", {
+              target: operation.target,
+              widget: name,
+              field: asset.field,
+            })
+          : Effect.void,
+      ),
+    ),
+  )
   const plugin = server?.plugin ?? {
     id: entrypoints.gui ? Host.packageID(installed ?? { directory: operation.target }) : `business:${operation.target}`,
     effect: () => Effect.void,
@@ -177,6 +191,7 @@ const load = Effect.fn("PluginModule.load")(function* (
     operation,
     server ? server.version : installed?.revision,
     declarations.length > 0 ? Hash.sha256(JSON.stringify(declarations)) : undefined,
+    widgets.map(({ name, revision }) => [name, revision]),
   ])
   // A local plugin's `./gui-experimental` bundle is outside the server entry's import graph: watch it, and let its
   // content change the GUI's revision, so an edit reloads the GUI like a server or TUI edit reloads theirs. A package's
@@ -195,8 +210,19 @@ const load = Effect.fn("PluginModule.load")(function* (
     : {}
   return {
     id: plugin.id,
+    ...(actions.length > 0 || widgets.length > 0
+      ? {
+          declarations: {
+            actions: ActionYaml.catalog(actions),
+            widgets: {
+              package: path.basename(operation.target),
+              assets: new Map(widgets.map(({ name, asset }) => [name, asset])),
+            },
+          },
+        }
+      : {}),
     features: {
-      ...(entrypoint || declarations.length > 0 ? { server: true as const } : {}),
+      ...(entrypoint || declarations.length > 0 || widgets.length > 0 ? { server: true as const } : {}),
       ...(entrypoints.tui ? { tui: true as const } : {}),
       ...(entrypoint && entrypoints.rpc ? { rpc: true as const } : {}),
       ...(entrypoints.gui ? { gui: true as const } : {}),
@@ -207,7 +233,6 @@ const load = Effect.fn("PluginModule.load")(function* (
     revision,
     source: source(operation.target, installed?.version),
     effect: Effect.fnUntraced(function* (host) {
-      if (actions.length > 0) yield* host.experimental.action.register(ActionYaml.catalog(actions))
       for (const definition of subagents) yield* host.experimental.subagent.register(definition)
       yield* plugin.effect({ ...host, options: operation.options })
     }),

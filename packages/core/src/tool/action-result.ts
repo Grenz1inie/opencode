@@ -21,7 +21,7 @@ const name = "show_action_result"
 const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
 const unavailable = () => new Tool.Error({ message: "This Action result is unavailable for display in this session." })
 const displayFailure = (diagnostic: ActionOutput.Diagnostic) => new Tool.Error({
-  message: `Cannot display the saved Action result at ${diagnostic.path}.`,
+  message: `Cannot display the saved Action result at ${diagnostic.package ? diagnostic.package + " / " : ""}${diagnostic.path}.`,
   metadata: { actionDiagnostic: diagnostic },
 })
 

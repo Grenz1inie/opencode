@@ -22,6 +22,7 @@ export type Operation =
       readonly options: Record<string, unknown>
       readonly mtime?: number
       readonly declarationFiles?: readonly string[]
+      readonly widgetDirectories?: readonly string[]
     }
   | {
       readonly type: "remove"
@@ -85,7 +86,7 @@ export const layer = Layer.effect(
           enabled.action_ui.enabled && ".action.yaml",
           enabled.action_ui.enabled && ".type.json",
         ].filter((extension) => extension !== false)
-        const operations = yield* scan(fs, location, entries, extensions)
+        const operations = yield* scan(fs, location, entries, extensions, enabled.action_ui.enabled)
         yield* watchConfiguredSources(entries, operations)
         return operations
       }),
@@ -137,6 +138,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
   location: Location.Interface,
   entries: readonly Entry[],
   extensions: readonly string[],
+  widgets: boolean,
 ) {
   const discovered = yield* Effect.forEach(
     entries.filter((entry): entry is Directory => entry.type === "directory"),
@@ -166,15 +168,26 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         yield* Effect.logWarning("configured plugin path must be a directory", { target: operation.target })
         return Option.none<Operation>()
       }
-      if (extensions.length > 0) {
-        const files = yield* fs.readDirectoryEntries(operation.target).pipe(Effect.orElseSucceed(() => []))
-        const declarationFiles = files
-          .filter((entry) => entry.type === "File" && extensions.some((extension) => entry.name.endsWith(extension)))
-          .map((entry) => path.join(operation.target, entry.name))
-          .toSorted()
-        if (declarationFiles.length > 0) return Option.some<Operation>({ ...operation, declarationFiles })
-      }
-      return Option.some<Operation>(operation)
+      const files = extensions.length > 0
+        ? yield* fs.readDirectoryEntries(operation.target).pipe(Effect.orElseSucceed(() => []))
+        : []
+      const declarationFiles = files
+        .filter((entry) => entry.type === "File" && extensions.some((extension) => entry.name.endsWith(extension)))
+        .map((entry) => path.join(operation.target, entry.name))
+        .toSorted()
+      const widgetRoot = path.join(operation.target, "uiWidgets")
+      const widgetEntries = widgets
+        ? yield* fs.readDirectoryEntries(widgetRoot).pipe(Effect.orElseSucceed(() => []))
+        : []
+      const widgetDirectories = widgetEntries
+        .filter((entry) => entry.type === "Directory")
+        .map((entry) => path.join(widgetRoot, entry.name))
+        .toSorted()
+      return Option.some<Operation>({
+        ...operation,
+        ...(declarationFiles.length > 0 && { declarationFiles }),
+        ...(widgetDirectories.length > 0 && { widgetDirectories }),
+      })
     }),
   ).pipe(Effect.map((operations) => operations.flatMap(Option.toArray)))
   // Explicit config is applied last so it can remove auto-discovered packages.
@@ -188,7 +201,7 @@ const scan = Effect.fn("ConfigPluginSource.scan")(function* (
         : { server: pathToFileURL(operation.target).href }
       // A directory without a server part still lists for its GUI part. A TUI-only directory stays the TUI's own.
       const entrypoint = entrypoints.server ?? entrypoints.gui
-      if (!entrypoint) return operation.declarationFiles?.length ? [operation] : []
+      if (!entrypoint) return operation.declarationFiles?.length || operation.widgetDirectories?.length ? [operation] : []
       if (directory) {
         const root = yield* fs.resolve(operation.target)
         const resolved = yield* fs.resolve(fileURLToPath(entrypoint))

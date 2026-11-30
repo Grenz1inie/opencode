@@ -550,7 +550,7 @@ const dynamicYaml = receiptYaml.replace(receiptWidget, dynamicReceipt)
 const writeDynamicReceipt = (
   directory: string,
   title = "Dynamic loan receipt",
-  issue?: "wrongType" | "missingBody" | "missingSchema",
+  issue?: "wrongType" | "missingBody" | "missingSchema" | "unknownRequired",
 ) =>
   Effect.promise(async () => {
     const root = path.join(directory, "uiWidgets", dynamicReceipt)
@@ -563,7 +563,7 @@ const writeDynamicReceipt = (
           properties: {
             attributes: {
               "lightning:type": "lightning__objectType",
-              required: ["label", "reference", "date"],
+              required: ["label", "reference", issue === "unknownRequired" ? "unknown" : "date"],
               properties: {
                 label: { "lightning:type": issue === "wrongType" ? "lightning__numberType" : "lightning__textType" },
                 reference: { "lightning:type": "lightning__textType" },
@@ -611,7 +611,7 @@ it.live("uses a Widget published as a schema and HXL pair by another plugin", ()
           id: dynamicReceipt,
           label: "Dynamic loan receipt",
           attributes: { label: "RECEIPT-72", reference: "STOCK-70", date: "2028-02-29" },
-          widget: { body: { definition: "tile/widget" } },
+          body: { definition: "tile/widget" },
         },
       })
       expect(mcp.calls).toEqual([{ name: "read_inventory", args: inventoryInput }])
@@ -624,6 +624,7 @@ for (const [issue, field, schemaIssue] of [
   ["unexpected property type", "attributes.label", "wrongType"],
   ["missing HXL file", "loanReceipt.json", "missingBody"],
   ["missing schema file", "schema.json", "missingSchema"],
+  ["required attribute without a declaration", "schema.json.properties.attributes.required.2", "unknownRequired"],
 ] as const) {
   it.live("reports " + issue + " for a dynamic Widget while retaining the successful action result", () =>
     Effect.gen(function* () {
@@ -894,7 +895,7 @@ it.live("keeps invalid and hidden bindings out of the saved Widget", () =>
           receiptYaml.replace("record.details.caption", "modelOnly"),
           { stage: "renderer", path: `widgets.${receiptWidget}.bindings.label` },
         ],
-        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing" }],
+        [receiptYaml.replace(receiptWidget, "library/missing"), { stage: "widget", path: "widgets.library/missing", package: "inventory" }],
       ] as const
     ).entries()) {
       const project = path.join(directory.path, String(index))
