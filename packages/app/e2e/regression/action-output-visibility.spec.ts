@@ -206,6 +206,70 @@ test("renders an extension's declarative Action result using existing tiles", as
   await expect(page.getByText("MODEL_ONLY_FIXTURE")).toHaveCount(0)
 })
 
+test("keeps the data of two selected A2UI results independent", async ({ page }) => {
+  const selected = (key: string, label: string, caption: string) => {
+    const output = { caption }
+    const resultId = `result_${key}`
+    const widget = `sample/${key}`
+    const type = `sample.type.${key}`
+
+    return toolPart(`prt_show_${key}`, "show_action_result", "completed", { resultId }, {
+      metadata: {
+        actionResultSelection: {
+          id: resultId,
+          types: { summary: type },
+          renderer: { type, widget, output: "summary" },
+          origin: { messageID: "msg_source", callID: `prt_source_${key}`, followup: false },
+          result: {
+            outputs: { summary: output },
+            view: {
+              id: widget,
+              label,
+              format: "a2ui",
+              version: "1.0",
+              catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+              attributes: output,
+              body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
+            },
+          },
+        },
+      },
+    })
+  }
+
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [
+      userMessage(),
+      assistantMessage([
+        selected("overview", "Sample overview", "OVERVIEW-22"),
+        selected("status", "Sample status", "STATUS-77"),
+      ]),
+    ],
+  })
+
+  const overview = page.getByRole("region", { name: "Sample overview", exact: true })
+  const status = page.getByRole("region", { name: "Sample status", exact: true })
+  await expect(overview.getByText("OVERVIEW-22", { exact: true })).toBeVisible()
+  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
+
+  await overview.locator("a2ui-surface").evaluate((element) => {
+    // SAFETY: The A2UI element rendered the caption above and exposes its initialized DataModel.
+    const surface = (element as HTMLElement & {
+      surface: { dataModel: { set(path: string, value: string): void } }
+    }).surface
+
+    surface.dataModel.set("/caption", "OVERVIEW-23")
+  })
+  await expect(overview.getByText("OVERVIEW-23", { exact: true })).toBeVisible()
+  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
+  await expect(status.getByText("OVERVIEW-23", { exact: true })).toHaveCount(0)
+
+  await page.reload()
+  await expect(overview.getByText("OVERVIEW-22", { exact: true })).toBeVisible()
+  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
+})
+
 test("keeps an extension Action's empty result, rendered fallback, and execution failure distinct on replay", async ({
   page,
 }) => {
