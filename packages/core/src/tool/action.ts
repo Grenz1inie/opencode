@@ -519,7 +519,7 @@ const jsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject 
 
 function bindView(presentation: ResolvedView, outputs: Schema.JsonObject): ResolvedView {
   const { view, bindings, renderer, contract } = presentation
-  if (!view || (bindings === undefined && !contract)) return presentation
+  if (!view || (view.format !== "a2ui" && bindings === undefined && !contract)) return presentation
 
   const failure = (stage: "renderer" | "widget", ...fields: PropertyKey[]): ResolvedView => ({
     diagnostic: {

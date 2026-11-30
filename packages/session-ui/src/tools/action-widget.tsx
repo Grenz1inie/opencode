@@ -103,13 +103,17 @@ export function renderActionWidget(
   view?: ActionOutput.View,
 ): WidgetResult {
   if (view) {
+    if (view.format === "a2ui") return view.attributes
+      ? { a2ui: { template: view, attributes: view.attributes }, title: view.label }
+      : { diagnostic: `${view.id} · $.attributes`, title: view.label }
+
     const selected = view.output && Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
 
     const attributes = view.attributes ??
       (view.output === undefined ? outputs : isWidgetAttributes(selected) ? selected : undefined)
 
     if (!attributes) return { diagnostic: `${view.id} · $.outputs.${view.output}`, title: view.label }
-    if (view.format === "a2ui") return { a2ui: { template: view, attributes }, title: view.label }
+
     return { ...renderTree(() => Widget.render(view.id, view.body, attributes, view.components)), title: view.label }
   }
 
@@ -264,8 +268,10 @@ function WidgetButton(props: { node: Widget.Rendered; controls: WidgetControls; 
 
   const run = () => {
     if (disabled()) return
+
     if (props.node.followup !== undefined) {
       props.controls.followup?.run(props.node.followup)
+
       return
     }
 

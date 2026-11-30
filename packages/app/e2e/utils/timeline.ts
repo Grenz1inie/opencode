@@ -13,6 +13,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import type { TimelineDetail } from "@opencode/session-ui/timeline/detail"
 import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test"
 import { Schema } from "effect"
+import bookingReceipt from "../../../../examples/flight-booking/extension/uiWidgets/flightReceipt/flightReceipt.json" with { type: "json" }
 import { SERVER, seed, sessionHref } from "./app"
 import { mockOpenCodeServer, type MockServerConfig } from "./mock-server"
 import { installSseTransport } from "./sse-transport"
@@ -23,6 +24,23 @@ export const directory = "C:/OpenCode/TimelineStability"
 export const projectID = "proj_timeline_stability"
 
 export const sessionID = "ses_timeline_stability"
+
+export function a2uiReceipt(reference: string) {
+  const receipt = {
+    reference, route: "杭州 → 成都", date: "2027-03-12", flight: "FB205", times: "15:30–17:55", fare: 920,
+  }
+
+  return {
+    outputs: { receipt },
+    view: {
+      ...bookingReceipt,
+      id: "receipt",
+      label: "Receipt",
+      output: "receipt",
+      attributes: receipt,
+    },
+  }
+}
 
 export const userID = "msg_1000_timeline_user"
 

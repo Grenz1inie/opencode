@@ -44,11 +44,12 @@ export const Node: Schema.Codec<Node> = Schema.Struct({
   ),
 })
 
+export interface Hxl extends Schema.Schema.Type<typeof Hxl> {}
 export const Hxl = Schema.Struct({
-  format: Schema.optionalKey(Schema.Literal("hxl")),
+  format: optional(Schema.Literal("hxl")),
   label: Schema.NonEmptyString,
   body: Node,
-})
+}).annotate({ identifier: "WidgetResource.Hxl" })
 
 const A2uiComponent = Schema.Union([
   Schema.Struct({
@@ -64,10 +65,11 @@ const A2uiComponent = Schema.Union([
       Schema.Struct({ "@path": Schema.NonEmptyString }),
       Schema.Struct({ "@call": Schema.Literal("formatString"), args: Schema.Struct({ value: Schema.String }) }),
     ]),
-    variant: Schema.optionalKey(Schema.Literals(["h1", "h2", "h3", "h4", "h5", "body", "caption"])),
+    variant: optional(Schema.Literals(["body", "caption"])),
   }),
 ])
 
+export interface A2uiTemplate extends Schema.Schema.Type<typeof A2uiTemplate> {}
 export const A2uiTemplate = Schema.Struct({
   format: Schema.Literal("a2ui"),
   version: Schema.Literal("1.0"),
@@ -75,9 +77,11 @@ export const A2uiTemplate = Schema.Struct({
   body: Schema.Array(A2uiComponent).check(
     Schema.makeFilter((components) => components.some((component) => component.id === "root") || "Expected a root component"),
   ),
-})
+}).annotate({ identifier: "WidgetResource.A2uiTemplate" })
 
+export interface A2ui extends Schema.Schema.Type<typeof A2ui> {}
 export const A2ui = Schema.Struct({ label: Schema.NonEmptyString, ...A2uiTemplate.fields })
+  .annotate({ identifier: "WidgetResource.A2ui" })
 
-export const Definition = Schema.Union([Hxl, A2ui])
+export const Definition = Schema.Union([Hxl, A2ui]).annotate({ identifier: "WidgetResource.Definition" })
 export type Definition = typeof Definition.Type

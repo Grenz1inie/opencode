@@ -23,9 +23,11 @@ export default function ActionA2uiWidget(props: { template: ActionOutput.A2uiVie
   }])
 
   const surface = processor.getSurface(surfaceId)
+
   if (!surface) throw new Error("A2UI did not create a Surface")
   const element = new A2uiSurface()
   element.surface = surface
+
   return (
     <section
       aria-label={template.label}

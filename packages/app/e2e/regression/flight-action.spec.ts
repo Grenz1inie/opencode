@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test"
-import { assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+import { a2uiReceipt, assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
 const savedFlights = [
   { number: "CA 1741", departure: "08:20", arrival: "11:10", duration: "2h 50m", fare: 560 },
@@ -103,6 +103,7 @@ test("keeps an empty result and a failed query separate from an earlier success"
 
 test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }) => {
   const card = { sessionID, messageID: "msg_source", callID: "prt_source" }
+
   const result = {
     outputs: { offers: [{ operation: "reserve-A" }, { operation: "reserve-B" }] },
     view: {
@@ -119,19 +120,9 @@ test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }
       },
     },
   }
+
   const runs: unknown[] = []
-  const receipt = {
-    outputs: { confirmation: "Booked B" },
-    view: {
-      id: "receipt",
-      label: "Receipt",
-      format: "a2ui",
-      version: "1.0",
-      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-      body: [{ id: "root", component: "Text", text: { "@path": "/reference" } }],
-      attributes: { reference: "SIM-RECEIPT-B" },
-    },
-  }
+  const receipt = a2uiReceipt("SIM-RECEIPT-B")
   await setupTimeline(page, {
     flags: { action_ui: true },
     messages: [userMessage(), assistantMessage([toolPart("prt_selected", "read_result", "completed", {}, {
@@ -142,6 +133,7 @@ test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }
     })])],
     actionFollowup: (method, body) => {
       if (method === "run") runs.push(body)
+
       return runs.length
         ? { revision: "receipt-1", status: "completed", operations: [], output: receipt }
         : { revision: "updated-offers", status: "completed", operations: [
@@ -155,9 +147,35 @@ test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }
   await expect(page.getByRole("button", { name: "Reserve second" })).toHaveCount(0)
   await offers.getByRole("button", { name: "Choose reserve-B" }).click()
   const saved = page.getByRole("region", { name: "Receipt" })
-  await expect(saved.getByText("SIM-RECEIPT-B", { exact: true })).toBeVisible()
+  await expect(saved.getByText("模拟预订成功", { exact: true })).toBeVisible()
+  await expect(saved.getByText("杭州 → 成都", { exact: true })).toBeVisible()
+  await expect(saved.getByText("2027-03-12 · FB205 · 15:30–17:55", { exact: true })).toBeVisible()
+  await expect(saved.getByText("票价 ¥920", { exact: true })).toBeVisible()
+  await expect(saved.getByText("预订号 SIM-RECEIPT-B", { exact: true })).toBeVisible()
   await expect(offers).toHaveCount(0)
   await page.reload()
-  await expect(saved.getByText("SIM-RECEIPT-B", { exact: true })).toBeVisible()
+  await expect(saved.getByText("预订号 SIM-RECEIPT-B", { exact: true })).toBeVisible()
   expect(runs).toEqual([{ input: { card, revision: "updated-offers", operation: "reserve-B" } }])
+})
+
+test("uses server-bound A2UI attributes and reports a receipt without them", async ({ page }) => {
+  const incomplete = a2uiReceipt("UNBOUND")
+  const { attributes: _, ...view } = incomplete.view
+  const bound = a2uiReceipt("BOUND")
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([
+      toolPart("prt_unbound_receipt", "reserve", "completed", {}, {
+        metadata: { actionOutput: { ...incomplete, view } },
+      }),
+      toolPart("prt_bound_receipt", "reserve", "completed", {}, {
+        metadata: { actionOutput: { ...bound, outputs: { receipt: { ...bound.outputs.receipt, reference: "OTHER-OUTPUT" } } } },
+      }),
+    ])],
+  })
+
+  const incompleteCard = page.locator('[data-timeline-part-id="prt_unbound_receipt"]')
+  await expect(incompleteCard.getByRole("status")).toContainText("attributes")
+  await expect(incompleteCard.locator("a2ui-surface")).toHaveCount(0)
+  await expect(page.getByRole("region", { name: "Receipt" }).getByText("预订号 BOUND", { exact: true })).toBeVisible()
 })

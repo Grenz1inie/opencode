@@ -89,6 +89,7 @@ export function ActionResult(
 
   const controls = createMemo(() => {
     const state = followup.view()
+
     if (data.flag("action_ui") && state.available && state.result)
       return { operations: state.result.operations, busy: state.busy, run: followup.run }
   })
@@ -140,14 +141,18 @@ export function ActionResult(
   const operations = createMemo(() => {
     const tree = widget()?.tree
     const items = controls()?.operations
+
     if (!tree || !items?.length) return items
 
     const bound = new Set<string>()
+
     function visit(node: Widget.Rendered) {
       if (node.followup) bound.add(node.followup)
       node.children.forEach(visit)
     }
+
     visit(tree)
+
     return items.filter(({ id }) => !bound.has(id))
   })
 
