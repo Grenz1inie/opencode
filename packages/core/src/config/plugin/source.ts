@@ -83,6 +83,7 @@ export const layer = Layer.effect(
         const extensions = [
           enabled.action_subagents.enabled && ".subagent.yaml",
           enabled.action_ui.enabled && ".action.yaml",
+          enabled.action_ui.enabled && ".type.json",
         ].filter((extension) => extension !== false)
         const operations = yield* scan(fs, location, entries, extensions)
         yield* watchConfiguredSources(entries, operations)
