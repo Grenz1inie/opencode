@@ -54,6 +54,28 @@ export const Plugin = {
       if (message) return { session, source }
     })
 
+    const resolve = Effect.fnUntraced(function* (state: Effect.Success<ReturnType<typeof read>>, values: Schema.JsonObject) {
+      if (!state) return
+      const { source, session } = state
+      const request = {
+        sessionID: source.sessionID, agent: source.subagent ? source.agent : session.agent ?? source.agent,
+        sessionMetadata: session.metadata, ...(source.subagent && { subagent: source.subagent }),
+      }
+      const tool = yield* tools.findAction(normalizedName({ name: source.action }), request)
+      const registration = tool && ActionFollowupRuntime.registrationFor(tool)
+      if (!tool || !registration || registration.source !== source.registration || tool.options?.actionInvocation) return
+      yield* registration.authorize(request, tool)
+      for (const field of new Set(source.form.fields.map((field) => field.key.split(".")[0]))) {
+        const edits = Object.entries(registration.operations).filter(([, operation]) => operation.kind === "edit" && operation.field === field)
+        const allowed = yield* Effect.findFirst(edits, ([id]) => {
+          const condition = registration.conditions.get(id)
+          return condition ? condition(values, request) : Effect.succeed(true)
+        })
+        if (Option.isNone(allowed)) return
+      }
+      return { tool, agent: request.agent }
+    })
+
     yield* ctx.rpc.register(ActionFormHistory.Definition, {
       open: (input, call) => Effect.gen(function* () {
         const state = yield* read(input)
@@ -61,9 +83,8 @@ export const Plugin = {
         const { source } = state
         if (!input.fork) return { sessionID: source.sessionID, formID: source.formID, form: source.form }
 
-        // The original tool message can already contain the parent's later result.
-        // Copy the preceding history, then restore the unanswered form under child-owned IDs.
-        const child = yield* sessions.fork({ sessionID: source.sessionID, before: source.messageID }).pipe(
+        // Keep the assistant's lead-in and recreate the unanswered form with child-owned IDs.
+        const child = yield* sessions.fork({ sessionID: source.sessionID, before: source.messageID, beforeTool: source.callID }).pipe(
           Effect.mapError(() => call.error("Unavailable", unavailable, null)),
         )
         const fork = { ...source, sessionID: child.id, formID: Form.ID.create(), messageID: SessionMessage.ID.create(), callID: crypto.randomUUID() }
@@ -82,7 +103,7 @@ export const Plugin = {
         return Effect.gen(function* () {
           const state = yield* read(input)
           if (!state) return yield* Effect.fail(call.error("Unavailable", unavailable, null))
-          const { source, session } = state
+          const { source } = state
           const accepted = { sessionID: source.sessionID, formID: source.formID, submissionID: input.submissionID }
           const prior = yield* storage.get(address)
           if (prior !== undefined) {
@@ -95,35 +116,28 @@ export const Plugin = {
           if (invalid) return yield* Effect.fail(call.error("InvalidAnswer", invalid, null))
           const values = source.form.fields.reduce((draft, field) =>
             ActionInput.write(draft, field.key.split("."), input.answer[field.key]), source.draft)
-          const request = {
-            sessionID: source.sessionID, agent: source.subagent ? source.agent : session.agent ?? source.agent,
-            sessionMetadata: session.metadata, ...(source.subagent && { subagent: source.subagent }),
-          }
-          const tool = yield* tools.findAction(normalizedName({ name: source.action }), request)
-          const registration = tool && ActionFollowupRuntime.registrationFor(tool)
-          if (!tool || !registration || registration.source !== source.registration || tool.options?.actionInvocation)
-            return yield* Effect.fail(call.error("Unavailable", unavailable, null))
-          yield* registration.authorize(request, tool).pipe(Effect.mapError(() => call.error("Unavailable", unavailable, null)))
-          for (const field of new Set(source.form.fields.map((field) => field.key.split(".")[0]))) {
-            const edits = Object.entries(registration.operations).filter(([, operation]) => operation.kind === "edit" && operation.field === field)
-            const allowed = yield* Effect.findFirst(edits, ([id]) => {
-              const condition = registration.conditions.get(id)
-              return condition ? condition(values, request) : Effect.succeed(true)
-            })
-            if (Option.isNone(allowed)) return yield* Effect.fail(call.error("Unavailable", unavailable, null))
-          }
+          const targetInput = source.bound ? { ...values, ...source.bound } : values
+          const selected = yield* resolve(state, targetInput).pipe(Effect.mapError(() => call.error("Unavailable", unavailable, null)))
+          if (!selected) return yield* Effect.fail(call.error("Unavailable", unavailable, null))
           const context: Tool.Context = {
             sessionID: source.sessionID, messageID: SessionMessage.ID.create(), id: Tool.CallID.make(crypto.randomUUID()),
-            agent: request.agent, ...(source.subagent && { subagent: source.subagent }), progress: () => Effect.void,
+            agent: selected.agent, ...(source.subagent && { subagent: source.subagent }), progress: () => Effect.void,
           }
           const origin = { source: cardOf(source), revision: source.callID, attemptID: context.id }
-          ActionInteractionHistory.link(context, origin)
+          ActionInteractionHistory.link(context, origin, {
+            bound: source.bound,
+            check: Effect.gen(function* () {
+              const current = yield* resolve(yield* read(input), targetInput)
+              if (!current || current.tool.execute !== selected.tool.execute || current.agent !== selected.agent)
+                return yield* new Tool.Error({ message: unavailable })
+            }),
+          })
           // A lost response or interrupted process must never dispatch this submission a second time.
           yield* storage.set(address, { formID: source.formID })
           yield* ActionInteractionHistory.append(bus, {
             ...origin, kind: "submit", form: formOf(source), known: source.form.known, answer: input.answer,
           })
-          yield* tools.executeRegistered(tool, values, context).pipe(
+          yield* tools.executeRegistered(selected.tool, values, context).pipe(
             Effect.catch((error) => {
               const status = error.metadata?.actionOutcome === "unconfirmed" ? "unconfirmed" : "rejected"
               return storage.set(address, { formID: source.formID, status }).pipe(Effect.andThen(Effect.fail(failure(status))))
