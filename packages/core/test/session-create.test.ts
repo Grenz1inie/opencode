@@ -904,6 +904,69 @@ describe("Session.create", () => {
     }),
   )
 
+  it.effect("forks before a form tool while keeping the preceding assistant question", () =>
+    Effect.gen(function* () {
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const parent = yield* session.create({ location })
+      const sessionID = parent.id
+      const assistantMessageID = SessionMessage.ID.create()
+      const step = { sessionID, assistantMessageID }
+      const agent = Agent.ID.make("build")
+      const model = Model.Ref.make({ id: Model.ID.make("model"), providerID: Provider.ID.make("provider") })
+      yield* session.prompt({ sessionID, text: "查航班", resume: false })
+      yield* SessionInbox.promote(db, bus, sessionID, "steer")
+      yield* bus.publish(SessionEvent.Step.Started, { ...step, agent, model, started: 0 })
+      const question = ["杭州到成都，", "想查哪天？"]
+      for (const [ordinal, text] of question.entries()) {
+        yield* bus.publish(SessionEvent.Text.Started, { ...step, ordinal })
+        yield* bus.publish(SessionEvent.Text.Ended, { ...step, ordinal, text })
+      }
+      const call = { ...step, id: "query" }
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...call, name: "flight" })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...call, input: {}, executed: true })
+      yield* bus.publish(SessionEvent.Tool.Success, { ...call, content: [{ type: "text", text: "quote" }], executed: true })
+      yield* bus.publish(SessionEvent.Text.Started, { ...step, ordinal: 3 })
+      yield* bus.publish(SessionEvent.Text.Ended, { ...step, ordinal: 3, text: "later booking" })
+      yield* bus.publish(SessionEvent.Step.Ended, {
+        ...step, finish: "stop", cost: Money.USD.make(1),
+        tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+      })
+      const before = { sessionID, before: assistantMessageID }
+      const original = yield* session.messages({ sessionID, order: "asc" })
+      const ordinary = yield* session.fork(before)
+      expect(yield* session.context(ordinary.id)).toMatchObject([Expected.user("查航班")])
+      const child = yield* session.fork({ ...before, beforeTool: call.id })
+      const messages = yield* session.messages({ sessionID: child.id, order: "asc" })
+      expect(messages).toMatchObject([
+        Expected.user("查航班"),
+        { type: "assistant", agent, model, content: question.map((text) => ({ type: "text", text })) },
+      ])
+      expect(messages[1].id).not.toBe(assistantMessageID)
+      expect(messages[1]).not.toHaveProperty("cost")
+      expect(Array.from(yield* Stream.runCollect(logEvents(session, child.id))).map((event) => event.type)).toEqual([
+        "session.forked",
+      ])
+      expect(yield* session.messages({ sessionID, order: "asc" })).toEqual(original)
+
+      const formID = SessionMessage.ID.create()
+      yield* bus.publish(SessionEvent.ActionRecorded, {
+        sessionID: child.id, messageID: formID,
+        interaction: {
+          kind: "form", source: { sessionID: child.id, messageID: formID, callID: "child-form" },
+          revision: "1", attemptID: "1",
+        },
+      })
+      const next = yield* session.fork({ sessionID: child.id, before: formID, beforeTool: "child-form" })
+      expect(yield* session.messages({ sessionID: next.id, order: "asc" })).toMatchObject([
+        Expected.user("查航班"),
+        { type: "assistant", content: question.map((text) => ({ type: "text", text })) },
+      ])
+      expect(next.fork?.boundary).toEqual({ type: "before", messageID: formID })
+    }),
+  )
+
   it.effect("forks before the selected boundary message", () =>
     Effect.gen(function* () {
       const session = yield* Session.Service
