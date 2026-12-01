@@ -1,0 +1,20 @@
+name: partner_find_booking
+description: 查询合作方航班预订状态。用户未给日期时省略 date。
+scope: subagent
+target: { kind: typescript, file: lookup.ts, export: lookup }
+inputs:
+  reference: { type: text, title: 预订号, is_required: true }
+  date: { type: date, title: 查询日期, is_required: true, is_user_input: true }
+outputs:
+  booking:
+    type:
+      confirmation: text
+      routeName: text
+      departOn: date
+      serviceNumber: text
+      timeWindow: text
+      amount: integer
+      status: text
+    is_displayable: true
+    filter_from_agent: true
+  status: { type: text }

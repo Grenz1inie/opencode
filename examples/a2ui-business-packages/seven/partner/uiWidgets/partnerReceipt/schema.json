@@ -1,0 +1,15 @@
+{
+  "title": "合作方查询回执",
+  "type": "object",
+  "properties": {
+    "attributes": {
+      "lightning:type": "lightning__objectType",
+      "required": ["receiptCode", "route", "date"],
+      "properties": {
+        "receiptCode": { "lightning:type": "lightning__textType" },
+        "route": { "lightning:type": "lightning__textType" },
+        "date": { "lightning:type": "lightning__dateType" }
+      }
+    }
+  }
+}

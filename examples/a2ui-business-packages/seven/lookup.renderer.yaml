@@ -1,0 +1,7 @@
+renderer:
+  output: booking
+  widget: partnerReceipt
+  bindings:
+    receiptCode: booking.confirmation
+    route: booking.routeName
+    date: booking.departOn
