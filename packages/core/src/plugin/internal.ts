@@ -102,6 +102,7 @@ import { SubagentTool } from "../tool/plugin/subagent.js"
 import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
 import { CodeModeAgents } from "../codemode/agents.js"
 import { ActionExamples } from "../tool/plugin/action-examples.js"
+import { ActionFormRuntime } from "../tool/action-form-history.js"
 import { ActionFollowupRuntime } from "../tool/action-followup.js"
 import { ActionResult } from "../tool/action-result.js"
 import { TodoTool } from "../tool/plugin/todo.js"
@@ -254,6 +255,7 @@ const pre = [
   CodeModeAgentsPlugin.Plugin,
   TodoTool.Plugin,
   ActionExamples.Plugin,
+  ActionFormRuntime.Plugin,
   ActionFollowupRuntime.Plugin,
   ActionResult.Plugin,
   WebFetchTool.Plugin,
