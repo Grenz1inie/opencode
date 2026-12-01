@@ -1,12 +1,12 @@
 import { writeFile } from "node:fs/promises"
-import type { JsonValue } from "@opencode/client/promise"
+import type { JsonValue, SessionMessageInfo } from "@opencode/client/promise"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { expect, test } from "@playwright/test"
 import { Schema } from "effect"
 import publishedReceipt from "../../../../examples/flight-booking/extension/uiWidgets/flightReceipt/flightReceipt.json" with { type: "json" }
 import receipt from "../../../../examples/flight-booking/receipt-preview/receipt.json" with { type: "json" }
 import { receiptEvidence, receiptSha256 } from "../utils/receipt-evidence"
-import { a2uiReceipt, assistantMessage, directory, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+import { a2uiReceipt, assistantMessage, directory, partUpdated, session, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
 const savedFlights = [
   { number: "CA 1741", departure: "08:20", arrival: "11:10", duration: "2h 50m", fare: 560 },
@@ -224,20 +224,22 @@ test("renders missing input only in the Action tool's message", async ({ page })
   expect(replies).toEqual([{ sessionID, formID: form.id, body: { answer: { dateOfTravel: "2026-12-05" } } }])
 })
 
+function receiptSnapshot(reference: string) {
+  return Schema.decodeUnknownSync(Schema.JsonObject)(a2uiReceipt(reference)) as Record<string, JsonValue>
+}
+
 test("keeps the submitted native editor and opens its original route without sending a prompt", async ({ page }) => {
   const messageID = "msg_1100_route"
   const callID = "prt_original_route"
   const formID = "frm_original_route"
   const submissionID = "msg_1200_travel_date"
   const known = { origin: "Hangzhou", destination: "Chengdu" }
-  const form = {
-    id: formID, sessionID, title: "Travel details",
-    fields: [
+  const fields: JsonValue[] = [
       { key: "date", type: "string", format: "date", title: "Departure date", required: true },
       { key: "cabin", type: "string", title: "Cabin", options: [{ value: "Y", label: "Economy" }] },
       { key: "extras", type: "multiselect", title: "Extras", options: [{ value: "bag", label: "Baggage" }] },
-    ],
-  }
+  ]
+  const form = { id: formID, sessionID, title: "Travel details", fields }
   const answer = { date: "2027-03-12", cabin: "Y", extras: ["bag"] }
   const prompts: unknown[] = []
   const source = { sessionID, messageID, callID }
@@ -245,7 +247,7 @@ test("keeps the submitted native editor and opens its original route without sen
   const frozen = { ...link, form, known, reusable: true }
   const formMessage = "msg_1110_date_form"
   const resultMessage = "msg_1250_quote"
-  const quote = a2uiReceipt("QUOTE-ORIGINAL")
+  const quote = receiptSnapshot("QUOTE-ORIGINAL")
   const calls: unknown[] = []
   const childID = "ses_forked_route"
   const reopenedID = "frm_refill"
@@ -253,9 +255,7 @@ test("keeps the submitted native editor and opens its original route without sen
   const readSubmit = Schema.decodeUnknownSync(Schema.Struct({ input: Schema.Struct({
     sessionID: Schema.String, formID: Schema.String, submissionID: Schema.NonEmptyString, answer: Schema.JsonObject,
   }) }))
-  await setupTimeline(page, {
-    flags: { action_ui: true },
-    sessionMessages: [
+  const parent: SessionMessageInfo[] = [
       userMessage(),
       assistantMessage([toolPart(callID, "search_routes", "completed", {}, {
         metadata: { actionOutput: quote },
@@ -267,8 +267,18 @@ test("keeps the submitted native editor and opens its original route without sen
       { type: "system", id: resultMessage, text: "", time: { created: 1700000001300 },
         metadata: { actionInteraction: { ...link, kind: "result", card: source, status: "completed", output: quote } } },
       { ...userMessage(undefined, { id: "msg_1300_change_route", created: 1700000003000 }), text: "Shanghai to Beijing" },
-    ],
-    actionFormHistory(method, body) {
+  ]
+  const child: SessionMessageInfo[] = [parent[0]!, {
+    id: "msg_forked_form", type: "system", text: "", time: { created: 1700000001100 },
+    metadata: { actionInteraction: { ...frozen, kind: "form", source: { ...source, sessionID: childID },
+      form: { ...form, sessionID: childID, id: reopenedID, metadata: { kind: "action", replay: true } } } },
+  }]
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    locale: "zh",
+    sessions: [session(), session({ id: childID, title: "Forked travel search", fork: { sessionID, boundary: { type: "before", messageID } } })],
+    pageMessages: (id) => ({ items: id === childID ? child : parent }),
+    actionFormHistory(method, body): Schema.Json {
       if (method === "open") {
         const { input } = readOpen(body)
         calls.push(input)
@@ -280,32 +290,139 @@ test("keeps the submitted native editor and opens its original route without sen
     },
     onPrompt: (prompt) => { prompts.push(prompt) },
   })
-  await expect(page.getByText("QUOTE-ORIGINAL", { exact: true })).toHaveCount(1)
+  await expect(page.getByText("预订号 QUOTE-ORIGINAL", { exact: true })).toHaveCount(1)
   const result = page.locator(`#message-${resultMessage}`)
-  await expect(result.getByRole("link", { name: "Submission" })).toHaveAttribute("href", `#message-${submissionID}`)
-  await result.getByRole("link", { name: "Submission" }).click()
+  await expect(result.getByRole("link", { name: "本次提交" })).toHaveAttribute("href", `#message-${submissionID}`)
+  await result.getByRole("link", { name: "本次提交" }).click()
   const filled = page.locator('[data-component="user-message"]').filter({ has: page.getByLabel("Departure date") })
   await expect(filled.getByLabel("Departure date")).toBeDisabled()
   await expect(filled.getByLabel("Departure date")).toHaveValue(answer.date)
   await expect(filled.getByRole("checkbox", { name: "Baggage" })).toBeChecked()
   await expect(filled.getByText("Economy", { exact: true })).toBeVisible()
-  await filled.getByRole("link", { name: "Source form" }).click()
-  const original = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "Fill again" }) })
+  await filled.getByRole("link", { name: "来源表单" }).click()
+  const original = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "重新填写" }) })
   await expect(original.getByText("Hangzhou", { exact: true })).toBeVisible()
   await expect(original.getByText("Chengdu", { exact: true })).toBeVisible()
-  await expect(original.getByRole("button", { name: "Fork from this form" })).toBeEnabled()
-  await original.getByRole("button", { name: "Fill again" }).click()
-  const openForm = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "Submit", exact: true }) })
+  await expect(original.getByRole("button", { name: "从此表单分叉" })).toBeEnabled()
+  await original.getByRole("button", { name: "重新填写" }).click()
+  const openForm = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "提交", exact: true }) })
   await expect(openForm.getByText("Hangzhou", { exact: true })).toBeVisible()
   await expect(openForm.getByText("Chengdu", { exact: true })).toBeVisible()
   await openForm.getByLabel("Departure date").fill("2027-03-13")
-  await openForm.getByRole("button", { name: "Submit", exact: true }).click()
-  await expect(original.getByRole("button", { name: "Fill again" })).toBeEnabled()
+  await openForm.getByRole("button", { name: /^Cabin/ }).click()
+  await page.getByRole("option", { name: "Economy", exact: true }).click()
+  await openForm.getByText("Baggage", { exact: true }).click()
+  await expect(openForm.getByRole("checkbox", { name: "Baggage" })).toBeChecked()
+  await openForm.getByRole("button", { name: "提交", exact: true }).click()
+  await expect(original.getByRole("button", { name: "重新填写" })).toBeEnabled()
   expect(calls).toEqual([
     { sessionID, formID, fork: false },
-    { sessionID, formID: reopenedID, submissionID: expect.any(String), answer: { date: "2027-03-13" } },
+    { sessionID, formID: reopenedID, submissionID: expect.any(String), answer: { ...answer, date: "2027-03-13" } },
   ])
+  await original.getByRole("button", { name: "从此表单分叉" }).click()
+  await expect(page).toHaveURL(new RegExp(childID))
+  await expect(page.getByRole("heading", { name: "Forked travel search" })).toBeVisible()
+  await expect(openForm.getByLabel("Departure date")).toBeEditable()
+  await expect(page.getByText("预订号 QUOTE-ORIGINAL", { exact: true })).toHaveCount(0)
+  await expect(page.getByText("Shanghai to Beijing", { exact: true })).toHaveCount(0)
+  expect(calls).toHaveLength(3)
+  expect(calls[2]).toEqual({ sessionID, formID, fork: true })
+  await page.reload()
+  await expect(openForm.getByText("Hangzhou", { exact: true })).toBeVisible()
+  await openForm.getByLabel("Departure date").fill("2027-03-14")
+  await openForm.getByRole("button", { name: "提交", exact: true }).click()
+  await expect.poll(() => calls.length).toBe(4)
+  expect(calls[3]).toEqual({ sessionID: childID, formID: reopenedID, submissionID: expect.any(String), answer: { date: "2027-03-14" } })
   expect(prompts).toEqual([])
+})
+
+test("reopens the Chinese booking history with distinct decisions and outcomes", async ({ page }, testInfo) => {
+  const source = { sessionID, messageID: "msg_quote", callID: "quote" }
+  const quote = receiptSnapshot("SAVED-QUOTE")
+  const receipt = receiptSnapshot("SAVED-RECEIPT")
+  const choices: { type: "system" | "user"; data: Record<string, JsonValue> }[] = [
+    { type: "system", data: { kind: "result", attemptID: "quote", status: "completed", output: quote } },
+    { type: "user", data: { kind: "select", attemptID: "second", label: "预订第二班", details: ["FB205"] } },
+    { type: "user", data: { kind: "cancel", attemptID: "second" } },
+    { type: "user", data: { kind: "select", attemptID: "first", label: "预订第一班", details: ["CA101"] } },
+    { type: "user", data: { kind: "confirm", attemptID: "first" } },
+    { type: "system", data: { kind: "result", attemptID: "first", status: "completed", output: receipt } },
+    { type: "system", data: { kind: "result", attemptID: "change", status: "failed" } },
+    { type: "user", data: { kind: "retry", attemptID: "retry-change" } },
+    { type: "system", data: { kind: "result", attemptID: "retry-change", status: "unconfirmed" } },
+  ]
+  const messages = choices.map(({ type, data }, index) => ({
+    id: `msg_history_${index}`, type, text: "", time: { created: 1700000001000 + index },
+    metadata: { actionInteraction: { source, revision: "quote", ...data } },
+  }))
+  const writes: unknown[] = []
+  await setupTimeline(page, {
+    locale: "zh",
+    viewport: { width: 1400, height: 1800 },
+    flags: { action_ui: true },
+    sessionMessages: [userMessage(), ...messages],
+    actionFollowup(method, input) {
+      if (method !== "get") writes.push(input)
+      return null
+    },
+    onPrompt: (input) => { writes.push(input) },
+  })
+  await expect(page.getByText("结果待核实", { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.locator('section[aria-label] > details > summary')).toHaveText([
+    "办理结果", "预订第二班", "已取消", "预订第一班", "已确认", "办理结果", "办理结果", "已重试", "办理结果",
+  ])
+  await expect(page.locator("#message-msg_history_2")).toContainText("已取消")
+  await expect(page.locator("#message-msg_history_4")).toContainText("已确认")
+  const saved = page.locator("#message-msg_history_5")
+  await expect(saved.getByText("预订号 SAVED-RECEIPT", { exact: true })).toBeVisible()
+  await expect(saved.getByRole("link", { name: "当时的选择" })).toHaveAttribute("href", "#message-msg_history_3")
+  await expect(saved.getByRole("link", { name: "来源结果" })).toHaveAttribute("href", "#message-msg_history_0")
+  await expect(page.locator("#message-msg_history_6")).toContainText("办理失败")
+  await expect(page.locator("#message-msg_history_7")).toContainText("已重试")
+  await expect(page.locator("#message-msg_history_8")).toContainText("结果待核实")
+  await page.screenshot({ path: testInfo.outputPath("business-history.png") })
+  await saved.getByRole("link", { name: "当时的选择" }).click()
+  await expect(page.locator("#message-msg_history_3")).toContainText("CA101")
+  expect(writes).toEqual([])
+})
+
+test("shows copied parent forms and results in a child without contacting their owner", async ({ page }) => {
+  const parent = "ses_original_parent"
+  const source = { sessionID: parent, messageID: "msg_parent", callID: "prt_offer" }
+  const base = { source, revision: source.callID, attemptID: source.callID }
+  const form = { id: "frm_parent_date", sessionID: parent, title: "Parent form",
+    fields: [{ key: "date", type: "string", format: "date", title: "Departure date" }] }
+  const snapshot = receiptSnapshot("PARENT-ONLY")
+  const calls: unknown[] = []
+  const user = { ...userMessage([], { id: "msg_copy_2" }), metadata: {
+    actionInteraction: { ...base, kind: "submit", form, answer: { date: "2027-03-12" } },
+  } }
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    sessions: [session({ id: parent, title: "Parent" }), session({ fork: { sessionID: parent, boundary: { type: "through", messageID: "msg_parent" } } })],
+    sessionMessages: [
+      userMessage(),
+      { id: "msg_copy_1", type: "system", text: "", time: { created: 1700000001000 },
+        metadata: { actionInteraction: { ...base, kind: "form", form, reusable: true } } },
+      user,
+      { id: "msg_copy_3", type: "system", text: "", time: { created: 1700000003000 },
+        metadata: { actionInteraction: { ...base, kind: "result", status: "completed", card: source, output: snapshot } } },
+    ],
+    actionFollowup(method, body) { calls.push({ method, body }); return null },
+    actionFormHistory(method, body) { calls.push({ method, body }); return null },
+    onPrompt(input) { calls.push(input) },
+  })
+  await expect(page.getByText("预订号 PARENT-ONLY", { exact: true })).toBeVisible()
+  const result = page.locator("#message-msg_copy_3")
+  await result.getByRole("link", { name: "Submission" }).click()
+  const submitted = page.locator("#message-msg_copy_2")
+  await expect(submitted.getByLabel("Departure date")).toHaveValue("2027-03-12")
+  await submitted.getByRole("link", { name: "Source form" }).click()
+  await expect(page.locator("#message-msg_copy_1").getByLabel("Departure date")).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Fill again" })).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Fork from this form" })).toHaveCount(0)
+  expect(calls).toEqual([])
 })
 
 test("requests the declared Action for the selected quote in a reordered collection", async ({ page }) => {
