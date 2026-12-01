@@ -1,3 +1,4 @@
+import { ActionOutput } from "@opencode/action-ui"
 import type { SessionMessageAssistant } from "@opencode/client/promise"
 import { getFilename } from "@opencode/util/path"
 import { Option, Predicate, Schema } from "effect"
@@ -214,9 +215,10 @@ function placeFact(tool: Tool, id: string, read: Reads, scriptDiffs = true): Pla
     name,
     tool: tool.name,
     mode: modes.get(name) ?? "tool",
-    actionResult: state.status === "completed" && Object.hasOwn(metadata, "actionResult")
-      ? "stored"
-      : isActionResult(tool.name, metadata) ? "visible" : undefined,
+    actionResult:
+      state.status === "completed" && Object.hasOwn(metadata, "actionResult") && !ActionOutput.automaticallyDisplayed(metadata)
+        ? "stored"
+        : isActionResult(tool.name, metadata) ? "visible" : undefined,
     status: state.status,
     failed: !stopped && currentToolFailed({ ...tool, name }),
     stopped,
