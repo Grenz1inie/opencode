@@ -34,11 +34,13 @@ export function compileWidget(source: string, contract: string) {
       validateBinding(component.text["@path"], fields, `${component.id}.text`)
       continue
     }
-    for (const expression of expressions.parse(component.text.args.value)) {
-      validateExpression(expression, fields, `${component.id}.text.args.value`)
-    }
+    validateFormatString(component.text.args.value, fields, `${component.id}.text.args.value`)
   }
   return widget
+}
+
+function validateFormatString(value: string, fields: BusinessWidget.Field, location: string) {
+  for (const expression of expressions.parse(value)) validateExpression(expression, fields, location)
 }
 
 function validateExpression(
@@ -48,8 +50,14 @@ function validateExpression(
 ) {
   if (!expression || typeof expression !== "object") return
   if ("path" in expression && typeof expression.path === "string") validateBinding(expression.path, fields, location)
-  if ("call" in expression) {
-    for (const argument of Object.values(expression.args ?? {})) validateExpression(argument, fields, location)
+  if (!("call" in expression)) return
+  for (const [name, argument] of Object.entries(expression.args ?? {})) {
+    // The renderer parses each formatString value as its own template.
+    if (expression.call === "formatString" && name === "value" && typeof argument === "string") {
+      validateFormatString(argument, fields, location)
+      continue
+    }
+    validateExpression(argument, fields, location)
   }
 }
 
