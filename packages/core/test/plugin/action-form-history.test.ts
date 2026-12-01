@@ -55,9 +55,11 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
           followups: { change: { kind: "edit", field: "date", label: "Change date" } },
         }],
         types: { text: Schema.String },
-        targets: { schedule: (input) => Effect.sync(() => {
+        targets: { schedule: (input) => Effect.suspend(() => {
           calls.push(input)
-          return { receipt: "Recorded " + input.date }
+          return input.date === "2027-03-15"
+            ? Effect.fail(new Tool.Error({ message: "No service on that date" }))
+            : Effect.succeed({ receipt: "Recorded " + input.date })
         }) },
       }).pipe(Effect.andThen(ctx.experimental.subagent.register({
         ...subagent, description: "Schedules", instructions: "Find a service.", actions: [name],
@@ -150,5 +152,10 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     })
     expect((yield* select(sessionID).pipe(Effect.flip)).message).toContain("unavailable")
     expect(calls).toHaveLength(3)
+    const rejected = { ...attempt, submissionID: "rejected-date", answer: { date: "2027-03-15" } }
+    const failures = yield* Effect.all([client.submit(rejected).pipe(Effect.flip), client.submit(rejected).pipe(Effect.flip)],
+      { concurrency: 2 })
+    expect(failures.map((failure) => failure.type)).toEqual(["Rejected", "Rejected"])
+    expect(calls.filter((call) => call.date === "2027-03-15")).toHaveLength(1)
   }),
 )

@@ -3,7 +3,7 @@ export * as ActionFormRuntime from "./action-form-history.js"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFormHistory } from "@opencode/schema/action-form-history"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
 import { Form } from "../form.js"
@@ -17,6 +17,9 @@ import { ActionInteractionHistory } from "./action-interaction.js"
 import { normalizedName } from "./runtime.js"
 
 const unavailable = "This form is unavailable in this session."
+const failureState = Schema.decodeUnknownOption(Schema.Struct({
+  formID: Form.ID, status: Schema.Literals(["rejected", "unconfirmed"]),
+}))
 
 function cardOf(source: ActionFormSource.Source) {
   return { sessionID: source.sessionID, messageID: source.messageID, callID: source.callID }
@@ -73,6 +76,9 @@ export const Plugin = {
       }),
       submit: (input, call) => {
         const address = "opencode.action-form-submit:" + JSON.stringify([input.sessionID, input.submissionID])
+        const failure = (status: "rejected" | "unconfirmed") => status === "rejected"
+          ? call.error("Rejected", "The Action could not complete this submission.", null)
+          : call.error("Conflict", "The outcome of this submission is unconfirmed.", null)
         return Effect.gen(function* () {
           const state = yield* read(input)
           if (!state) return yield* Effect.fail(call.error("Unavailable", unavailable, null))
@@ -81,6 +87,8 @@ export const Plugin = {
           const prior = yield* storage.get(address)
           if (prior !== undefined) {
             if (prior === source.formID) return accepted
+            const last = Option.getOrUndefined(failureState(prior))
+            if (last?.formID === source.formID) return yield* Effect.fail(failure(last.status))
             return yield* Effect.fail(call.error("Conflict", "This submission has already been claimed.", null))
           }
           const invalid = Form.validateAnswer(source.form.fields, input.answer)
@@ -116,7 +124,10 @@ export const Plugin = {
             ...origin, kind: "submit", form: formOf(source), known: source.form.known, answer: input.answer,
           })
           yield* tools.executeRegistered(tool, values, context).pipe(
-            Effect.mapError(() => call.error("Rejected", "The Action could not complete this submission.", null)),
+            Effect.catch((error) => {
+              const status = error.metadata?.actionOutcome === "unconfirmed" ? "unconfirmed" : "rejected"
+              return storage.set(address, { formID: source.formID, status }).pipe(Effect.andThen(Effect.fail(failure(status))))
+            }),
           )
           yield* storage.set(address, source.formID)
           return accepted
