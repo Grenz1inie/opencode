@@ -11,6 +11,8 @@ import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { KV } from "@opencode/core/kv"
+import { Mcp } from "@opencode/core/mcp/index"
+import { AbsolutePath } from "@opencode/core/schema"
 import { Plugin } from "@opencode/core/plugin"
 import { BusinessWidget } from "@opencode/core/plugin/business-widget"
 import { PluginHost } from "@opencode/core/plugin/host"
@@ -31,6 +33,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { bookingEditor, bookingType } from "../fixture/action-input"
+import { emptyMcp } from "../fixture/mcp"
 import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer, PluginTestLayer } from "./fixture"
@@ -248,6 +251,100 @@ it.live("retries a failed Action edit with the saved input", () =>
 )
 
 const scopedSession = Session.ID.make("ses_action")
+
+for (const scenario of ["bound route", "moved session", "revoked edit", "removed tool"] as const) {
+  const received: Array<Parameters<Mcp.Interface["callTool"]>[0]> = []
+  let permission = Effect.void
+  const replayTest = testEffect(makePluginTestLayer(Layer.mock(Permission.Service, {
+    assert: () => permission,
+    assertNotDenied: () => Effect.void,
+  }), undefined, [Mcp.node.replace(Layer.succeed(Mcp.Service, {
+    ...emptyMcp,
+    callTool: (input) => Effect.sync(() => {
+      received.push(input)
+      return { isError: false, structured: { receipt: "ok" }, content: [] }
+    }),
+  }))]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui"))))
+
+  replayTest.live("saved query replay at dispatch: " + scenario, () => Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const sessions = yield* CoreSession.Service
+    const tools = yield* Tool.Service
+    const forms = yield* Form.Service
+    const bus = yield* Bus.Service
+    const host = yield* PluginHost.make(plugins, ActionFormRuntime.Plugin.id)
+    yield* ActionFormRuntime.Plugin.effect(host)
+    const client = host.rpc(ActionFormHistory.Definition)
+    const session = yield* host.session.create({ metadata: { route: "before-answer" } })
+    const sessionID = session.id
+    const name = "search_bound_route"
+    let editable = true
+    yield* plugins.activate([extension("bound-route", {
+      actions: [{
+        name, target: "lookup", description: "Search on the bound route.",
+        inputs: {
+          route: { type: "text", is_required: true, bind: ({ sessionMetadata }) => Effect.succeed(sessionMetadata?.route) },
+          date: { type: "lightning__dateType", is_required: true, is_user_input: true },
+        },
+        outputs: { receipt: { type: "text", is_displayable: true } },
+        followups: { edit: { kind: "edit", field: "date", label: "Change date", available: () => Effect.succeed(editable) } },
+      }],
+      types: { text: Schema.String },
+      targets: { lookup: { kind: "mcp", server: "routes", tool: "lookup" } },
+    })])
+    const agent = Agent.defaultID
+    const messageID = SessionMessage.ID.create()
+    const event = { sessionID, assistantMessageID: messageID }
+    const id = "query"
+    yield* bus.publish(SessionEvent.Step.Started, {
+      ...event, agent, model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }, started: 0,
+    })
+    yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id, name })
+    yield* bus.publish(SessionEvent.Tool.Called, { ...event, id, input: {}, executed: true })
+    const snapshot = yield* tools.snapshot()
+    const initial = yield* openForm(snapshot.execute({
+      sessionID, messageID, agent, call: { type: "tool-call", id, name, input: {} },
+    }))
+    yield* sessions.setMetadata({ sessionID, metadata: { route: "private-original-route" } })
+    yield* forms.reply({ id: initial.form.id, answer: { date: "2027-03-12" } })
+    yield* Fiber.join(initial.fiber)
+    expect(received.map((call) => call.args)).toEqual([{ route: "private-original-route", date: "2027-03-12" }])
+    yield* sessions.setMetadata({ sessionID, metadata: { route: "private-new-route" } })
+    const source = { sessionID, formID: initial.form.id }
+    if (scenario === "bound route") {
+      for (const fork of [false, true]) {
+        const opened = yield* client.open({ ...source, fork })
+        expect(JSON.stringify(opened)).not.toContain("private-")
+        const date = fork ? "2027-03-14" : "2027-03-13"
+        yield* client.submit({ sessionID: opened.sessionID, formID: opened.formID, submissionID: date, answer: { date } })
+        expect(received.at(-1)).toMatchObject({ sessionID: opened.sessionID, args: { date, route: "private-original-route" } })
+        expect(JSON.stringify(yield* sessions.messages({ sessionID: opened.sessionID }))).not.toContain("private-")
+      }
+      expect(received).toHaveLength(3)
+      return
+    }
+    const waiting = yield* Deferred.make<void>()
+    const release = yield* Deferred.make<void>()
+    permission = Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Deferred.await(release)))
+    const pending = yield* client.submit({ ...source, submissionID: "replay", answer: { date: "2027-03-13" } })
+      .pipe(Effect.result, Effect.forkChild)
+    yield* Effect.raceFirst(Deferred.await(waiting), Fiber.join(pending).pipe(Effect.andThen(Effect.die("Missing permission request"))))
+    if (scenario === "moved session") {
+      const directory = AbsolutePath.make((yield* tmpdirScoped()).path)
+      yield* bus.publish(SessionEvent.Moved, { sessionID, location: { directory }, projectID: session.projectID })
+      expect((yield* sessions.get(sessionID)).location.directory).toBe(directory)
+    }
+    if (scenario === "revoked edit") editable = false
+    if (scenario === "removed tool") yield* tools.transform((editor) => editor.remove(name))
+    yield* Deferred.succeed(release, undefined)
+    const result = yield* Fiber.join(pending)
+    expect(received).toHaveLength(1)
+    expect(result._tag).toBe("Failure")
+  }).pipe(Effect.ensuring(Effect.sync(() => {
+    received.length = 0
+    permission = Effect.void
+  }))))
+}
 
 scoped.live("preserves the user fallback when selecting a saved Action with an invalid Widget", () =>
   Effect.gen(function* () {
