@@ -19,6 +19,8 @@ $project
 
 按仓库的[原生聊天启动步骤](../../docs/business-subagents/README.md#2-打开原生聊天)运行当前分支的服务和 Web App。在页面打开上面输出的项目目录，新建会话，选 `flight-desk`。服务进程的 PATH 需要包含 Bun。OpenCode 会通过 stdio 启动 `ticketdesk`。
 
+从 `flight.booking@v1` 升级时，在原项目目录更新 `extension` 和 `booking-mcp.ts`，并在 `opencode.json` 中将 `agents.flight-desk.subagents` 下的 `flight.booking` 改为 `v2`。保留原会话数据库。重新打开项目后仍可查看已保存的回执，重新查询即可取得新版报价卡。
+
 ## 走一遍预订
 
 1. 输入「查杭州到成都的航班」。在该消息的「出发日期」表单中填 `2027-03-12`。提交后显示 FB101（08:10–10:25，¥680）、FB205（15:30–17:55，¥920）和 FB312（18:50–21:05，¥760）。
@@ -28,7 +30,7 @@ $project
 
 ## 业务包
 
-[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v1](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、改期和重试，并把 `offers.records` 绑定到[报价卡](./extension/uiWidgets/flightOffer/flightOffer.json)。报价卡由[同一份 Express 模板](./express-authoring/sample/flight-offer.express)生成，按钮调用 `runAction(operation="book")`。宿主从该按钮所属的已保存记录读取报价编号和确认信息，再把报价编号交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。
+[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v2](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、改期和重试，并把 `offers.records` 绑定到[报价卡](./extension/uiWidgets/flightOffer/flightOffer.json)。报价卡由[同一份 Express 模板](./express-authoring/sample/flight-offer.express)生成，按钮调用 `runAction(operation="book")`。宿主从该按钮所属的已保存记录读取报价编号和确认信息，再把报价编号交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。
 
 [模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板。确认完成后，原消息中的回执显示接口返回的预订号。用户另发消息请模型比较时，模型使用本次查询提供的班次和时段。
 

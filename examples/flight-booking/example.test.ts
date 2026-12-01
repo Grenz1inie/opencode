@@ -32,15 +32,22 @@ beforeAll(async () => {
 }, 30_000) // Cold-start a real Bun MCP process on Windows.
 afterAll(() => client.close())
 
-test("the host mounts both actions and requires confirmation for widget bookings", async () => {
+test("the host pins the record booking role to v2 and mounts its declared actions", async () => {
   const config = Schema.decodeUnknownSync(Config.Info, { onExcessProperty: "error" })(host)
   const main = Schema.decodeUnknownSync(ConfigAgent.MainAgent)(await yaml("main.agent.yaml"))
-  const role = Schema.decodeUnknownSync(Agent.BusinessSubagent)(await yaml("booking.subagent.yaml"))
+  const role = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })(
+    await yaml("booking.subagent.yaml"),
+  )
   const agent = config.agents?.[host.default_agent]
+  const route = main.subagent_routes?.[0]
   expect(agent?.main_agent).toBe(main.name)
-  expect(main.subagent_routes?.[0]?.target).toBe(role.name)
-  expect(agent?.subagents?.[role.name]).toBe(role.version)
-  expect(role.actions).toEqual([search.name, book.name])
+  expect(route?.target).toBe(role.name)
+  expect(agent?.subagents?.[role.name]).toBe("v2")
+  expect(role.version).toBe("v2")
+
+  const mounted = role.actions.map((name) => catalog.actions.find((action) => action.name === name))
+  expect(mounted).toEqual([search, book])
+  expect(catalog.renderers?.[search.renderer!]?.collection).toMatchObject({ path: "offers.records", key: "offerId" })
   expect(book).toMatchObject({ invocation: "widget", confirmation: { title: "确认预订航班" } })
   expect(search.inputs.date).toMatchObject({ is_required: true, is_user_input: true })
   expect(search.followups).toMatchObject({ "change-date": { kind: "edit", field: "date" }, retry: { kind: "retry" } })

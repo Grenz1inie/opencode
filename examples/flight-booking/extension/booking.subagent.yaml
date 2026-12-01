@@ -1,5 +1,5 @@
 name: flight.booking
-version: v1
+version: v2
 description: 查询模拟航班、展示可选报价、办理预订并出具回执。
 instructions: >
   用 flight_search 查询单程航班。始发地、目的地或日期缺失时省略该字段，让表单收集。
