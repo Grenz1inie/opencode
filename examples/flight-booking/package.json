@@ -6,6 +6,8 @@
     "@modelcontextprotocol/server": "2.4.0"
   },
   "devDependencies": {
+    "@a2ui/lit": "0.16.0",
+    "@a2ui/web_core": "0.16.1",
     "@modelcontextprotocol/client": "2.4.0"
   }
 }
