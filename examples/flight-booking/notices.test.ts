@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 test("the receipt preview serves the browser distribution's A2UI notices", async () => {
   const server = Bun.spawn([process.execPath, "run", "receipt-preview/serve.ts", "0"], {
     cwd: import.meta.dir,
+    windowsHide: true,
     stdout: "pipe",
   })
   try {
