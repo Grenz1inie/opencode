@@ -167,6 +167,7 @@ test("the installed search uses the authored Express Widget with a declared book
   expect(await Bun.file(path.join(widget, renderer.widget + ".json")).json()).toEqual(compiled)
   expect(compiled.body).toContainEqual(expect.objectContaining({
     component: "Button",
+    variant: "primary",
     action: { functionCall: { "@call": "runAction", args: { operation: "book" } } },
   }))
 })

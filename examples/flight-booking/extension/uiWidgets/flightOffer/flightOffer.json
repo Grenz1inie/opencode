@@ -87,6 +87,7 @@
       "id": "book",
       "component": "Button",
       "child": "bookLabel",
+      "variant": "primary",
       "action": {
         "functionCall": {
           "@call": "runAction",

@@ -64,6 +64,7 @@ const A2uiComponent = Schema.Union([
     id: Schema.NonEmptyString,
     component: Schema.Literal("Button"),
     child: Schema.NonEmptyString,
+    variant: optional(Schema.Literals(["default", "primary", "borderless"])),
     action: Schema.Union([
       Schema.Struct({ event: Schema.Struct({ name: Schema.NonEmptyString }) }),
       Schema.Struct({ functionCall: ActionFollowup.FunctionCall }),
