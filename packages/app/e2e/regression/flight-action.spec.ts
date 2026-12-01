@@ -43,10 +43,34 @@ test("renders flight cards from the tool's user projection at 390 pixels", async
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test("restores a flight card saved with legacy metadata after reload", async ({ page }) => {
+test("restores legacy flight cards alongside A2UI and a failed presentation", async ({ page }) => {
   const trip = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-06" }
+  const source = { messageID: "msg_archived_quote", callID: "prt_archived_quote", followup: true }
+
+  const archived: JsonValue = {
+    outputs: { quote: "HXL-ARCHIVED" },
+    view: {
+      id: "archive/quote",
+      label: "Archived HXL quote",
+      body: {
+        definition: "tile/widget",
+        children: [
+          { definition: "tile/text", attributes: { text: "{!$attrs.quote}" } },
+          { definition: "tile/button", attributes: {
+            label: "Change archived date",
+            actions: { click: [{ definition: "action/followup", attributes: { operation: "edit" } }] },
+          } },
+        ],
+      },
+    },
+  }
+
+  const diagnostic = { stage: "widget", path: "widgets.archive/missing" }
+  const literal = '{"component":"Text","marker":"PUBLIC-LOOKUP"}'
+  let runs = 0
 
   await setupTimeline(page, {
+    flags: { action_ui: true },
     messages: [
       userMessage(),
       assistantMessage([
@@ -61,18 +85,65 @@ test("restores a flight card saved with legacy metadata after reload", async ({ 
             },
           },
         }),
+        toolPart("prt_archived_selection", "show_action_result", "completed", { resultId: "archived" }, {
+          metadata: { actionResultSelection: { id: "archived", types: { quote: "text" }, origin: source, result: archived } },
+        }),
+        toolPart("prt_current_lookup", "read_lookup", "completed", {}, {
+          metadata: {
+            actionOutput: {
+              outputs: { caption: literal },
+              view: {
+                id: "current/lookup",
+                label: "Current A2UI lookup",
+                format: "a2ui",
+                version: "1.0",
+                catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+                attributes: { caption: literal },
+                body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
+              },
+            },
+          },
+        }),
+        toolPart("prt_failed_lookup", "show_action_result", "error", { resultId: "failed" }, {
+          error: "PRIVATE-LOOKUP",
+          metadata: { actionOutput: { outputs: { caption: literal } }, actionDiagnostic: diagnostic },
+        }),
       ]),
     ],
+    actionFollowup: (method) => {
+      if (method === "run") runs++
+
+      return { revision: source.callID, status: "completed", operations: [{ id: "edit", label: "Change archived date" }], output: archived }
+    },
   })
 
-  const card = page.getByRole("region", { name: "Flight results", exact: true })
-  await expect(card).toContainText("杭州 → 成都")
+  async function assertReplay() {
+    const legacy = page.getByRole("region", { name: "Flight results", exact: true })
+    const flight = legacy.getByRole("article").filter({ hasText: "CA 1741" })
+    await expect(flight).toContainText("杭州 → 成都")
+    await expect(flight).toContainText("2026-12-06")
+    await expect(flight).toContainText("¥570")
+    await expect(legacy.getByRole("button")).toHaveCount(0)
+
+    const hxl = page.getByRole("region", { name: "Archived HXL quote", exact: true })
+    await expect(hxl.getByText("HXL-ARCHIVED", { exact: true })).toBeVisible()
+    await expect(hxl.getByRole("button", { name: "Change archived date", exact: true })).toBeEnabled()
+
+    const current = page.getByRole("region", { name: "Current A2UI lookup", exact: true })
+    await expect(current.locator("a2ui-surface").getByText(literal, { exact: true })).toBeVisible()
+    await expect(page.locator("a2ui-surface")).toHaveCount(1)
+
+    const failed = page.locator('[data-timeline-part-id="prt_failed_lookup"]')
+    await expect(failed.getByRole("alert")).toHaveText("Widget output could not be displayed (widgets.archive/missing).")
+    await expect(failed.locator("pre")).toHaveText(JSON.stringify({ caption: literal }, null, 2))
+    await expect(failed.getByRole("button")).toHaveCount(0)
+    await expect(page.getByText("PRIVATE-LOOKUP")).toHaveCount(0)
+  }
+
+  await assertReplay()
   await page.reload()
-  const flight = card.getByRole("article").filter({ hasText: "CA 1741" })
-  await expect(flight).toContainText("杭州 → 成都")
-  await expect(flight).toContainText("2026-12-06")
-  await expect(flight).toContainText("¥570")
-  await expect(card.getByRole("button")).toHaveCount(0)
+  await assertReplay()
+  expect(runs).toBe(0)
 })
 
 test("keeps an empty result and a failed query separate from an earlier success", async ({ page }) => {

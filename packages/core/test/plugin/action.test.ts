@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import path from "node:path"
 import { ActionOutput, Widget } from "@opencode/action-ui"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
@@ -6,10 +7,15 @@ import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
 import { KV } from "@opencode/core/kv"
 import { Plugin } from "@opencode/core/plugin"
+import { BusinessWidget } from "@opencode/core/plugin/business-widget"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Permission } from "@opencode/core/permission"
+import { Session as CoreSession } from "@opencode/core/session"
+import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
+import { toSessionError } from "@opencode/core/session/to-session-error"
 import { Tool } from "@opencode/core/tool"
 import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
+import { ActionResult } from "@opencode/core/tool/action-result"
 import type { Catalog, Definition } from "@opencode/plugin/action"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { Model } from "@opencode/schema/model"
@@ -19,6 +25,7 @@ import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Deferred, Effect, Fiber, Layer, Schema } from "effect"
 import { bookingEditor, bookingType } from "../fixture/action-input"
+import { tmpdirScoped } from "../fixture/tmpdir"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer, PluginTestLayer } from "./fixture"
 
@@ -186,6 +193,135 @@ it.live("retries a failed Action edit with the saved input", () =>
 )
 
 const scopedSession = Session.ID.make("ses_action")
+
+scoped.live("preserves the user fallback when selecting a saved Action with an invalid Widget", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const host = yield* PluginHost.make(plugins, ActionResult.Plugin.id)
+    yield* ActionResult.Plugin.effect(host)
+    const bus = yield* Bus.Service
+    const tools = yield* Tool.Service
+    const { id: sessionID } = yield* host.session.create()
+    const subagent = { name: "sample.replay", version: "v1" }
+    const sessions = yield* CoreSession.Service
+    const agent = Agent.defaultID
+    const user = { receipt: { sampleID: "USER-RECEIPT", marker: "visible" } }
+    const model = { modelOnly: "MODEL-ONLY" }
+    let calls = 0
+    const action = {
+      ...definition,
+      scope: "subagent",
+      outputs: {
+        receipt: { type: "receipt", is_displayable: true, filter_from_agent: true },
+        modelOnly: { type: "sampleId" },
+        hidden: { type: "sampleId", filter_from_agent: true },
+      },
+    } satisfies Definition
+    const owner = yield* PluginHost.make(plugins, "sample-replay")
+    const tmp = yield* tmpdirScoped()
+    const template = {
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/reference" } }],
+    }
+    const cases = [
+      { name: "missing", composition: undefined, stage: "widget", suffix: "" },
+      { name: "version", composition: { ...template, version: "99.0" }, stage: "widget", suffix: ".version.json.version" },
+      { name: "catalog", composition: { ...template, catalogId: "https://invalid.example/catalog" }, stage: "widget", suffix: ".catalog.json.catalogId" },
+      { name: "component", composition: { ...template, body: [{ id: "root", component: "RAW-COMPONENT" }] }, stage: "widget", suffix: ".component.json.body.0.component" },
+      { name: "binding", composition: template, stage: "renderer", suffix: ".bindings.reference" },
+    ] as const
+    const widgets = yield* Effect.forEach(cases.filter(({ composition }) => composition !== undefined), ({ name, composition }) => {
+      const directory = path.join(tmp.path, name)
+      return Effect.promise(async () => {
+        await Bun.write(path.join(directory, "schema.json"), JSON.stringify({
+          type: "object",
+          properties: {
+            attributes: {
+              "lightning:type": "lightning__objectType",
+              required: ["reference"],
+              properties: { reference: { "lightning:type": "lightning__textType" } },
+            },
+          },
+        }))
+        await Bun.write(path.join(directory, name + ".json"), JSON.stringify(composition))
+      }).pipe(Effect.andThen(BusinessWidget.load(directory)))
+    })
+    const { widget: _widget, ...base } = action
+    const actions = cases.map(({ name }) => ({ ...base, name: "replay_" + name, renderer: name }))
+    yield* owner.registerActions({
+      actions,
+      types,
+      renderers: Object.fromEntries(cases.map(({ name }) => [name, {
+        widget: name,
+        type: "receipt",
+        output: "receipt",
+        bindings: { reference: name === "binding" ? "hidden" : "receipt.sampleID" },
+      }])),
+      targets: { [action.target]: () => Effect.sync(() => {
+        calls++
+        return { ...user, ...model, hidden: "HIDDEN-OUTPUT" }
+      }) },
+    }, { package: "sample-widgets", assets: new Map(widgets.map(({ name, asset }) => [name, asset])) })
+    const names = actions.map(({ name }) => name)
+    yield* owner.experimental.subagent.register({
+      ...subagent, description: "Replay samples", instructions: "Show the sample.", actions: names,
+    })
+    const agents = yield* Agent.Service
+    yield* agents.transform((editor) => {
+      editor.update(agent, (entry) => { entry.mode = "primary" })
+      editor.mountSubagents(agent, { [subagent.name]: subagent.version })
+    })
+    const snapshot = yield* tools.snapshot(undefined, {
+      actions: new Set(names),
+      context: { sessionID, agent, subagent },
+    })
+    const messageID = SessionMessage.ID.create()
+    const event = { sessionID, assistantMessageID: messageID }
+    const input = { sampleID: "request" }
+    const modelRef = { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }
+    yield* bus.publish(SessionEvent.Step.Started, {
+      ...event, agent, model: modelRef, started: 0,
+    })
+    const run = (id: string, name: string, input: unknown) =>
+      snapshot.execute({ sessionID, messageID, agent, call: { type: "tool-call", id, name, input } })
+    for (const { name, stage, suffix } of cases) {
+      const id = "saved-" + name
+      const actionName = "replay_" + name
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id, name: actionName })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...event, id, input, executed: true })
+      const result = yield* run(id, actionName, input)
+      const resultId = ActionResult.referenceID({ sessionID, messageID, id })
+      const diagnostic = { stage, path: `widgets.${name}${suffix}`, package: "sample-widgets" }
+      const actionOutput = { outputs: user }
+      const content = [{ type: "text", text: JSON.stringify({ resultId, outputs: model }) }] as const
+      expect(result.output).toEqual(model)
+      expect(result.metadata).toMatchObject({ actionOutput, actionDiagnostic: diagnostic })
+      expect(result.content).toEqual(content)
+      yield* bus.publish(SessionEvent.Tool.Success, { ...event, id, metadata: result.metadata, content, executed: true })
+      const selector = { ...event, id: "select-" + name }
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...selector, name: "show_action_result" })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...selector, input: { resultId }, executed: true })
+      const selected = yield* run(selector.id, "show_action_result", { resultId }).pipe(Effect.flip)
+      expect(selected.message).toBe(`Cannot display the saved Action result at sample-widgets / ${diagnostic.path}.`)
+      expect(selected.metadata).toEqual({ actionDiagnostic: diagnostic, actionOutput })
+      yield* bus.publish(SessionEvent.Tool.Failed, {
+        ...selector, error: toSessionError(selected), metadata: Schema.decodeUnknownSync(Schema.JsonObject)(selected.metadata), executed: true,
+      })
+    }
+    expect(calls).toBe(cases.length)
+    const message = yield* sessions.message({ sessionID, messageID })
+    if (!message) return yield* Effect.die("Expected the saved Action and selector calls")
+    const selectorResults = toLLMMessages([message], modelRef).flatMap(({ content }) =>
+      content.filter((part) => part.type === "tool-result" && part.name === "show_action_result"),
+    )
+    expect(selectorResults).toHaveLength(cases.length)
+    for (const marker of ["USER-RECEIPT", "MODEL-ONLY", "HIDDEN-OUTPUT", "RAW-COMPONENT", "invalid.example"]) {
+      expect(JSON.stringify(selectorResults)).not.toContain(marker)
+    }
+  }),
+)
 
 const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succeed(true)) {
   const plugins = yield* Plugin.Service

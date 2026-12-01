@@ -57,15 +57,12 @@ const decodeContract = Schema.decodeUnknownResult(
     }),
   ),
 )
-const decodeComposition = Schema.decodeUnknownResult(
-  Schema.fromJsonString(Schema.Union([
-    WidgetResource.A2uiTemplate,
-    Schema.Struct({
-      type: Schema.Literal("lightning__agentforceWidget"),
-      contentBody: Schema.Struct({ widgetBody: WidgetResource.Node }),
-    }),
-  ])),
-)
+const decodeCompositionJSON = Schema.decodeUnknownResult(Schema.fromJsonString(Schema.Unknown))
+const decodeA2uiComposition = Schema.decodeUnknownResult(WidgetResource.A2uiTemplate)
+const decodeHxlComposition = Schema.decodeUnknownResult(Schema.Struct({
+  type: Schema.Literal("lightning__agentforceWidget"),
+  contentBody: Schema.Struct({ widgetBody: WidgetResource.Node }),
+}))
 const formatIssues = SchemaIssue.makeFormatterStandardSchemaV1()
 
 const scalars = { ...ActionInput.standardTypes, lightning__textType: Schema.String }
@@ -123,8 +120,13 @@ export const load = Effect.fnUntraced(function* (directory: string) {
   const file = name + ".json"
   const composition = yield* read(path.join(directory, file))
   if (composition === undefined) return invalid(file)
-  const decoded = decodeComposition(composition)
-  if (Result.isFailure(decoded)) return invalid(file, issuePath(decoded.failure.issue))
+  const parsed = decodeCompositionJSON(composition)
+  if (Result.isFailure(parsed)) return invalid(file, issuePath(parsed.failure.issue))
+  const value = parsed.success
+  const decoded = typeof value === "object" && value !== null && "format" in value && value.format === "a2ui"
+    ? decodeA2uiComposition(value)
+    : decodeHxlComposition(value)
+  if (decoded._tag === "Failure") return invalid(file, issuePath(decoded.failure.issue))
 
   const validate = Schema.decodeUnknownResult(compile(checked.success.properties.attributes), {
     onExcessProperty: "error",
