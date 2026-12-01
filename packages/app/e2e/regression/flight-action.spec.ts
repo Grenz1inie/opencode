@@ -179,6 +179,118 @@ test("keeps an empty result and a failed query separate from an earlier success"
   await expect(failure.getByRole("button")).toHaveCount(0)
 })
 
+test("renders missing input only in the Action tool's message", async ({ page }) => {
+  const messageID = "msg_flight_input"
+  const callID = "prt_flight_input"
+
+  const form = {
+    id: "frm_flight_date",
+    sessionID,
+    title: "Flight search details",
+    metadata: { kind: "action", message: "Hangzhou → Chengdu", tool: { messageID, id: callID } },
+    fields: [{ key: "dateOfTravel", type: "string", format: "date", title: "Departure date", required: true }],
+  }
+
+  const replies: unknown[] = []
+
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [
+      userMessage(),
+      assistantMessage([
+        toolPart("prt_other_quote", "read_quotes", "completed", {}, {
+          metadata: { actionOutput: { outputs: {} } },
+        }),
+        toolPart(callID, "read_quotes", "running", {}, { metadata: { actionOutput: { outputs: {} } } }),
+      ], { id: messageID, completed: false }),
+    ],
+    forms: () => replies.length ? [] : [form],
+    onFormReply: (reply) => {
+      replies.push(reply)
+    },
+  })
+
+  const owned = page.locator('[data-timeline-part-id="prt_flight_input"]')
+  const date = owned.getByLabel("Departure date")
+
+  await expect(owned.getByText("Flight search details", { exact: true })).toBeVisible()
+  await expect(page.getByLabel("Departure date")).toHaveCount(1)
+  await expect(page.locator('[data-component="session-composer-dock"]').getByLabel("Departure date")).toHaveCount(0)
+  await expect(owned.locator("input")).toHaveCount(1)
+  await expect(date).toHaveAttribute("type", "date")
+  await date.fill("2026-12-05")
+  await owned.getByRole("button", { name: "Submit" }).click()
+  await expect(date).toHaveCount(0)
+  expect(replies).toEqual([{ sessionID, formID: form.id, body: { answer: { dateOfTravel: "2026-12-05" } } }])
+})
+
+test("requests the declared Action for the selected quote in a reordered collection", async ({ page }) => {
+  const card = { sessionID, messageID: "msg_quote_selection", callID: "prt_quote_selection" }
+  const labels = ["QUOTE-3", "QUOTE-1", "QUOTE-2"]
+
+  const result = {
+    revision: card.callID,
+    status: "completed",
+    operations: [{ id: "book", label: "Reserve this quote", recordIDs: ["QUOTE-1", "QUOTE-2"] }],
+    output: {
+      outputs: {},
+      view: {
+        id: "offers",
+        label: "Quote",
+        format: "a2ui",
+        version: "1.0",
+        catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        records: labels.map((caption) => ({ id: caption, attributes: { caption } })),
+        body: [
+          { id: "root", component: "Column", children: ["title", "book"] },
+          { id: "title", component: "Text", text: { "@path": "/caption" } },
+          { id: "book", component: "Button", child: "label",
+            action: { functionCall: { "@call": "runAction", args: { operation: "book" } } },
+          },
+          { id: "label", component: "Text", text: "Reserve" },
+        ],
+      },
+    },
+  }
+
+  const readCall = Schema.decodeUnknownSync(Schema.Struct({ input: ActionFollowup.FunctionRun }))
+
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([
+      toolPart(card.callID, "read_quotes", "completed", {}, {
+        metadata: { actionOutput: result.output, actionFollowup: true },
+      }),
+    ], { id: card.messageID })],
+    actionFollowup: (method, body) => {
+      if (method === "get") return result
+
+      const id = readCall(body).input.callAgentFunction.functionCallId
+
+      return { version: "1.0", agentFunctionResponse: { functionCallId: id, value: null } }
+    },
+  })
+
+  const quotes = page.getByRole("region", { name: "Quote", exact: true })
+  await expect(quotes).toHaveText(labels.map((label) => new RegExp(label + "\\s*Reserve")))
+  await expect(quotes.filter({ hasText: "QUOTE-3" }).getByRole("button", { name: "Reserve" })).toBeDisabled()
+  await expect(page.getByRole("button", { name: "Reserve this quote" })).toHaveCount(0)
+
+  const received = page.waitForResponse((response) => response.url().includes("/opencode.action-followup/callAgentFunction"))
+  await quotes.filter({ hasText: "QUOTE-1" }).getByRole("button", { name: "Reserve" }).click()
+  const response = await received
+  const request = readCall(response.request().postDataJSON())
+  const id = request.input.callAgentFunction.functionCallId
+
+  expect(response.request().postDataJSON()).toMatchObject({ input: {
+    card, revision: card.callID, recordID: "QUOTE-1", version: "1.0",
+    callAgentFunction: { surfaceId: expect.any(String), functionCallId: id,
+      callFunction: { "@call": "runAction", args: { operation: "book" } },
+    },
+  } })
+  expect(await response.json()).toEqual({ output: { version: "1.0", agentFunctionResponse: { functionCallId: id, value: null } } })
+})
+
 test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }) => {
   const card = { sessionID, messageID: "msg_source", callID: "prt_source" }
 

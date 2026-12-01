@@ -1,5 +1,15 @@
 import type { FormInfo, PermissionRequest, SessionInfo } from "@opencode/client/promise"
 import type { Data } from "@opencode/client/solid"
+import { Option, Schema } from "effect"
+
+const readActionFormTool = Schema.decodeUnknownOption(Schema.Struct({
+  messageID: Schema.NonEmptyString,
+  id: Schema.NonEmptyString,
+}))
+
+export function actionFormTool(request: FormInfo) {
+  if (request.metadata?.kind === "action") return Option.getOrUndefined(readActionFormTool(request.metadata.tool))
+}
 
 function sessionTreeRequest<T>(
   session: SessionInfo[],
@@ -89,7 +99,14 @@ export function sessionFormRequest(
 export function sessionActionFormRequest(
   session: SessionInfo[],
   request: (sessionID: string) => FormInfo[] | undefined,
-  sessionID?: string,
+  sessionID: string | undefined,
+  storedSource?: (sessionID: string, tool: NonNullable<ReturnType<typeof actionFormTool>>) => boolean,
 ) {
-  return sessionTreeRequest(session, request, sessionID, (item) => item.metadata?.kind === "action")
+  return sessionTreeRequest(session, request, sessionID, (item) => {
+    if (item.metadata?.kind !== "action") return false
+
+    const tool = actionFormTool(item)
+
+    return !tool || item.sessionID !== sessionID || storedSource?.(item.sessionID, tool) === true
+  })
 }

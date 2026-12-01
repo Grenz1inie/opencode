@@ -6,9 +6,10 @@ import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
 import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
-import { useData, type ActionFollowupHost } from "../context"
+import { useData } from "../context"
+import type { AgentFunctionMessage, A2uiFollowup } from "./action-a2ui-widget"
 import { ActionWidget, renderActionWidget } from "./action-widget"
-import { createCardChange } from "./card-change"
+import { createCardChange, type CardChangeHost } from "./card-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
 
@@ -22,13 +23,25 @@ const legacyView = Schema.decodeUnknownOption(FlightAction.View)
 
 const readFlightFailure = Schema.decodeUnknownOption(FlightAction.Input)
 
-const readFollowupError = Schema.decodeUnknownOption(Schema.Struct({
-  type: Schema.String,
-}))
+const readFollowupError = Schema.decodeUnknownOption(
+  Schema.Union([Schema.Struct({ type: Schema.String }), Schema.Struct({ code: Schema.String })]),
+)
 
-const errorCode = (cause: unknown) => Option.getOrUndefined(readFollowupError(cause))?.type
+const errorCode = (cause: unknown) => {
+  const error = Option.getOrUndefined(readFollowupError(cause))
 
-type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
+  if (error) return "type" in error ? error.type : error.code
+}
+
+type FollowupOperation = { operation: string } | {
+  message: AgentFunctionMessage
+  reply: ReturnType<typeof Promise.withResolvers<ActionFollowup.FunctionResponse>>
+}
+
+type FollowupCard = {
+  card: ActionFollowup.Card
+  host: CardChangeHost<ActionFollowup.Result, FollowupOperation>
+}
 
 const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
 
@@ -71,12 +84,55 @@ export function ActionResult(
     const card = source()
     const follows = selection()?.origin.followup ?? (props.metadata.actionFollowup === true)
 
-    if (host && card && follows) return { host, card }
+    if (!host || !card || !follows) return
+
+    return {
+      card,
+      host: {
+        ...host,
+        change: (input, signal) => {
+          const operation = input.operation
+
+          if ("operation" in operation) return host.change({ ...input, operation: operation.operation }, signal)
+
+          return host.callAgentFunction({ ...operation.message, card: input.card, revision: input.revision }, signal)
+            .then((response) => {
+              const answer = response.agentFunctionResponse
+
+              if (answer.functionCallId !== operation.message.callAgentFunction.functionCallId)
+                throw new Error("Action function response does not match its request")
+
+              operation.reply.resolve(response)
+
+              if ("error" in answer)
+                throw Object.assign(new Error(answer.error.message), { code: answer.error.code })
+
+              return answer.value
+            })
+            .catch((error) => {
+              operation.reply.reject(error)
+              throw error
+            })
+        },
+      },
+    }
   })
 
-  const followup = createCardChange<ActionFollowup.Result, string, FollowupCard>(
+  const followup = createCardChange<ActionFollowup.Result, FollowupOperation, FollowupCard>(
     followupCard,
-    (_, result, operation) => result?.operations.some(({ id }) => id === operation) === true,
+    (_, result, operation) => {
+      if (!result) return false
+
+      if ("operation" in operation)
+        return result.operations.some(({ id, recordIDs }) => id === operation.operation && !recordIDs)
+
+      const { recordID, callAgentFunction: call } = operation.message
+
+      return result.operations.some(({ id, recordIDs }) =>
+        id === call.callFunction.args?.operation &&
+        (recordIDs === undefined ? recordID === undefined : recordID !== undefined && recordIDs.includes(recordID)),
+      )
+    },
     (cause) => {
       switch (errorCode(cause)) {
         case "Conflict": return i18n.t("ui.actionOutput.followupConflict")
@@ -87,11 +143,23 @@ export function ActionResult(
     },
   )
 
-  const controls = createMemo(() => {
+  const controls = createMemo<A2uiFollowup | undefined>(() => {
     const state = followup.view()
 
-    if (data.flag("action_ui") && state.available && state.result)
-      return { operations: state.result.operations, busy: state.busy, run: followup.run }
+    if (!data.flag("action_ui") || !state.available || !state.result) return
+
+    return {
+      operations: state.result.operations,
+      busy: state.busy,
+      run: (operation) => followup.run({ operation }),
+      callAgentFunction: (message) => {
+        const reply = Promise.withResolvers<ActionFollowup.FunctionResponse>()
+
+        if (!followup.run({ message, reply })) throw new Error("Action operation is unavailable")
+
+        return reply.promise
+      },
+    }
   })
 
   const revision = createMemo(() => {
@@ -146,15 +214,20 @@ export function ActionResult(
 
   const operations = createMemo(() => {
     const view = widget()
-    const items = controls()?.operations
+    const items = controls()?.operations.filter(({ recordIDs }) => recordIDs === undefined)
 
     if (!items?.length) return items
 
     if (view?.a2ui) {
       const { body } = view.a2ui.template
 
-      return items.filter(({ id }) =>
-        !body.some((component) => component.component === "Button" && component.action.event.name === id))
+      return items.filter(({ id }) => !body.some((component) => {
+        if (component.component !== "Button") return false
+
+        const action = component.action
+
+        return ("event" in action ? action.event.name : action.functionCall.args.operation) === id
+      }))
     }
 
     const tree = view?.tree
@@ -245,7 +318,9 @@ export function ActionResult(
                   <For each={Array.from(batch().records.keys())}>
                     {(id) => (
                       <Show when={batch().records.get(id)}>
-                        {(record) => <A2uiCard template={batch().template} attributes={record().attributes} recordID={id} />}
+                        {(record) => (
+                          <A2uiCard template={batch().template} attributes={record().attributes} recordID={id} followup={controls()} />
+                        )}
                       </Show>
                     )}
                   </For>
@@ -306,7 +381,7 @@ export function ActionResult(
                 size="small"
                 variant="outline"
                 disabled={followup.view().busy}
-                onClick={() => followup.run(operation.id)}
+                onClick={() => followup.run({ operation: operation.id })}
               >
                 {operation.label}
               </Button>

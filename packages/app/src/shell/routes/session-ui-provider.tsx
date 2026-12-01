@@ -10,7 +10,7 @@ import type { OpenCodeEvent } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
 import { useNavigate, useParams } from "@solidjs/router"
-import { createEffect, createMemo, createSignal, on, onCleanup, untrack, type ParentProps } from "solid-js"
+import { createEffect, createMemo, createSignal, on, onCleanup, Show, untrack, type ParentProps } from "solid-js"
 import { useProviders } from "@/providers/catalog/providers"
 import { LocalProvider, useLocal } from "@/providers/models/selection"
 import { composerSelection, sendSessionText } from "@/composer/submit"
@@ -25,6 +25,8 @@ import { readLocalImage } from "@/runtime/server/image"
 import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { SessionExportProvider } from "@/session/commands/export-session"
+import { SessionElicitationDock } from "@/session/requests/session-elicitation-dock"
+import { actionFormTool } from "@/session/requests/session-request-tree"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
 import { SessionReferenceMenu, type SessionReferenceMenuTarget } from "@/session/session-reference-menu"
 import { useSettings } from "@/settings/model"
@@ -294,6 +296,8 @@ function SessionUIContent(props: SessionUIProviderProps) {
       serverSDK.api.rpc(ActionFollowup.Definition).get(card, { location: cardLocation(card), signal }),
     change: (input, signal) =>
       serverSDK.api.rpc(ActionFollowup.Definition).run(input, { location: cardLocation(input.card), signal }),
+    callAgentFunction: (input, signal) =>
+      serverSDK.api.rpc(ActionFollowup.Definition).callAgentFunction(input, { location: cardLocation(input.card), signal }),
     listen: (card, receive, refresh) =>
       serverSDK.event.listen((event) => {
         if (cardPolicyChanged(card, event)) return refresh()
@@ -350,6 +354,15 @@ function SessionUIContent(props: SessionUIProviderProps) {
       toolFile={toolFile}
       turnDiff={turnDiff()}
       actionFollowup={actionFollowup}
+      renderActionForm={(card) => (
+        <Show when={data.session.form.list(card.sessionID)?.find((request) => {
+          const tool = actionFormTool(request)
+
+          return tool?.messageID === card.messageID && tool.id === card.callID
+        })} keyed>
+          {(request) => <div class="mt-2"><SessionElicitationDock request={request} /></div>}
+        </Show>
+      )}
       widgetActions={widgetActions}
       onNavigateToSession={navigateToSession}
       onSessionHref={href}

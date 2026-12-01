@@ -29,7 +29,7 @@ const inputTypes = { email: "email", uri: "url", date: "text", "date-time": "tex
 
 export function SessionElicitationDock(props: {
   request: FormInfo & { location?: LocationRef }
-  onSubmit: () => void
+  onSubmit?: () => void
 }) {
   const language = useLanguage()
   const platform = usePlatform()
@@ -39,7 +39,7 @@ export function SessionElicitationDock(props: {
     forms: useData().session.form,
     language,
     request: () => props.request,
-    onSubmit: props.onSubmit,
+    onSubmit: () => props.onSubmit?.(),
   })
 
   const message = () => Option.getOrUndefined(decodeMessage(props.request.metadata?.message))
@@ -64,6 +64,7 @@ export function SessionElicitationDock(props: {
 
           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.altKey) {
             event.preventDefault()
+
             if (!confirmation()) dock.reply()
           }
         }}
