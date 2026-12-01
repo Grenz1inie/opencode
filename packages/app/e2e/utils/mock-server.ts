@@ -74,6 +74,7 @@ export interface MockServerConfig {
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
   flags?: Record<string, boolean>
   actionFollowup?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
+  actionFormHistory?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
   configEntries?: unknown[]
   directory: string
   project: unknown
@@ -1300,6 +1301,10 @@ function mockHandlers(
         rpcCall: (ctx) => {
           if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get")
             return Effect.succeed({ output: null })
+
+          const actionFormHistory = config.actionFormHistory
+          if (ctx.params.rpcID === "opencode.action-form-history" && actionFormHistory)
+            return Effect.promise(async () => ({ output: await actionFormHistory(ctx.params.method, readRpcPayload(ctx.payload)) }))
 
           const actionFollowup = config.actionFollowup
 

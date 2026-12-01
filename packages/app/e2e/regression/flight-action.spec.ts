@@ -224,6 +224,90 @@ test("renders missing input only in the Action tool's message", async ({ page })
   expect(replies).toEqual([{ sessionID, formID: form.id, body: { answer: { dateOfTravel: "2026-12-05" } } }])
 })
 
+test("keeps the submitted native editor and opens its original route without sending a prompt", async ({ page }) => {
+  const messageID = "msg_1100_route"
+  const callID = "prt_original_route"
+  const formID = "frm_original_route"
+  const submissionID = "msg_1200_travel_date"
+  const known = { origin: "Hangzhou", destination: "Chengdu" }
+  const form = {
+    id: formID, sessionID, title: "Travel details",
+    fields: [
+      { key: "date", type: "string", format: "date", title: "Departure date", required: true },
+      { key: "cabin", type: "string", title: "Cabin", options: [{ value: "Y", label: "Economy" }] },
+      { key: "extras", type: "multiselect", title: "Extras", options: [{ value: "bag", label: "Baggage" }] },
+    ],
+  }
+  const answer = { date: "2027-03-12", cabin: "Y", extras: ["bag"] }
+  const prompts: unknown[] = []
+  const source = { sessionID, messageID, callID }
+  const link = { source, attemptID: callID, revision: callID }
+  const frozen = { ...link, form, known, reusable: true }
+  const formMessage = "msg_1110_date_form"
+  const resultMessage = "msg_1250_quote"
+  const quote = a2uiReceipt("QUOTE-ORIGINAL")
+  const calls: unknown[] = []
+  const childID = "ses_forked_route"
+  const reopenedID = "frm_refill"
+  const readOpen = Schema.decodeUnknownSync(Schema.Struct({ input: Schema.Struct({ sessionID: Schema.String, formID: Schema.String, fork: Schema.Boolean }) }))
+  const readSubmit = Schema.decodeUnknownSync(Schema.Struct({ input: Schema.Struct({
+    sessionID: Schema.String, formID: Schema.String, submissionID: Schema.NonEmptyString, answer: Schema.JsonObject,
+  }) }))
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    sessionMessages: [
+      userMessage(),
+      assistantMessage([toolPart(callID, "search_routes", "completed", {}, {
+        metadata: { actionOutput: quote },
+      })], { id: messageID }),
+      { type: "system", id: formMessage, text: "", time: { created: 1700000001100 },
+        metadata: { actionInteraction: { ...frozen, kind: "form" } } },
+      { ...userMessage([], { id: submissionID, created: 1700000001200 }),
+        metadata: { actionInteraction: { ...frozen, kind: "submit", answer } } },
+      { type: "system", id: resultMessage, text: "", time: { created: 1700000001300 },
+        metadata: { actionInteraction: { ...link, kind: "result", card: source, status: "completed", output: quote } } },
+      { ...userMessage(undefined, { id: "msg_1300_change_route", created: 1700000003000 }), text: "Shanghai to Beijing" },
+    ],
+    actionFormHistory(method, body) {
+      if (method === "open") {
+        const { input } = readOpen(body)
+        calls.push(input)
+        return { sessionID: input.fork ? childID : sessionID, formID: reopenedID, form: { title: form.title, fields: form.fields, known } }
+      }
+      const { input } = readSubmit(body)
+      calls.push(input)
+      return { sessionID: input.sessionID, formID: input.formID, submissionID: input.submissionID }
+    },
+    onPrompt: (prompt) => { prompts.push(prompt) },
+  })
+  await expect(page.getByText("QUOTE-ORIGINAL", { exact: true })).toHaveCount(1)
+  const result = page.locator(`#message-${resultMessage}`)
+  await expect(result.getByRole("link", { name: "Submission" })).toHaveAttribute("href", `#message-${submissionID}`)
+  await result.getByRole("link", { name: "Submission" }).click()
+  const filled = page.locator('[data-component="user-message"]').filter({ has: page.getByLabel("Departure date") })
+  await expect(filled.getByLabel("Departure date")).toBeDisabled()
+  await expect(filled.getByLabel("Departure date")).toHaveValue(answer.date)
+  await expect(filled.getByRole("checkbox", { name: "Baggage" })).toBeChecked()
+  await expect(filled.getByText("Economy", { exact: true })).toBeVisible()
+  await filled.getByRole("link", { name: "Source form" }).click()
+  const original = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "Fill again" }) })
+  await expect(original.getByText("Hangzhou", { exact: true })).toBeVisible()
+  await expect(original.getByText("Chengdu", { exact: true })).toBeVisible()
+  await expect(original.getByRole("button", { name: "Fork from this form" })).toBeEnabled()
+  await original.getByRole("button", { name: "Fill again" }).click()
+  const openForm = page.getByRole("region", { name: "Travel details" }).filter({ has: page.getByRole("button", { name: "Submit", exact: true }) })
+  await expect(openForm.getByText("Hangzhou", { exact: true })).toBeVisible()
+  await expect(openForm.getByText("Chengdu", { exact: true })).toBeVisible()
+  await openForm.getByLabel("Departure date").fill("2027-03-13")
+  await openForm.getByRole("button", { name: "Submit", exact: true }).click()
+  await expect(original.getByRole("button", { name: "Fill again" })).toBeEnabled()
+  expect(calls).toEqual([
+    { sessionID, formID, fork: false },
+    { sessionID, formID: reopenedID, submissionID: expect.any(String), answer: { date: "2027-03-13" } },
+  ])
+  expect(prompts).toEqual([])
+})
+
 test("requests the declared Action for the selected quote in a reordered collection", async ({ page }) => {
   const card = { sessionID, messageID: "msg_quote_selection", callID: "prt_quote_selection" }
   const labels = ["QUOTE-3", "QUOTE-1", "QUOTE-2"]
