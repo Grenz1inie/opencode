@@ -2,7 +2,30 @@ import { expect, test } from "bun:test"
 import { CustomerReviews, FlightAction } from "@opencode/flight-action"
 import type { ActionConfig } from "@opencode/schema/mcp"
 import { Effect, type Schema } from "effect"
-import { projectMcpAction } from "../src/tool/mcp-action.js"
+import { Agent } from "@opencode/schema/agent"
+import { SessionID } from "@opencode/schema/session-id"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { Tool } from "@opencode/schema/tool"
+import { Mcp } from "../src/mcp/index.js"
+import { projectMcpAction, runMcpTarget } from "../src/tool/mcp-action.js"
+
+test("keeps an explicit MCP rejection distinct from a lost confirmation response", async () => {
+  const target = { kind: "mcp", server: "sample", tool: "reserve" } as const
+  const context = {
+    sessionID: SessionID.create(), messageID: SessionMessage.ID.create(), id: Tool.CallID.make("reserve"),
+    agent: Agent.ID.make("build"), progress: () => Effect.void,
+  }
+  const lost = await Effect.runPromise(runMcpTarget({
+    callTool: () => Effect.fail(new Mcp.ToolCallError({
+      server: Mcp.ServerName.make("sample"), tool: "reserve", message: "Connection closed",
+    })),
+  }, target, {}, context, true).pipe(Effect.flip))
+  expect(lost.metadata?.actionOutcome).toBe("unconfirmed")
+  const rejected = await Effect.runPromise(runMcpTarget({
+    callTool: () => Effect.succeed({ isError: true, content: [] }),
+  }, target, {}, context, true).pipe(Effect.flip))
+  expect(rejected.metadata?.actionOutcome).toBeUndefined()
+})
 
 const action = {
   type: "find_flights",

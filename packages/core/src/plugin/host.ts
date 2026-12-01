@@ -165,6 +165,9 @@ export const make = Effect.fn("PluginHost.make")(function* (
             return candidates.find(({ name, version }) => name === selected.name && version === selected.version)?.actions ?? []
           }),
           storage: kv,
+          bus,
+          location,
+          message: sessions.message,
           assertNotDenied: permission.assertNotDenied,
           readSession: context.session.get,
           forms,

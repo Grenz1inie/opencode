@@ -2,6 +2,11 @@ import { expect } from "bun:test"
 import path from "node:path"
 import { ActionOutput, Widget } from "@opencode/action-ui"
 import { Agent } from "@opencode/core/agent"
+import { Database } from "@opencode/core/database/database"
+import { Instructions } from "@opencode/core/instructions/index"
+import { SessionHistory } from "@opencode/core/session/history"
+import { ActionFormRuntime } from "@opencode/core/tool/action-form-history"
+import { ActionFormHistory } from "@opencode/schema/action-form-history"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
@@ -18,6 +23,7 @@ import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
 import { ActionResult } from "@opencode/core/tool/action-result"
 import type { Catalog, Definition } from "@opencode/plugin/action"
 import { ActionFollowup } from "@opencode/schema/action-followup"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
 import { Session } from "@opencode/schema/session"
@@ -131,11 +137,15 @@ it.live("retries a failed Action edit with the saved input", () =>
         target: "search",
         description: "Look up a route on the given date.",
         inputs: {
-          origin: { type: "lightning__textType", is_required: true },
+          origin: { type: "lightning__textType", is_required: true, is_user_input: true },
           destination: { type: "lightning__textType", is_required: true },
           date: { type: "lightning__dateType", is_required: true, is_user_input: true },
         },
-        outputs: { quotedDate: { type: "date", is_displayable: true } },
+        outputs: {
+          quotedDate: { type: "date", is_displayable: true, filter_from_agent: true },
+          fare: { type: "date" },
+          hidden: { type: "date", filter_from_agent: true },
+        },
         followups: { edit: { kind: "edit", field: "date", label: "Change date" }, retry: { kind: "retry", label: "Retry" } },
       }],
       types: { date: Schema.String },
@@ -143,7 +153,7 @@ it.live("retries a failed Action edit with the saved input", () =>
         calls.push(input)
         return calls.length === 2
           ? Effect.fail(new Tool.Error({ message: "Temporarily unavailable" }))
-          : Effect.succeed({ quotedDate: input.date })
+          : Effect.succeed({ quotedDate: input.date, fare: "priced-" + input.date, hidden: "unpublished" })
       }) },
     })])
 
@@ -159,7 +169,11 @@ it.live("retries a failed Action edit with the saved input", () =>
     yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: callID, input: original, executed: true })
 
     const snapshot = yield* tools.snapshot()
-    const first = yield* snapshot.execute({ ...card, agent, call: { type: "tool-call", id: callID, name, input: original } })
+    const initial = yield* openForm(snapshot.execute({
+      ...card, agent, call: { type: "tool-call", id: callID, name, input: { origin: original.origin, destination: original.destination } },
+    }))
+    yield* forms.reply({ id: initial.form.id, answer: { date: original.date } })
+    const first = yield* Fiber.join(initial.fiber)
     yield* bus.publish(SessionEvent.Tool.Success, {
       ...event, id: callID, metadata: first.metadata, content: [{ type: "text", text: JSON.stringify(first.output) }], executed: true,
     })
@@ -190,7 +204,47 @@ it.live("retries a failed Action edit with the saved input", () =>
     })
     expect(yield* client.get(card)).toEqual(recovered)
     expect(calls).toEqual([original, changed, changed])
+    const sessions = yield* CoreSession.Service
+    const rows = (yield* sessions.messages({ sessionID, order: "asc" })).filter((message) => message.metadata?.actionInteraction)
+    expect(rows.map((message) => [message.type, message.metadata?.actionInteraction])).toEqual([
+      ["system", expect.objectContaining({ kind: "form", known: { origin: original.origin }, reusable: true })],
+      ["user", expect.objectContaining({ kind: "submit", answer: { date: original.date }, form: initial.form })],
+      ["system", expect.objectContaining({ kind: "result", status: "completed" })],
+      ["system", expect.objectContaining({ kind: "form", form: edit.form })],
+      ["user", expect.objectContaining({ kind: "submit", answer: { date: changed.date } })],
+      ["system", expect.objectContaining({ kind: "result", status: "failed" })],
+      ["user", expect.objectContaining({ kind: "retry" })],
+      ["system", expect.objectContaining({ kind: "result", status: "completed", output: recovered.output })],
+    ])
+    expect(yield* sessions.inbox(sessionID)).toEqual([])
+    const model = { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }
+    expect(toLLMMessages(rows, model)).toEqual([])
+
+    const replayHost = yield* PluginHost.make(plugins, ActionFormRuntime.Plugin.id)
+    yield* ActionFormRuntime.Plugin.effect(replayHost)
+    const replay = replayHost.rpc(ActionFormHistory.Definition)
+    const db = (yield* Database.Service).db
+    for (const fork of [false, true]) {
+      const opened = yield* replay.open({ sessionID, formID: initial.form.id, fork })
+      const date = fork ? "2027-03-15" : "2027-03-14"
+      yield* replay.submit({ sessionID: opened.sessionID, formID: opened.formID, submissionID: "new-date", answer: { date } })
+      yield* bus.publish(SessionEvent.InstructionsUpdated, { sessionID: opened.sessionID, delta: {} })
+      const history = yield* SessionHistory.entriesForRunner(db, opened.sessionID, Instructions.empty, model)
+      const wire = JSON.stringify(toLLMMessages(history.entries.map(({ message }) => message), model))
+      expect(wire).toContain("priced-" + date)
+      for (const field of ["quotedDate", "unpublished", initial.form.id]) expect(wire).not.toContain(field)
+      if (fork) expect(wire).not.toContain("priced-2027-03-14")
+      const visible = yield* sessions.messages({ sessionID: opened.sessionID, type: "system", order: "asc" })
+      expect(JSON.stringify(visible)).toContain(date)
+      expect(JSON.stringify(visible)).not.toContain("priced-")
+      const saved = visible.map((msg) => msg.metadata?.actionInteraction).findLast((item) => item !== undefined)
+      const result = Schema.decodeUnknownSync(ActionInteraction.Info)(saved)
+      expect(result.status).toBe("completed")
+      if (!result.card) return yield* Effect.die("Expected a replay result card")
+      expect(yield* client.get(result.card)).toMatchObject({ revision: result.attemptID, operations: [{ id: "edit", label: "Change date" }] })
+    }
   }),
+  15_000,
 )
 
 const scopedSession = Session.ID.make("ses_action")
@@ -333,6 +387,7 @@ const reorderedChoices = [
 const selectionCard = Effect.fnUntraced(function* (
   condition = () => Effect.succeed(true),
   records?: readonly { code: string; flight: string; fare: number }[],
+  afterReserve: Effect.Effect<void> = Effect.void,
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
@@ -398,7 +453,7 @@ const selectionCard = Effect.fnUntraced(function* (
       reserve: (input) => Effect.sync(() => {
         received.push(input)
         return { receipt: input.code }
-      }),
+      }).pipe(Effect.tap(() => afterReserve)),
     },
   })])
   const subagent = { name: "sample.reservations", version: "v1" }
@@ -541,6 +596,39 @@ scoped.live("dispatches a reordered record through a correlated A2UI call and sa
     expect(yield* client.callAgentFunction(confirm)).toMatchObject({
       agentFunctionResponse: { functionCallId: "confirm-beta", error: { code: "Conflict" } },
     })
+    expect(received).toEqual([{ code: "offer-beta" }])
+    const sessions = yield* CoreSession.Service
+    const rows = (yield* sessions.messages({ sessionID: card.sessionID, order: "asc" })).flatMap((message) =>
+      message.metadata?.actionInteraction ? [message.metadata.actionInteraction] : [],
+    )
+    expect(rows).toEqual([
+      expect.objectContaining({ kind: "result", source: card, output: { outputs: expect.anything(), view: expect.anything() } }),
+      expect.objectContaining({ kind: "select", details: ["Flight: ALPHA-101", "Fare: 981"] }),
+      expect.objectContaining({ kind: "form", form: first.form }),
+      expect.objectContaining({ kind: "cancel", form: first.form }),
+      expect.objectContaining({ kind: "select", details: ["Flight: BETA-206", "Fare: 752"] }),
+      expect.objectContaining({ kind: "form", form: next.form }),
+      expect.objectContaining({ kind: "confirm", form: next.form }),
+      expect.objectContaining({ kind: "result", status: "completed", output: { outputs: { receipt: "offer-beta" } } }),
+    ])
+  }),
+)
+
+scoped.live("keeps an indeterminate booking outcome and reads it without redispatch", () =>
+  Effect.gen(function* () {
+    const { client, card, invoke, received } = yield* selectionCard(undefined, reorderedChoices, Effect.die("lost receipt"))
+    const forms = yield* Form.Service
+    const request = invoke("offer-beta", "book")
+    const pending = yield* openForm(client.callAgentFunction(request))
+    yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
+    yield* Fiber.join(pending.fiber).pipe(Effect.exit)
+    expect(yield* client.get(card)).toMatchObject({ status: "unconfirmed", operations: [] })
+    const sessions = yield* CoreSession.Service
+    const history = yield* sessions.messages({ sessionID: card.sessionID, order: "asc" })
+    expect(history.at(-1)).toMatchObject({ type: "system", metadata: {
+      actionInteraction: { kind: "result", status: "unconfirmed", source: card },
+    } })
+    expect(yield* client.callAgentFunction(request)).toMatchObject({ agentFunctionResponse: { error: { code: "Conflict" } } })
     expect(received).toEqual([{ code: "offer-beta" }])
   }),
 )
@@ -1153,9 +1241,24 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
     const snapshot = yield* tools.snapshot()
     expect(snapshot.definitions.find((tool) => tool.name === action.name)).toBeDefined()
 
-    const open = (method: string, channels: Schema.Json) => openForm(execute(snapshot, {
-      choice: { reference: "delivery-47", method, channels },
-    }, action.name))
+    const sessions = yield* CoreSession.Service
+    const owner = yield* PluginHost.make(plugins, "delivery-choice")
+    const { id: sessionID } = yield* owner.session.create()
+    const messageID = SessionMessage.ID.create()
+    const bus = yield* Bus.Service
+    const event = { sessionID, assistantMessageID: messageID }
+    yield* bus.publish(SessionEvent.Step.Started, {
+      ...event, agent: Agent.defaultID, model: { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }, started: 0,
+    })
+    const open = Effect.fnUntraced(function* (method: string, channels: Schema.Json) {
+      const id = Tool.CallID.make(crypto.randomUUID())
+      const input = { choice: { reference: "delivery-47", method, channels } }
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id, name: action.name })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...event, id, input, executed: true })
+      return yield* openForm(snapshot.execute({
+        sessionID, messageID, agent: Agent.defaultID, call: { type: "tool-call", id, name: action.name, input },
+      }))
+    })
     const { form, fiber } = yield* open("standard", ["sms", 42, "undeclared", "sms"])
     expect(form.fields).toEqual([
       { key: "choice.method", title: "Delivery method", type: "string", required: true, options: methods, default: "standard" },
@@ -1179,6 +1282,10 @@ it.live("collects typed Action Editor choices and preserves valid selections fro
     yield* forms.reply({ id: form.id, answer })
     yield* Fiber.join(fiber)
     expect(received).toEqual([{ choice: { reference: "delivery-47", method: "express", channels: ["email", "sms"] } }])
+
+    const saved = (yield* sessions.messages({ sessionID, type: "user" })).map((message) => message.metadata?.actionInteraction)
+    expect(saved).toEqual([expect.objectContaining({ kind: "submit", form, answer })])
+    expect(JSON.stringify(saved)).not.toContain("delivery-47")
 
     const outside = yield* open("unknown", ["email"])
     expect(outside.form.fields).toEqual([

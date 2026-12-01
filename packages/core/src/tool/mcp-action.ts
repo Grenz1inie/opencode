@@ -54,13 +54,19 @@ export const runMcpTarget = Effect.fnUntraced(function* (
   target: McpTarget,
   args: Schema.JsonObject,
   context: Tool.Context,
+  confirmed = false,
 ) {
   const source = `${target.server}/${target.tool}`
   const prontoInvocable = target.adapter === "pronto-review-invocable"
   const result = yield* mcp.callTool({
     server: target.server, name: target.tool, args, sessionID: context.sessionID, configuredOnly: true,
     ...(prontoInvocable && { prontoInvocable }),
-  }).pipe(Effect.mapError(() => mcpActionFailure("call", source)))
+  }).pipe(Effect.mapError((error) => {
+    const failure = mcpActionFailure("call", source)
+    if (!confirmed || error._tag !== "MCP.ToolCallError") return failure
+    // The transport supplied no business response for the confirmed operation.
+    return new ToolFailure({ message: failure.message, metadata: { ...failure.metadata, actionOutcome: "unconfirmed" } })
+  }))
   return yield* structuredOutput(result.outputSchema, result, prontoInvocable, source)
 })
 
