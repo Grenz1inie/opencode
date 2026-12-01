@@ -7,6 +7,7 @@ import {
   isContextOverflowFailure,
   type ToolCall,
 } from "@opencode/ai/effect"
+import { ActionOutput } from "@opencode/action-ui"
 import type { Agent } from "@opencode/schema/agent"
 import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
@@ -159,7 +160,8 @@ export const make = Effect.gen(function* () {
               restore(executeTool(event, cancel)).pipe(
                 Effect.flatMap(toolOutput.truncate),
                 Effect.flatMap((outcome) => {
-                  if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
+                  if (event.name === input.endsTurnTool || (outcome.action && ActionOutput.automaticallyDisplayed(outcome.metadata)))
+                    endsTurn = true
                   const publish = publisher.toolExecution(event.id, event.name, outcome)
                   const name = outcome.action
                   if (!name || !actionResults) return publish

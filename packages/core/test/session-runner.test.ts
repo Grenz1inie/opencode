@@ -1663,6 +1663,37 @@ describe("SessionRunnerLLM", () => {
     expect(childCalls).toHaveLength(4)
   })
 
+  scenario("settles an automatic Action result without requesting model continuation", function* (s) {
+    const tools = yield* Tool.Service
+    yield* tools.transform((editor) => editor.add({
+      name: "read_quotes",
+      description: "Read current quotes",
+      input: Schema.Struct({}),
+      options: { action: true, codemode: false },
+      execute: (_, context) => Effect.succeed({
+        content: "MODEL-QUOTE",
+        metadata: {
+          actionResult: { id: ActionResult.referenceID(context), types: { quotes: "list" }, automatic: true },
+          actionOutput: { outputs: { quotes: ["USER-QUOTE"] } },
+        },
+      }),
+    }))
+    yield* s.llm.push(
+      TestLLM.toolCall("call-quotes", "read_quotes", {}),
+      TestLLM.text("Asked by the user", "user-followup"),
+    )
+    yield* s.runPrompt("Read the quotes")
+    expect(s.requests).toHaveLength(1)
+    expect((yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])).toContainEqual(
+      expect.objectContaining({ id: "call-quotes", state: expect.objectContaining({ status: "completed" }) }),
+    )
+
+    yield* s.runPrompt("Which quote is cheapest?")
+    expect(s.requests).toHaveLength(2)
+    expect(JSON.stringify(s.requests[1]?.messages)).toContain("MODEL-QUOTE")
+    expect(JSON.stringify(s.requests[1]?.messages)).not.toContain("USER-QUOTE")
+  })
+
   scenario("selects only a completed displayable Action result from the current session", function* (s) {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
