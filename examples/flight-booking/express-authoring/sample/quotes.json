@@ -1,5 +1,5 @@
 [
-  { "route": "杭州 → 成都", "date": "2027-03-12", "flight": "FB101", "times": "08:10–10:25", "fare": 680 },
-  { "route": "杭州 → 成都", "date": "2027-03-12", "flight": "FB205", "times": "15:30–17:55", "fare": 920 },
-  { "route": "杭州 → 成都", "date": "2027-03-12", "flight": "FB312", "times": "18:50–21:05", "fare": 760 }
+  { "route": "杭州 → 成都", "date": "2027-03-12", "offerId": "sample-101", "flight": "FB101", "times": "08:10–10:25", "fare": 680 },
+  { "route": "杭州 → 成都", "date": "2027-03-12", "offerId": "sample-205", "flight": "FB205", "times": "15:30–17:55", "fare": 920 },
+  { "route": "杭州 → 成都", "date": "2027-03-12", "offerId": "sample-312", "flight": "FB312", "times": "18:50–21:05", "fare": 760 }
 ]

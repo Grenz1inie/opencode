@@ -4,10 +4,11 @@
   "properties": {
     "attributes": {
       "lightning:type": "lightning__objectType",
-      "required": ["route", "date", "flight", "times", "fare"],
+      "required": ["route", "date", "offerId", "flight", "times", "fare"],
       "properties": {
         "route": { "lightning:type": "lightning__textType" },
         "date": { "lightning:type": "lightning__dateType" },
+        "offerId": { "lightning:type": "lightning__textType" },
         "flight": { "lightning:type": "lightning__textType" },
         "times": { "lightning:type": "lightning__textType" },
         "fare": { "lightning:type": "lightning__integerType" }
