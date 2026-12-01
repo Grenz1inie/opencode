@@ -4,6 +4,7 @@ import { Message, SystemPart } from "@opencode/ai/effect"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 import { Cause, Effect, Exit, FiberMap, Layer } from "effect"
 import { Database } from "../../database/database.js"
+import { KV } from "../../kv.js"
 import { Bus } from "../../bus.js"
 import { CodeModeAgents } from "../../codemode/agents.js"
 import { Environment } from "../../environment/index.js"
@@ -49,6 +50,7 @@ const layer = Layer.effect(
   Service,
   Effect.gen(function* () {
     const bus = yield* Bus.Service
+    const actionStorage = yield* KV.Service
     const flags = yield* Flag.Service
     const lifecycle = yield* LocationLifecycle.Service
     const store = yield* SessionStore.Service
@@ -305,6 +307,7 @@ const layer = Layer.effect(
             : undefined
         const outcome = yield* steps
           .attempt({
+            actionStorage,
             isLocationClosed: lifecycle.isClosed,
             interruption,
             handoffPrepared: pty.handoffPrepared,
@@ -467,6 +470,7 @@ export const node = makeLocationNode({
   layer,
   deps: [
     Bus.node,
+    KV.node,
     Environment.node,
     Flag.node,
     LocationLifecycle.node,

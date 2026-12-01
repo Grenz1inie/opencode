@@ -8,6 +8,8 @@ import type { Snapshot } from "@opencode/schema/snapshot"
 import type { TokenUsage } from "@opencode/schema/token-usage"
 import { Effect, Fiber, Iterable } from "effect"
 import { isReadonlyArrayNonEmpty } from "effect/Array"
+import type { KV } from "../../kv.js"
+import { ActionModelHistory } from "../action-model-history.js"
 import { Bus } from "../../bus.js"
 import { SessionEvent } from "../event.js"
 import { SessionMessage } from "../message.js"
@@ -20,6 +22,7 @@ import { LiveToolMetadata } from "./live-tool-metadata.js"
 import { stringify } from "../../tool/runtime.js"
 
 type Input = {
+  readonly actionStorage?: KV.Interface
   readonly sessionID: SessionSchema.ID
   readonly agent: Agent.ID
   readonly model: Model.Ref
@@ -593,14 +596,19 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))
+    const privateResult = result.action && result.metadata?.actionHistory === true
+    const storage = input.actionStorage
+    if (privateResult && !storage) return yield* Effect.die(new Error("Missing storage for the Action model projection"))
     yield* bus.publish(SessionEvent.Tool.Success, {
       sessionID: input.sessionID,
       assistantMessageID,
       id,
-      content,
+      content: privateResult ? [{ type: "text", text: "" }] : content,
       ...(result.metadata === undefined ? {} : { metadata: result.metadata }),
       executed: tool.providerExecuted,
-    })
+    }, privateResult && storage ? {
+      commit: () => ActionModelHistory.save(storage, input.sessionID, assistantMessageID, id, content),
+    } : undefined)
   })
 
   return {

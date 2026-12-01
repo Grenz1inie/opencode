@@ -65,6 +65,9 @@ import { Document, Info } from "@opencode/schema/config"
 import { ConfigCompaction } from "@opencode/schema/config/compaction"
 import { ConfigExperimental } from "@opencode/schema/config/experimental"
 import { Tool } from "@opencode/core/tool"
+import { ActionInteractionHistory } from "@opencode/core/tool/action-interaction"
+import { ActionModelHistory } from "@opencode/core/session/action-model-history"
+import { KV } from "@opencode/core/kv"
 import { ActionResult } from "@opencode/core/tool/action-result"
 import type { Info as ToolInfo } from "@opencode/schema/tool"
 import {
@@ -522,6 +525,7 @@ const layer = Layer.unwrap(
     return AppNodeBuilder.build(
       LayerNode.group([
         Database.node,
+        KV.node,
         Bus.node,
         Form.node,
         SessionProjector.node,
@@ -1673,6 +1677,7 @@ describe("SessionRunnerLLM", () => {
       execute: (input, context) => gate.pipe(Effect.as({
         content: "MODEL-QUOTE",
         metadata: {
+          actionHistory: true,
           actionResult: { id: ActionResult.referenceID(context), types: { quotes: "list" }, automatic: true },
           actionOutput: { outputs: { quotes: ["USER-QUOTE"] } },
           ...(input.diagnostic && { actionDiagnostic: { stage: "renderer", path: "widgets.quotes.bindings.label" } }),
@@ -1693,10 +1698,36 @@ describe("SessionRunnerLLM", () => {
       expect.objectContaining({ id: "call-quotes", state: expect.objectContaining({ status: "completed" }) }),
     )
 
-    yield* s.runPrompt("Which quote is cheapest?")
+    const source = { sessionID, messageID: "msg_original", callID: "private-card-id" }
+    const origin = { source, revision: "private-revision", attemptID: "private-attempt" }
+    yield* ActionInteractionHistory.append(s.bus, {
+      ...origin, kind: "select", details: ["USER-ONLY-SELECTION"],
+    })
+    const revised = SessionMessage.ID.create()
+    const storage = yield* KV.Service
+    yield* ActionModelHistory.save(storage, sessionID, revised, undefined, [{ type: "text", text: "MODEL-REVISED" }])
+    yield* ActionInteractionHistory.append(s.bus, {
+      ...origin, kind: "result", status: "completed", output: { outputs: { quote: "USER-REVISED" } },
+    }, revised)
+    expect(s.requests).toHaveLength(1)
+    const visible = JSON.stringify(yield* s.messages)
+    expect(visible).toContain("USER-ONLY-SELECTION")
+    expect(visible).toContain("USER-REVISED")
+    expect(visible).not.toContain("MODEL-QUOTE")
+    expect(visible).not.toContain("MODEL-REVISED")
+    const question = yield* s.session.prompt({
+      sessionID, text: "Which quote is cheapest?", resume: false,
+      metadata: { marker: "ordinary", actionInteraction: { ...origin, kind: "select" } },
+    })
+    yield* s.resume
+    expect((yield* s.session.message({ sessionID, messageID: question.id }))?.metadata).toEqual({ marker: "ordinary" })
     expect(s.requests).toHaveLength(2)
     expect(JSON.stringify(s.requests[1]?.messages)).toContain("MODEL-QUOTE")
-    expect(JSON.stringify(s.requests[1]?.messages)).not.toContain("USER-QUOTE")
+    const request = JSON.stringify(s.requests[1]?.messages)
+    expect(request).toContain("MODEL-REVISED")
+    for (const marker of ["USER-QUOTE", "USER-REVISED", "USER-ONLY-SELECTION", "private-card-id", "private-revision", "private-attempt"]) {
+      expect(request).not.toContain(marker)
+    }
   })
 
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
