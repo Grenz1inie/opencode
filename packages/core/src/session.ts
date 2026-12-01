@@ -108,6 +108,7 @@ type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: Sess
 type ForkInput = {
   sessionID: SessionSchema.ID
   before?: SessionMessage.ID
+  beforeTool?: string
 }
 
 export {
@@ -362,7 +363,7 @@ const layer = Layer.effect(
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
         const boundary = yield* db
-          .select({ id: SessionMessageTable.id })
+          .select({ id: SessionMessageTable.id, type: SessionMessageTable.type })
           .from(SessionMessageTable)
           .where(
             and(
@@ -398,7 +399,13 @@ const layer = Layer.effect(
           .publish(SessionEvent.Forked, {
             sessionID,
             parentID: parent.id,
-            boundary: { type: input.before ? "before" : "through", messageID: boundary.id },
+            boundary: input.before
+              ? {
+                  type: "before",
+                  messageID: boundary.id,
+                  beforeTool: boundary.type === "assistant" ? input.beforeTool : undefined,
+                }
+              : { type: "through", messageID: boundary.id },
             ...inherited,
           })
           .pipe(Effect.provideService(SessionBlob.ForkMedia, media))

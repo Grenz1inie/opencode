@@ -492,7 +492,7 @@ export type PluginInfo = { id?: PluginID; source: PluginSource; features: Plugin
 export type AutomationTarget = { session: SessionID; subagent?: never } | { subagent: AgentID; session?: never }
 
 export type SessionForkBoundary =
-  | { type: "before"; messageID: SessionMessageID }
+  | { type: "before"; messageID: SessionMessageID; beforeTool?: string }
   | { type: "through"; messageID: SessionMessageID }
 
 export type SessionMessageAgentSelected = {
@@ -4165,7 +4165,7 @@ export type ExperimentalSessionImportInput = {
     readonly fork?: {
       readonly sessionID: string
       readonly boundary:
-        | { readonly type: "before"; readonly messageID: string }
+        | { readonly type: "before"; readonly messageID: string; readonly beforeTool?: string }
         | { readonly type: "through"; readonly messageID: string }
     }
     readonly projectID: string

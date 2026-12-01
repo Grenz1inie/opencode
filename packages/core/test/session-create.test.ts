@@ -923,14 +923,28 @@ describe("Session.create", () => {
         yield* bus.publish(SessionEvent.Text.Started, { ...step, ordinal })
         yield* bus.publish(SessionEvent.Text.Ended, { ...step, ordinal, text })
       }
+      const parallel = { ...step, id: "parallel" }
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...parallel, name: "availability" })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...parallel, input: {}, executed: true })
       const call = { ...step, id: "query" }
       yield* bus.publish(SessionEvent.Tool.Input.Started, { ...call, name: "flight" })
       yield* bus.publish(SessionEvent.Tool.Called, { ...call, input: {}, executed: true })
-      yield* bus.publish(SessionEvent.Tool.Success, { ...call, content: [{ type: "text", text: "quote" }], executed: true })
-      yield* bus.publish(SessionEvent.Text.Started, { ...step, ordinal: 3 })
-      yield* bus.publish(SessionEvent.Text.Ended, { ...step, ordinal: 3, text: "later booking" })
+      yield* bus.publish(SessionEvent.Tool.Success, {
+        ...parallel,
+        content: [{ type: "text", text: "later availability" }],
+        executed: true,
+      })
+      yield* bus.publish(SessionEvent.Tool.Success, {
+        ...call,
+        content: [{ type: "text", text: "quote" }],
+        executed: true,
+      })
+      yield* bus.publish(SessionEvent.Text.Started, { ...step, ordinal: 4 })
+      yield* bus.publish(SessionEvent.Text.Ended, { ...step, ordinal: 4, text: "later booking" })
       yield* bus.publish(SessionEvent.Step.Ended, {
-        ...step, finish: "stop", cost: Money.USD.make(1),
+        ...step,
+        finish: "stop",
+        cost: Money.USD.make(1),
         tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
       })
       const before = { sessionID, before: assistantMessageID }
@@ -944,6 +958,9 @@ describe("Session.create", () => {
         { type: "assistant", agent, model, content: question.map((text) => ({ type: "text", text })) },
       ])
       expect(messages[1].id).not.toBe(assistantMessageID)
+      expect(messages[1].type === "assistant" && messages[1].content).toEqual(
+        question.map((text) => ({ type: "text", text })),
+      )
       expect(messages[1]).not.toHaveProperty("cost")
       expect(Array.from(yield* Stream.runCollect(logEvents(session, child.id))).map((event) => event.type)).toEqual([
         "session.forked",
@@ -952,10 +969,13 @@ describe("Session.create", () => {
 
       const formID = SessionMessage.ID.create()
       yield* bus.publish(SessionEvent.ActionRecorded, {
-        sessionID: child.id, messageID: formID,
+        sessionID: child.id,
+        messageID: formID,
         interaction: {
-          kind: "form", source: { sessionID: child.id, messageID: formID, callID: "child-form" },
-          revision: "1", attemptID: "1",
+          kind: "form",
+          source: { sessionID: child.id, messageID: formID, callID: "child-form" },
+          revision: "1",
+          attemptID: "1",
         },
       })
       const next = yield* session.fork({ sessionID: child.id, before: formID, beforeTool: "child-form" })
