@@ -1,0 +1,8 @@
+output: offers
+widget: flightOffer
+bindings:
+  route: offers.route
+  date: offers.date
+  flight: offers.first.flight
+  times: offers.first.times
+  fare: offers.first.fare

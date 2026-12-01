@@ -1,0 +1,17 @@
+{
+  "title": "单班航班报价",
+  "type": "object",
+  "properties": {
+    "attributes": {
+      "lightning:type": "lightning__objectType",
+      "required": ["route", "date", "flight", "times", "fare"],
+      "properties": {
+        "route": { "lightning:type": "lightning__textType" },
+        "date": { "lightning:type": "lightning__dateType" },
+        "flight": { "lightning:type": "lightning__textType" },
+        "times": { "lightning:type": "lightning__textType" },
+        "fare": { "lightning:type": "lightning__integerType" }
+      }
+    }
+  }
+}
