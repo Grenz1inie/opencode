@@ -45,7 +45,7 @@ type FollowupCard = {
 const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
 
 export function ActionResult(
-  props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID">,
+  props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID"> & { frozenRevision?: string; readOnly?: boolean },
 ) {
   const i18n = useI18n()
   const data = useData()
@@ -83,7 +83,7 @@ export function ActionResult(
     const card = source()
     const follows = selection()?.origin.followup ?? (props.metadata.actionFollowup === true)
 
-    if (!host || !card || !follows) return
+    if (props.readOnly || !host || !card || !follows || (!props.frozenRevision && data.actionHistory?.hasResult(card))) return
 
     return {
       card,
@@ -120,7 +120,7 @@ export function ActionResult(
   const followup = createCardChange<ActionFollowup.Result, FollowupOperation, FollowupCard>(
     followupCard,
     (_, result, operation) => {
-      if (!result) return false
+      if (!result || (props.frozenRevision && result.revision !== props.frozenRevision)) return false
 
       if ("operation" in operation)
         return result.operations.some(({ id, recordIDs }) => id === operation.operation && !recordIDs)
@@ -145,7 +145,8 @@ export function ActionResult(
   const controls = createMemo<A2uiFollowup | undefined>(() => {
     const state = followup.view()
 
-    if (!data.flag("action_ui") || !state.available || !state.result) return
+    if (!data.flag("action_ui") || !state.available || !state.result ||
+      (props.frozenRevision && state.result.revision !== props.frozenRevision)) return
 
     return {
       operations: state.result.operations,
@@ -164,7 +165,7 @@ export function ActionResult(
   const revision = createMemo(() => {
     const value = followup.view().result
 
-    return value && value.revision !== source()?.callID ? value : undefined
+    return !props.frozenRevision && value && value.revision !== source()?.callID ? value : undefined
   })
 
   const status = () => {
@@ -193,7 +194,7 @@ export function ActionResult(
     const card = source()
     const host = data.widgetActions
 
-    if (data.flag("action_ui") && resource && card && host)
+    if (!props.readOnly && data.flag("action_ui") && resource && card && host)
       return { resource, sessionID: card.sessionID, host, cardKey: JSON.stringify([card.sessionID, card.messageID, card.callID, resource]) }
   })
 
@@ -284,6 +285,7 @@ export function ActionResult(
   })
 
   return (
+    <Show when={props.frozenRevision || !source() || !data.actionHistory?.hasResult(source()!)}>
     <div data-component="action-result">
       <Switch>
         <Match when={status() === "streaming" || status() === "running"}>
@@ -296,7 +298,7 @@ export function ActionResult(
           {(input) => <FlightFailure input={input()} />}
         </Match>
         <Match when={status() !== "completed"}>
-          <Show when={reported()} fallback={<span role="status">{i18n.t("ui.actionOutput.failed")}</span>}>
+          <Show when={reported()} fallback={<span role="status">{i18n.t(props.frozenRevision ? "ui.actionOutput.historyFailed" : "ui.actionOutput.failed")}</span>}>
             {(message) => (
               <>
                 <p role="alert">{message()}</p>
@@ -389,8 +391,9 @@ export function ActionResult(
           <Show when={followup.view().busy}><Loader /></Show>
         </div>
       </Show>
-      <Show when={followup.view().error}>{(message) => <p role="alert">{message()}</p>}</Show>
+      <Show when={(!props.frozenRevision || followup.view().result) && followup.view().error}>{(message) => <p role="alert">{message()}</p>}</Show>
     </div>
+    </Show>
   )
 }
 

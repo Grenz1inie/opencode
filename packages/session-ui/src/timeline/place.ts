@@ -248,6 +248,7 @@ export function placeNotice(
   detail: TimelineDetail,
   timeline: TimelineKind,
 ): TimelinePlacement {
+  if (message.type === "system" && message.metadata?.actionInteraction) return "separate"
   if (timeline === "next" && sessionEvent(message)) return "separate"
   const source = message.type === "synthetic" ? message.metadata?.source : undefined
 

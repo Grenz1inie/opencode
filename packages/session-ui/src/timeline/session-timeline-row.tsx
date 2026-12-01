@@ -802,7 +802,8 @@ export function createSessionTimelineRowRenderer(input: {
       ref={(el) => {
         if (props.grow) growIn(el, () => grown(props.row.userMessageID))
       }}
-      id={Predicate.isTagged(props.row, "UserMessage") ? input.anchor?.(props.row.userMessageID) : undefined}
+      id={Predicate.isTagged(props.row, "UserMessage") ? input.anchor?.(props.row.userMessageID) :
+        Predicate.isTagged(props.row, "Notice") ? input.anchor?.(props.row.messageID) : undefined}
       data-message-id={props.row.userMessageID}
       data-timeline-row={props.row._tag}
       data-timeline-spacing={Predicate.isTagged(props.row, "AssistantPart") ? props.row.spacing : undefined}
@@ -829,6 +830,8 @@ export function createSessionTimelineRowRenderer(input: {
   function Notice(props: { messageID: string; grouped?: boolean }) {
     const inset = () => (props.grouped ? "" : padding())
     const message = createMemo(() => input.projection.messageByID().get(props.messageID))
+
+    const interaction = createMemo(() => message()?.metadata?.actionInteraction)
 
     const compaction = createMemo(() => {
       const value = message()
@@ -893,7 +896,7 @@ export function createSessionTimelineRowRenderer(input: {
     const content = createMemo(() => {
       const value = message()
 
-      return value ? notice(value) : undefined
+      return value && !interaction() ? notice(value) : undefined
     })
 
     const childID = createMemo(() => {
@@ -950,6 +953,9 @@ export function createSessionTimelineRowRenderer(input: {
 
     return (
       <>
+        <Show when={interaction()}>
+          <div class={inset()}>{data.actionHistory?.render(props.messageID)}</div>
+        </Show>
         <Show when={compaction()}>
           {(message) => (
             <div data-slot="session-turn-message-container" class={`w-full ${inset()}`}>

@@ -93,6 +93,10 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     actionFollowup?: ActionFollowupHost
+    actionHistory?: {
+      render: (messageID: string) => JSX.Element
+      hasResult: (card: ActionFollowup.Card) => boolean
+    }
     renderActionForm?: (card: ActionFollowup.Card) => JSX.Element
     widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
@@ -129,6 +133,9 @@ export const {
       shellOutput: props.shellOutput,
       get actionFollowup() {
         return props.actionFollowup
+      },
+      get actionHistory() {
+        return props.actionHistory
       },
       get renderActionForm() {
         return props.renderActionForm

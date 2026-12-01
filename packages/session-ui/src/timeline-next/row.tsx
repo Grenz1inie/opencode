@@ -820,7 +820,8 @@ export function createNextTimelineRowRenderer(input: {
         if (props.grow) growIn(el, () => grown(props.row.userMessageID))
         onCleanup(trackNestedRails(el))
       }}
-      id={Predicate.isTagged(props.row, "UserMessage") ? input.anchor?.(props.row.userMessageID) : undefined}
+      id={Predicate.isTagged(props.row, "UserMessage") ? input.anchor?.(props.row.userMessageID) :
+        Predicate.isTagged(props.row, "Notice") ? input.anchor?.(props.row.messageID) : undefined}
       data-message-id={props.row.userMessageID}
       data-timeline="next"
       data-timeline-row={props.row._tag}
@@ -839,6 +840,8 @@ export function createNextTimelineRowRenderer(input: {
   function Notice(props: { messageID: string; grouped?: boolean }) {
     const inset = () => (props.grouped ? "" : padding())
     const message = createMemo(() => input.projection.messageByID().get(props.messageID))
+
+    const interaction = createMemo(() => message()?.metadata?.actionInteraction)
 
     const compaction = createMemo(() => {
       const value = message()
@@ -920,7 +923,7 @@ export function createNextTimelineRowRenderer(input: {
     const content = createMemo(() => {
       const value = message()
 
-      return value && !goal() ? notice(value) : undefined
+      return value && !interaction() && !goal() ? notice(value) : undefined
     })
 
     const childID = createMemo(() => {
@@ -977,6 +980,9 @@ export function createNextTimelineRowRenderer(input: {
 
     return (
       <>
+        <Show when={interaction()}>
+          <div class={inset()}>{data.actionHistory?.render(props.messageID)}</div>
+        </Show>
         <Show when={goal()}>
           {(objective) => (
             <div data-slot="session-turn-message-container" class={`w-full ${inset()}`}>

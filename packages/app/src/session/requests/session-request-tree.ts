@@ -8,8 +8,18 @@ const readActionFormTool = Schema.decodeUnknownOption(Schema.Struct({
   id: Schema.NonEmptyString,
 }))
 
+const readHistoryForm = Schema.decodeUnknownOption(Schema.Struct({
+  kind: Schema.Literal("form"),
+  form: Schema.Struct({ id: Schema.String }),
+}))
+
 export function actionFormAnchor(session: Pick<Data["session"], "get" | "message">, form: FormInfo) {
   if (form.metadata?.kind !== "action") return
+
+  const history = session.message.list(form.sessionID).find((message) =>
+    message.type === "system" && message.metadata?.actionInteraction &&
+    Option.getOrUndefined(readHistoryForm(message.metadata.actionInteraction))?.form.id === form.id)
+  if (history) return { messageID: history.id }
 
   const tool = Option.getOrUndefined(readActionFormTool(form.metadata.tool))
 

@@ -2,7 +2,7 @@ import { CaseAction } from "@opencode/flight-action"
 import { createUniqueId, For, Match, Show, Switch as Branch } from "solid-js"
 import { Option, Schema } from "effect"
 import type { FormInfo, FormStringField, LocationRef } from "@opencode/client/promise"
-import { isActionConfirmation } from "@opencode/schema/form"
+import { type Form, isActionConfirmation } from "@opencode/schema/form"
 import { Button } from "@opencode/ui/button"
 import { Checkbox } from "@opencode/ui/checkbox"
 import { Select } from "@opencode/ui/select"
@@ -16,6 +16,7 @@ import { usePlatform } from "@/runtime/platform/platform"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
 import { createElicitationDock } from "./elicitation-controller"
+import { elicitationFields, type ElicitationDraft } from "./elicitation-machine"
 import "./session-elicitation-dock.css"
 
 type Field = FormInfo["fields"][number]
@@ -30,13 +31,13 @@ const inputTypes = { email: "email", uri: "url", date: "text", "date-time": "tex
 export function SessionElicitationDock(props: {
   request: FormInfo & { location?: LocationRef }
   onSubmit?: () => void
+  forms?: Parameters<typeof createElicitationDock>[0]["forms"]
 }) {
   const language = useLanguage()
-  const platform = usePlatform()
 
   const dock = createElicitationDock({
     sdk: useServerSDK(),
-    forms: useData().session.form,
+    forms: props.forms ?? useData().session.form,
     language,
     request: () => props.request,
     onSubmit: () => props.onSubmit?.(),
@@ -46,7 +47,6 @@ export function SessionElicitationDock(props: {
   const action = () => props.request.metadata?.kind === "action"
   const confirmation = () => isActionConfirmation(props.request.metadata)
   const caseEditor = () => action() && CaseAction.isEditor(props.request.metadata?.editor)
-  const errorID = createUniqueId()
 
   return (
     <div data-component="session-elicitation-dock">
@@ -101,136 +101,180 @@ export function SessionElicitationDock(props: {
           </>
         }
       >
-        <div data-slot="elicitation-fields">
-          <For each={confirmation() ? [] : dock.fields()}>
-            {(field) => (
-              <div data-slot="elicitation-field">
-                <Branch>
-                  <Match when={field.type === "boolean" && field}>
-                    <Label field={field} />
-                    <Switch
-                      hideLabel
-                      checked={dock.draft().flag[field.key] === true}
-                      onChange={(checked) => dock.setFlag(field.key, checked)}
-                      disabled={dock.busy()}
-                    >
-                      {field.title ?? field.key}
-                    </Switch>
-                  </Match>
-                  <Match when={(field.type === "number" || field.type === "integer") && field}>
-                    <Label field={field} />
-                    <TextInput
-                      type="number"
-                      numeric
-                      step={field.type === "integer" ? 1 : "any"}
-                      value={dock.draft().number[field.key] ?? ""}
-                      disabled={dock.busy()}
-                      aria-label={field.title ?? field.key}
-                      onInput={(event) => dock.setNumber(field.key, event.currentTarget.value)}
-                    />
-                  </Match>
-                  <Match when={field.type === "string" && field.options?.length ? field : undefined}>
-                    {(select) => (
-                      <>
-                        <Label field={select()} />
-                        <Select
-                          aria-label={select().title ?? select().key}
-                          options={select().options ?? []}
-                          current={select().options?.find((option) => option.value === dock.draft().text[select().key])}
-                          value={(option) => option.value}
-                          label={(option) => option.label}
-                          onSelect={(option) => dock.setText(select().key, option?.value ?? "")}
-                          placeholder={language.t("session.elicitation.selectPlaceholder")}
-                          disabled={dock.busy()}
-                          invalid={!!dock.fieldError(select().key)}
-                        />
-                      </>
-                    )}
-                  </Match>
-                  <Match when={field.type === "string" && caseEditor() && field.key === CaseAction.description && field}>
-                    {(description) => (
-                      <>
-                        <Label field={description()} />
-                        <Textarea
-                          aria-label={description().title ?? description().key}
-                          value={dock.draft().text[description().key] ?? ""}
-                          disabled={dock.busy()}
-                          onInput={(event) => dock.setText(description().key, event.currentTarget.value)}
-                        />
-                      </>
-                    )}
-                  </Match>
-                  <Match when={field.type === "string" && field}>
-                    {(text) => {
-                      const error = () => dock.fieldError(text().key)
-
-                      return (
-                        <>
-                          <Label field={text()} />
-                          <TextInput
-                            type={action() && text().format === "date" ? "date" : inputType(text().format)}
-                            value={dock.draft().text[text().key] ?? ""}
-                            placeholder={text().placeholder}
-                            disabled={dock.busy()}
-                            invalid={!!error()}
-                            aria-required={action() ? text().required : undefined}
-                            aria-label={text().title ?? text().key}
-                            aria-describedby={error() ? errorID : undefined}
-                            onInput={(event) => dock.setText(text().key, event.currentTarget.value)}
-                          />
-                        </>
-                      )
-                    }}
-                  </Match>
-                  <Match when={field.type === "multiselect" && field}>
-                    {(multi) => (
-                      <>
-                        <Label field={multi()} />
-                        <For each={multi().options}>
-                          {(option) => (
-                            <Checkbox
-                              checked={(dock.draft().list[multi().key] ?? []).includes(option.value)}
-                              disabled={dock.busy()}
-                              onChange={(checked) => dock.toggle(multi().key, option.value, checked)}
-                            >
-                              {option.label}
-                            </Checkbox>
-                          )}
-                        </For>
-                      </>
-                    )}
-                  </Match>
-                  <Match when={field.type === "external" && field}>
-                    {(external) => (
-                      <>
-                        <Label field={external()} />
-                        <div data-slot="elicitation-external">
-                          <span data-slot="elicitation-url">{external().url}</span>
-                          <Button
-                            variant="neutral"
-                            size="small"
-                            disabled={dock.busy()}
-                            onClick={() => platform.openExternal(external().url)}
-                          >
-                            {language.t("common.open")}
-                          </Button>
-                        </div>
-                      </>
-                    )}
-                  </Match>
-                </Branch>
-                <Show when={dock.fieldError(field.key)}>
-                  {(description) => (
-                    <span id={errorID} data-slot="elicitation-error" role="alert">
-                      {description()}
-                    </span>
-                  )}
-                </Show>
-              </div>
-            )}
-          </For>
-        </div>
+        <ElicitationFields
+          fields={confirmation() ? [] : dock.fields()}
+          draft={dock.draft()}
+          dock={dock}
+          action={action()}
+          caseEditor={caseEditor()}
+        />
       </DockPrompt>
+    </div>
+  )
+}
+
+export function SubmittedElicitationFields(props: { form: FormInfo; answer: Form.Answer }) {
+  const entries = () => Object.entries(props.answer)
+  const draft = (): ElicitationDraft => ({
+    text: Object.fromEntries(entries().flatMap(([key, value]) => typeof value === "string" ? [[key, value]] : [])),
+    number: Object.fromEntries(entries().flatMap(([key, value]) => typeof value === "number" ? [[key, String(value)]] : [])),
+    flag: Object.fromEntries(entries().flatMap(([key, value]) => typeof value === "boolean" ? [[key, value]] : [])),
+    list: Object.fromEntries(entries().flatMap(([key, value]) => Array.isArray(value) ? [[key, value]] : [])),
+  })
+
+  return (
+    <div data-component="session-elicitation-dock">
+      <ElicitationFields
+        fields={elicitationFields(props.form.fields)}
+        draft={draft()}
+        action
+        caseEditor={CaseAction.isEditor(props.form.metadata?.editor)}
+      />
+    </div>
+  )
+}
+
+function ElicitationFields(props: {
+  fields: readonly Field[]
+  draft: ElicitationDraft
+  dock?: ReturnType<typeof createElicitationDock>
+  action: boolean
+  caseEditor: boolean
+}) {
+  const language = useLanguage()
+  const platform = usePlatform()
+  const errorID = createUniqueId()
+  const disabled = () => props.dock?.busy() ?? true
+
+  return (
+    <div data-slot="elicitation-fields">
+      <For each={props.fields}>
+        {(field) => (
+          <div data-slot="elicitation-field">
+            <Branch>
+              <Match when={field.type === "boolean" && field}>
+                <Label field={field} />
+                <Switch
+                  hideLabel
+                  checked={props.draft.flag[field.key] === true}
+                  onChange={(checked) => props.dock?.setFlag(field.key, checked)}
+                  disabled={disabled()}
+                >
+                  {field.title ?? field.key}
+                </Switch>
+              </Match>
+              <Match when={(field.type === "number" || field.type === "integer") && field}>
+                <Label field={field} />
+                <TextInput
+                  type="number"
+                  numeric
+                  step={field.type === "integer" ? 1 : "any"}
+                  value={props.draft.number[field.key] ?? ""}
+                  disabled={disabled()}
+                  aria-label={field.title ?? field.key}
+                  onInput={(event) => props.dock?.setNumber(field.key, event.currentTarget.value)}
+                />
+              </Match>
+              <Match when={field.type === "string" && field.options?.length ? field : undefined}>
+                {(select) => (
+                  <>
+                    <Label field={select()} />
+                    <Select
+                      aria-label={select().title ?? select().key}
+                      options={select().options ?? []}
+                      current={select().options?.find((option) => option.value === props.draft.text[select().key])}
+                      value={(option) => option.value}
+                      label={(option) => option.label}
+                      onSelect={(option) => props.dock?.setText(select().key, option?.value ?? "")}
+                      placeholder={language.t("session.elicitation.selectPlaceholder")}
+                      disabled={disabled()}
+                      invalid={!!props.dock?.fieldError(select().key)}
+                    />
+                  </>
+                )}
+              </Match>
+              <Match when={field.type === "string" && props.caseEditor && field.key === CaseAction.description && field}>
+                {(description) => (
+                  <>
+                    <Label field={description()} />
+                    <Textarea
+                      aria-label={description().title ?? description().key}
+                      value={props.draft.text[description().key] ?? ""}
+                      disabled={disabled()}
+                      onInput={(event) => props.dock?.setText(description().key, event.currentTarget.value)}
+                    />
+                  </>
+                )}
+              </Match>
+              <Match when={field.type === "string" && field}>
+                {(text) => {
+                  const error = () => props.dock?.fieldError(text().key)
+
+                  return (
+                    <>
+                      <Label field={text()} />
+                      <TextInput
+                        type={props.action && text().format === "date" ? "date" : inputType(text().format)}
+                        value={props.draft.text[text().key] ?? ""}
+                        placeholder={text().placeholder}
+                        disabled={disabled()}
+                        invalid={!!error()}
+                        aria-required={props.action ? text().required : undefined}
+                        aria-label={text().title ?? text().key}
+                        aria-describedby={error() ? errorID : undefined}
+                        onInput={(event) => props.dock?.setText(text().key, event.currentTarget.value)}
+                      />
+                    </>
+                  )
+                }}
+              </Match>
+              <Match when={field.type === "multiselect" && field}>
+                {(multi) => (
+                  <>
+                    <Label field={multi()} />
+                    <For each={multi().options}>
+                      {(option) => (
+                        <Checkbox
+                          checked={(props.draft.list[multi().key] ?? []).includes(option.value)}
+                          disabled={disabled()}
+                          onChange={(checked) => props.dock?.toggle(multi().key, option.value, checked)}
+                        >
+                          {option.label}
+                        </Checkbox>
+                      )}
+                    </For>
+                  </>
+                )}
+              </Match>
+              <Match when={field.type === "external" && field}>
+                {(external) => (
+                  <>
+                    <Label field={external()} />
+                    <div data-slot="elicitation-external">
+                      <span data-slot="elicitation-url">{external().url}</span>
+                      <Button
+                        variant="neutral"
+                        size="small"
+                        disabled={disabled()}
+                        onClick={() => platform.openExternal(external().url)}
+                      >
+                        {language.t("common.open")}
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </Match>
+            </Branch>
+            <Show when={props.dock?.fieldError(field.key)}>
+              {(description) => (
+                <span id={errorID} data-slot="elicitation-error" role="alert">
+                  {description()}
+                </span>
+              )}
+            </Show>
+          </div>
+        )}
+      </For>
     </div>
   )
 }
