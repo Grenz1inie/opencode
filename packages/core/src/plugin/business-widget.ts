@@ -12,7 +12,7 @@ type ObjectField = {
   readonly properties?: Readonly<Record<string, Field>>
   readonly required?: readonly string[]
 }
-type Field =
+export type Field =
   | { readonly "lightning:type": StandardInputType }
   | ObjectField
   | { readonly "lightning:type": "lightning__listType"; readonly items?: Field }
@@ -48,7 +48,7 @@ const Field: Schema.Codec<Field> = Schema.Union([
     items: Schema.optionalKey(Schema.suspend(() => Field)),
   }),
 ])
-const decodeContract = Schema.decodeUnknownResult(
+export const decodeContract = Schema.decodeUnknownResult(
   Schema.fromJsonString(
     Schema.Struct({
       title: Schema.optionalKey(Schema.NonEmptyString),

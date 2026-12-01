@@ -1,5 +1,6 @@
 import { Server, type Tool } from "@modelcontextprotocol/server"
 import { StdioServerTransport } from "@modelcontextprotocol/server/stdio"
+import { appendFileSync } from "node:fs"
 
 const text = { type: "string", minLength: 1 } as const
 const date = { ...text, format: "date" }
@@ -42,6 +43,9 @@ const server = new Server({ name: "ticketdesk", version: "1.0.0" }, { capabiliti
 server.setRequestHandler("tools/list", async () => ({ tools }))
 server.setRequestHandler("tools/call", async ({ params }) => {
   const args = params.arguments ?? {}
+  if (process.env.FLIGHT_MCP_CALL_LOG) {
+    appendFileSync(process.env.FLIGHT_MCP_CALL_LOG, JSON.stringify({ at: new Date().toISOString(), tool: params.name, args }) + "\n")
+  }
   if (params.name === "search") {
     const { origin, destination, date } = args
     if (typeof origin !== "string" || !origin.trim() || typeof destination !== "string" || !destination.trim())

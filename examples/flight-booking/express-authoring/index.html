@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>A2UI Widget 预览</title>
+    <style>
+      body {
+        font:
+          1rem/1.5 system-ui,
+          sans-serif;
+        margin: 2rem auto;
+        max-width: 44rem;
+        padding: 0 1rem;
+      }
+      h1 {
+        font-size: 1.25rem;
+      }
+      #cards {
+        display: grid;
+        gap: 1rem;
+        margin-top: 1rem;
+      }
+      #cards > a2ui-surface {
+        border: 1px solid #999;
+        border-radius: 0.5rem;
+        padding: 1rem;
+      }
+      select {
+        font: inherit;
+        margin-inline-start: 0.5rem;
+      }
+    </style>
+    <script type="module" src="./preview.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1 id="title">A2UI Widget 预览</h1>
+      <label for="count">样例记录</label
+      ><select id="count"></select>
+      <div id="cards" aria-live="polite"></div>
+    </main>
+  </body>
+</html>

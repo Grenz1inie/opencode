@@ -8,6 +8,7 @@
         "@modelcontextprotocol/server": "2.4.0",
       },
       "devDependencies": {
+        "@a2ui/agent": "0.2.1",
         "@a2ui/lit": "0.16.0",
         "@a2ui/web_core": "0.16.1",
         "@modelcontextprotocol/client": "2.4.0",
@@ -15,6 +16,8 @@
     },
   },
   "packages": {
+    "@a2ui/agent": ["@a2ui/agent@0.2.1", "https://registry.npmmirror.com/@a2ui/agent/-/agent-0.2.1.tgz", { "dependencies": { "@a2ui/web_core": "^0.16.1", "antlr4ng": "3.0.16" } }, "sha512-iOOTPpNuMAfbXrLYR5pNkMSvYz8EV9m0ccyaJZgmUG1/pvr9HpNsSKCZSssRjsOJGyHVayRUO0FyTJ3pyYoOfA=="],
+
     "@a2ui/lit": ["@a2ui/lit@0.16.0", "https://registry.npmmirror.com/@a2ui/lit/-/lit-0.16.0.tgz", { "dependencies": { "@a2ui/web_core": "^0.16.0", "@lit-labs/signals": "^0.3.0", "@lit/context": "^1.1.6", "lit": "^3.3.3", "signal-utils": "^0.21.1", "zod": "^3.25.76" }, "peerDependencies": { "@a2ui/markdown-it": "^0.2.3" }, "optionalPeers": ["@a2ui/markdown-it"] }, "sha512-TUGWxtyp+NYOnzhABPFrXgiZ4ufaVPcfmdFWgipFjY/5/70VdwWfyBGGy1SEfpo0nbNGguaNCpNBcZ1VZxrwqg=="],
 
     "@a2ui/web_core": ["@a2ui/web_core@0.16.1", "https://registry.npmmirror.com/@a2ui/web_core/-/web_core-0.16.1.tgz", { "dependencies": { "@lit/context": "^1.1.6", "@preact/signals-core": "^1.14.2", "lit": "^3.3.3", "validate-color": "^2.2.4", "zod": "^3.25.76", "zod-to-json-schema": "^3.25.2" } }, "sha512-sdQ8q4RNAaKla18AAXIGdAvfbzpE8+qay2vXMSPmgnBVUMZmi7ZwguzVsoCeRQSzvyAgNMjde/CcclARv7SzQw=="],
@@ -36,6 +39,8 @@
     "@preact/signals-core": ["@preact/signals-core@1.14.5", "https://registry.npmmirror.com/@preact/signals-core/-/signals-core-1.14.5.tgz", {}, "sha512-vcRv7Ityz5JVmeiVqIluLFzT/PDS/AlhHUpw3/aUWqcVUs6bDGIPXE/6RSC4evBNWYvnniozg5Syfj33al3gkg=="],
 
     "@types/trusted-types": ["@types/trusted-types@2.0.7", "https://registry.npmmirror.com/@types/trusted-types/-/trusted-types-2.0.7.tgz", {}, "sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw=="],
+
+    "antlr4ng": ["antlr4ng@3.0.16", "https://registry.npmmirror.com/antlr4ng/-/antlr4ng-3.0.16.tgz", {}, "sha512-DQuJkC7kX3xunfF4K2KsWTSvoxxslv+FQp/WHQZTJSsH2Ec3QfFmrxC3Nky2ok9yglXn6nHM4zUaVDxcN5f6kA=="],
 
     "cross-spawn": ["cross-spawn@7.1.2", "https://registry.npmmirror.com/cross-spawn/-/cross-spawn-7.1.2.tgz", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 
