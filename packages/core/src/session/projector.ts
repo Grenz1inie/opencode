@@ -316,9 +316,74 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 
     cursor = rows.at(-1)!.seq
   }
-  if (copiedSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, copiedSeq)
+  const cut = event.data.boundary
+  const prefix =
+    cut.type === "before" && cut.beforeTool !== undefined
+      ? yield* copyForkPrefix(db, event, cut.beforeTool, forkedID(boundary.seq), media)
+      : false
+  const lastSeq = prefix ? boundary.seq : copiedSeq
+  if (lastSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, lastSeq)
   if (event.data.instructions)
     yield* InstructionState.initialize(db, event.data.sessionID, event.durable.seq, event.data.instructions)
+})
+
+const copyForkPrefix = Effect.fnUntraced(function* (
+  db: DatabaseService,
+  event: typeof SessionEvent.Forked.Type,
+  callID: string,
+  id: SessionMessage.ID,
+  media: boolean,
+) {
+  const row = yield* db
+    .select()
+    .from(SessionMessageTable)
+    .where(
+      and(
+        eq(SessionMessageTable.session_id, event.data.parentID),
+        eq(SessionMessageTable.id, event.data.boundary.messageID),
+      ),
+    )
+    .get()
+    .pipe(Effect.orDie)
+  if (row?.type !== "assistant") return false
+  const [source] = yield* SessionHistory.withParts(db, [row])
+  const assistant = SessionHistory.decodeMessageRowSync(source)
+  if (assistant.type !== "assistant") return false
+  const index = assistant.content.findIndex((part) => part.type === "tool" && part.id === callID)
+  const call = assistant.content[index]
+  if (call?.type !== "tool" || index === 0) return false
+  // Completion timestamps have millisecond precision. An earlier parallel call that settled in the
+  // same tick may already contain a result from after the cut; only copy provably settled results.
+  const content = assistant.content
+    .slice(0, index)
+    .filter(
+      (part) =>
+        part.type === "text" || (part.time?.completed && DateTime.isLessThan(part.time.completed, call.time.created)),
+    )
+  if (!content.length) return false
+  const data = {
+    agent: assistant.agent,
+    model: assistant.model,
+    metadata: assistant.metadata,
+    content: content.map((part) => SessionHistory.encodePart(part)),
+    time: { created: row.time_created, completed: DateTime.toEpochMillis(call.time.created) },
+  }
+  const stored = media ? yield* SessionBlob.externalizeRow(db, data) : data
+  yield* db
+    .insert(SessionMessageTable)
+    .values({
+      id,
+      session_id: event.data.sessionID,
+      type: "assistant",
+      seq: row.seq,
+      data: stored,
+      time_created: row.time_created,
+      time_updated: data.time.completed,
+    })
+    .run()
+    .pipe(Effect.orDie)
+  yield* SessionBlob.recordRefs(db, { sessionID: event.data.sessionID, messageID: id, seq: row.seq }, stored)
+  return true
 })
 
 /**
@@ -1092,6 +1157,7 @@ const layer = Layer.effectDiscard(
         yield* InstructionState.apply(db, event.data.sessionID, event.durable.seq, event.data.delta)
       }),
     )
+    yield* bus.project(SessionEvent.ActionRecorded, (event) => run(db, event))
     yield* bus.project(SessionEvent.Synthetic, (event) => run(db, event))
     yield* bus.project(SessionEvent.Skill.Activated, (event) => run(db, event))
     yield* bus.project(SessionEvent.Shell.Started, (event) => run(db, event))

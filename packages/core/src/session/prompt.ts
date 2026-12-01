@@ -85,7 +85,10 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       agents: input.agents,
       files,
       skills: selected?.length ? selected : undefined,
-      metadata: event.metadata,
+      // Only a server-recorded business event may attribute a form response to the user.
+      metadata: event.metadata && Object.hasOwn(event.metadata, "actionInteraction")
+        ? Object.fromEntries(Object.entries(event.metadata).filter(([key]) => key !== "actionInteraction"))
+        : event.metadata,
     }),
     delivery: event.delivery,
   } satisfies SessionInbox.Item

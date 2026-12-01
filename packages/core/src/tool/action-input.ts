@@ -46,12 +46,13 @@ type Entry = {
   readonly required: boolean
   readonly collection?: Collector
 }
+export type Ask = (input: Form.CreateInput, known?: Schema.JsonObject) => ReturnType<Form.Interface["ask"]>
 type Compiled = {
   readonly schema:
     | Schema.Codec<Schema.JsonObject, Schema.JsonObject>
     | StandardSchemaV1<Schema.JsonObject, Schema.JsonObject>
   readonly collects: boolean
-  readonly prepare: (input: Schema.JsonObject, context: Tool.Context) => Effect.Effect<Schema.JsonObject, Tool.Error>
+  readonly prepare: (input: Schema.JsonObject, context: Tool.Context, ask?: Ask) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly validate: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly encode: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
@@ -202,7 +203,7 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
 
   if (invalid) return Result.fail(new Tool.Error({ message: invalid }))
 
-  return Result.succeed(Effect.fnUntraced(function* (values: Schema.JsonObject, context: Tool.Context, title: string) {
+  return Result.succeed(Effect.fnUntraced(function* (values: Schema.JsonObject, context: Tool.Context, title: string, ask: Ask = forms.ask) {
     const value = own(values, name)
     const encoded = value === undefined ? undefined : yield* Schema.encodeEffect(codec)(value).pipe(
       Effect.mapError(() => diagnostic([name])),
@@ -214,7 +215,7 @@ export function compileEdit(catalog: Catalog, definition: Definition, name: stri
 
     const valueSchema = Schema.Struct({ [name]: field.is_required ? codec : Schema.optionalKey(codec) })
     const accepted = yield* Deferred.make<Schema.JsonObject>()
-    const answer = yield* forms.ask({
+    const answer = yield* ask({
       sessionID: context.sessionID,
       title,
       fields: [first, ...rest],
@@ -321,7 +322,7 @@ export function compile(
   const json = inputJsonSchema(advertised)
   for (const { path } of controls) makeOmittable(json, path)
   const schema = { "~standard": { ...draftSchema, jsonSchema: { input: () => json, output: () => json } } }
-  const prepare = Effect.fnUntraced(function* (draft: Schema.JsonObject, context: Tool.Context) {
+  const prepare = Effect.fnUntraced(function* (draft: Schema.JsonObject, context: Tool.Context, ask: Ask = forms.ask) {
     const known: Array<[string, Schema.Json]> = []
     const pending: Array<{ name: string; codec: InputCodec; collection: Collector; draft?: Schema.JsonObject }> = []
     for (const { name, codec, required, collection } of entries) {
@@ -357,29 +358,36 @@ export function compile(
     )
     const accepted = yield* Deferred.make<Schema.JsonObject>()
     yield* context.progress({ actionOutput: { outputs: {} } })
-    const state = yield* forms
-      .ask({
-        sessionID: context.sessionID,
-        title: editors.length === 1 ? (editors[0]?.title ?? definition.name) : definition.name,
-        fields: [first, ...rest],
-        metadata: {
-          ...formMetadata(definition.name, context),
-          ...(editors.length > 0 && {
-            editor:
-              editors.length === 1
-                ? { channel: editors[0]?.channel, definition: editors[0]?.definition }
-                : editors.map(({ channel, definition }) => ({ channel, definition })),
+    // A named Editor can describe just part of an object. Freeze only declared control paths.
+    const visible = Object.fromEntries(entries.flatMap(({ collection, name }) =>
+      own(knownValues, name) === undefined || Object.hasOwn(context.subagent?.bindings ?? {}, name)
+        ? []
+        : (collection?.controls ?? []).flatMap(({ path, field }) => {
+            const value = read(draft, path)
+            return value === undefined ? [] : [[field.key, value]]
           }),
-        },
-        validate: (answer) =>
-          applyAnswers(drafts, edits, answer).pipe(
-            Effect.flatMap((input) => decodeEdits(input).pipe(
-              Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
-            )),
-            Effect.map((values) => Deferred.succeed(accepted, { ...knownValues, ...values }).pipe(Effect.asVoid)),
-          ),
-      })
-      .pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
+    ))
+    const state = yield* ask({
+      sessionID: context.sessionID,
+      title: editors.length === 1 ? (editors[0]?.title ?? definition.name) : definition.name,
+      fields: [first, ...rest],
+      metadata: {
+        ...formMetadata(definition.name, context),
+        ...(editors.length > 0 && {
+          editor:
+            editors.length === 1
+              ? { channel: editors[0]?.channel, definition: editors[0]?.definition }
+              : editors.map(({ channel, definition }) => ({ channel, definition })),
+        }),
+      },
+      validate: (answer) =>
+        applyAnswers(drafts, edits, answer).pipe(
+          Effect.flatMap((input) => decodeEdits(input).pipe(
+            Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? []).message),
+          )),
+          Effect.map((values) => Deferred.succeed(accepted, { ...knownValues, ...values }).pipe(Effect.asVoid)),
+        ),
+    }, visible).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
     if (state.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
     return yield* Deferred.await(accepted)
   })
@@ -432,7 +440,7 @@ function read(value: Schema.Json | undefined, path: readonly string[]) {
   return path.reduce<Schema.Json | undefined>((current, key) => own(record(current), key), value)
 }
 
-function write(
+export function write(
   input: Schema.JsonObject,
   [key, ...rest]: readonly string[],
   value: Schema.Json | undefined,

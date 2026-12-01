@@ -26,6 +26,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { SessionExportProvider } from "@/session/commands/export-session"
 import { SessionElicitationDock } from "@/session/requests/session-elicitation-dock"
+import { actionHistoryHost } from "@/session/requests/action-history"
 import { actionFormAnchor } from "@/session/requests/session-request-tree"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
 import { SessionReferenceMenu, type SessionReferenceMenuTarget } from "@/session/session-reference-menu"
@@ -324,6 +325,8 @@ function SessionUIContent(props: SessionUIProviderProps) {
     openLink: (url) => platform.openExternal(url),
   })
 
+  const actionHistory = actionHistoryHost(() => params.id, () => params.id ? data.session.message.list(params.id) : [], openReferencedSession)
+
   const sessionUIData = createMemo(() => ({
     provider: providers.ready()
       ? { all: providers.all(), default: providers.default(), connected: providers.connected().map((item) => item.id) }
@@ -354,8 +357,10 @@ function SessionUIContent(props: SessionUIProviderProps) {
       toolFile={toolFile}
       turnDiff={turnDiff()}
       actionFollowup={actionFollowup}
+      actionHistory={actionHistory}
       renderActionForm={(card) => (
         <Show when={data.session.form.list(card.sessionID)?.find((request) => {
+          if (actionHistory.hasForm(request.id)) return false
           const anchor = actionFormAnchor(data.session, request)
 
           return anchor?.messageID === card.messageID && anchor.callID === card.callID

@@ -1,5 +1,6 @@
 import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageUser } from "@opencode/client/promise"
-import { Match, Switch, type ComponentProps } from "solid-js"
+import { Match, Show, Switch, type ComponentProps } from "solid-js"
+import { useData } from "../context/data"
 import type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
 import { AssistantReasoningContent, AssistantTextContent, CurrentUserMessageDisplay } from "./message-content"
 import {
@@ -45,7 +46,10 @@ export function SessionUserMessage(props: {
   onExpandedChange?: (expanded: boolean) => void
   inlineQuotes?: boolean
 }) {
+  const data = useData()
+
   return (
+    <Show when={props.message.metadata?.actionInteraction} fallback={
     <CurrentUserMessageDisplay
       sessionID={props.sessionID}
       message={props.message}
@@ -66,6 +70,11 @@ export function SessionUserMessage(props: {
       onExpandedChange={props.onExpandedChange}
       inlineQuotes={props.inlineQuotes}
     />
+    }>
+      <div data-component="user-message">
+        <div data-slot="user-message-body">{data.actionHistory?.render(props.message.id)}</div>
+      </div>
+    </Show>
   )
 }
 

@@ -168,6 +168,12 @@ export type InstructionHash = string
 
 export type SessionInboxSyntheticPayload1 = { text: string; description?: string; metadata?: { [x: string]: any } }
 
+export type FormMetadata1 = { [x: string]: any }
+
+export type FormWhen1 = { key: string; op: "eq" | "neq"; value: string | number | boolean }
+
+export type FormValue1 = string | number | boolean | Array<string>
+
 export type SessionMessageNative1 = { [x: string]: any }
 
 export type ToolFileContent1 = { type: "file"; uri: string; mime: string; name?: string | undefined }
@@ -322,12 +328,6 @@ export type JobStatus = "running" | "completed" | "error" | "cancelled"
 
 export type JobTime = { started: number; completed?: number }
 
-export type FormMetadata1 = { [x: string]: any }
-
-export type FormWhen1 = { key: string; op: "eq" | "neq"; value: string | number | boolean }
-
-export type FormValue1 = string | number | boolean | Array<string>
-
 export type SessionStatus =
   | { type: "idle" }
   | {
@@ -419,6 +419,27 @@ export type WebSearchResult = { url: string; title?: string; content?: string; t
 
 export type UsageLimitsMeter = { percent: number; limited: boolean; resetsAt: number }
 
+export type ConfigAgentSubagentMount =
+  | string
+  | { version: string; description?: string; instructions?: string; actions?: Array<string> }
+
+export type ConfigAgentSubagentRoute = {
+  target: string
+  when: { field: string; equals: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
+  bind?: { [x: string]: string }
+  run?: { action: string; inputs?: { [x: string]: string }; bind?: { [x: string]: string } }
+  delegate?: {
+    returns: { action: string; fields: { [x: string]: "string" | "number" | "boolean" | "object" | "array" | "null" } }
+    actions?: Array<string>
+    then?: Array<{
+      when:
+        | { field: string; equals: string | number | "Infinity" | "-Infinity" | "NaN" | boolean | null }
+        | { field: string; gte: number | "Infinity" | "-Infinity" | "NaN" }
+      run: { action: string; inputs?: { [x: string]: string } }
+    }>
+  }
+}
+
 export type McpActionConfig = {
   type: "find_flights" | "customerReviews"
   outputs?: { [x: string]: { is_displayable?: boolean; filter_from_agent?: boolean } }
@@ -471,7 +492,7 @@ export type PluginInfo = { id?: PluginID; source: PluginSource; features: Plugin
 export type AutomationTarget = { session: SessionID; subagent?: never } | { subagent: AgentID; session?: never }
 
 export type SessionForkBoundary =
-  | { type: "before"; messageID: SessionMessageID }
+  | { type: "before"; messageID: SessionMessageID; beforeTool?: string }
   | { type: "through"; messageID: SessionMessageID }
 
 export type SessionMessageAgentSelected = {
@@ -735,6 +756,78 @@ export type EventLogSynced = { type: "log.synced"; aggregateID: string; seq?: Ev
 
 export type LocationRef = { directory: AbsolutePath; workspaceID?: WorkspaceID }
 
+export type FormStringField1 = {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  when?: Array<FormWhen1>
+  type: "string"
+  format?: "email" | "uri" | "date" | "date-time"
+  minLength?: number
+  maxLength?: number
+  pattern?: string
+  placeholder?: string
+  default?: string
+  options?: Array<FormOption>
+  custom?: boolean
+}
+
+export type FormNumberField1 = {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  when?: Array<FormWhen1>
+  type: "number"
+  minimum?: number
+  maximum?: number
+  default?: number
+}
+
+export type FormIntegerField1 = {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  when?: Array<FormWhen1>
+  type: "integer"
+  minimum?: number
+  maximum?: number
+  default?: number
+}
+
+export type FormBooleanField1 = {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  when?: Array<FormWhen1>
+  type: "boolean"
+  default?: boolean
+}
+
+export type FormMultiselectField1 = {
+  key: string
+  title?: string
+  description?: string
+  required?: boolean
+  hidden?: boolean
+  when?: Array<FormWhen1>
+  type: "multiselect"
+  options: Array<FormOption>
+  minItems?: number
+  maxItems?: number
+  custom?: boolean
+  default?: Array<string>
+}
+
+export type FormAnswer1 = { [x: string]: FormValue1 }
+
 export type SessionMessageAssistantText1 = { type: "text"; text: string; native?: SessionMessageNative1 }
 
 export type SessionMessageAssistantReasoning1 = {
@@ -986,78 +1079,6 @@ export type JobCodeMode = {
   title?: string
   time: JobTime
 }
-
-export type FormStringField1 = {
-  key: string
-  title?: string
-  description?: string
-  required?: boolean
-  hidden?: boolean
-  when?: Array<FormWhen1>
-  type: "string"
-  format?: "email" | "uri" | "date" | "date-time"
-  minLength?: number
-  maxLength?: number
-  pattern?: string
-  placeholder?: string
-  default?: string
-  options?: Array<FormOption>
-  custom?: boolean
-}
-
-export type FormNumberField1 = {
-  key: string
-  title?: string
-  description?: string
-  required?: boolean
-  hidden?: boolean
-  when?: Array<FormWhen1>
-  type: "number"
-  minimum?: number
-  maximum?: number
-  default?: number
-}
-
-export type FormIntegerField1 = {
-  key: string
-  title?: string
-  description?: string
-  required?: boolean
-  hidden?: boolean
-  when?: Array<FormWhen1>
-  type: "integer"
-  minimum?: number
-  maximum?: number
-  default?: number
-}
-
-export type FormBooleanField1 = {
-  key: string
-  title?: string
-  description?: string
-  required?: boolean
-  hidden?: boolean
-  when?: Array<FormWhen1>
-  type: "boolean"
-  default?: boolean
-}
-
-export type FormMultiselectField1 = {
-  key: string
-  title?: string
-  description?: string
-  required?: boolean
-  hidden?: boolean
-  when?: Array<FormWhen1>
-  type: "multiselect"
-  options: Array<FormOption>
-  minItems?: number
-  maxItems?: number
-  custom?: boolean
-  default?: Array<string>
-}
-
-export type FormAnswer1 = { [x: string]: FormValue1 }
 
 export type SpaceEntry = { key: SpaceKey; value: SpaceValue }
 
@@ -2284,6 +2305,23 @@ export type ExperimentalSpaceDeleted = {
   data: { space: SpaceName; key: SpaceKey; revision: SpaceRevision }
 }
 
+export type FormField1 =
+  | FormStringField1
+  | FormNumberField1
+  | FormIntegerField1
+  | FormBooleanField1
+  | FormMultiselectField1
+  | FormExternalField
+
+export type FormReplied = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "form.replied"
+  location?: LocationRef
+  data: { id: FormID; sessionID: string; answer: FormAnswer1 }
+}
+
 export type SessionToolSuccess = {
   id: EventID
   created: number
@@ -2398,23 +2436,6 @@ export type PersistentPtySnapshot = {
 }
 
 export type JobInfo = JobShell | JobSubagent | JobImage | JobVideo | JobCodeMode
-
-export type FormField1 =
-  | FormStringField1
-  | FormNumberField1
-  | FormIntegerField1
-  | FormBooleanField1
-  | FormMultiselectField1
-  | FormExternalField
-
-export type FormReplied = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "form.replied"
-  location?: LocationRef
-  data: { id: FormID; sessionID: string; answer: FormAnswer1 }
-}
 
 export type SpaceSnapshot = {
   type: "snapshot"
@@ -2622,6 +2643,10 @@ export type ConfigEntry =
             request?: { headers?: { [x: string]: string }; body?: { [x: string]: JsonValue } }
             system?: string
             description?: string
+            main_agent?: string | null
+            variables?: { [x: string]: JsonValue }
+            subagents?: { [x: string]: ConfigAgentSubagentMount }
+            subagent_routes?: Array<ConfigAgentSubagentRoute>
             mode?: "subagent" | "primary" | "all"
             hidden?: boolean
             color?: string
@@ -2780,6 +2805,7 @@ export type ConfigEntry =
           all_flags?: boolean
           todo?: boolean
           action_ui?: boolean
+          action_subagents?: boolean
           flight_action?: boolean
           media_blob?: boolean
           artifacts?: boolean
@@ -2859,6 +2885,8 @@ export type SessionInboxItem =
   | { type: "compaction"; payload: SessionInboxCompactionPayload; delivery: SessionInboxDelivery }
   | { type: "move"; payload: SessionInboxMovePayload1; delivery: SessionInboxDelivery }
 
+export type FormFields1 = [FormField1, ...Array<FormField1>]
+
 export type SessionMessageAssistantTool1 = {
   type: "tool"
   id: string
@@ -2898,8 +2926,6 @@ export type ExperimentalJobUpdated = {
   location?: LocationRef
   data: { info: JobInfo }
 }
-
-export type FormFields1 = [FormField1, ...Array<FormField1>]
 
 export type SpacePage = SpaceSnapshot | SpaceDelta
 
@@ -2992,6 +3018,8 @@ export type SessionInboxEnqueued = {
   data: { sessionID: SessionID; inboxID: SessionMessageID; item: SessionInboxItem }
 }
 
+export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields1 }
+
 export type SessionMessageAssistantContentEncoded =
   | SessionMessageAssistantText1
   | SessionMessageAssistantReasoning1
@@ -3000,8 +3028,6 @@ export type SessionMessageAssistantContentEncoded =
 export type GenerateVideoGetResponse = { data: GenerateVideoJob }
 
 export type GenerateDecisionsResponse = { data: GenerateDecisionResult }
-
-export type FormInfo1 = { id: FormID; sessionID: string; title: string; metadata?: FormMetadata1; fields: FormFields1 }
 
 export type SessionMessageInfo =
   | SessionMessageAgentSelected
@@ -3023,14 +3049,20 @@ export type IntegrationMethod =
   | IntegrationExternalMethod
   | IntegrationEnvMethod
 
-export type SessionMessageContentUpdated = {
-  id: EventID
-  created: number
-  metadata?: { [x: string]: any }
-  type: "session.message.content.updated"
-  durable: { aggregateID: string; seq: EventSeq; version: 1 }
-  location?: LocationRef
-  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
+export type ActionInteractionInfo = {
+  kind: "form" | "submit" | "select" | "confirm" | "cancel" | "retry" | "result"
+  source: { sessionID: string; messageID: string; callID: string }
+  revision: string
+  attemptID: string
+  card?: { sessionID: string; messageID: string; callID: string }
+  form?: FormInfo1
+  known?: { [x: string]: JsonValue }
+  answer?: FormAnswer1
+  label?: string
+  details?: Array<string>
+  reusable?: boolean
+  status?: "completed" | "failed" | "unconfirmed"
+  output?: JsonValue
 }
 
 export type FormCreated = {
@@ -3040,6 +3072,16 @@ export type FormCreated = {
   type: "form.created"
   location?: LocationRef
   data: { form: FormInfo1 }
+}
+
+export type SessionMessageContentUpdated = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.message.content.updated"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; content: Array<SessionMessageAssistantContentEncoded> }
 }
 
 export type SessionTransferData = { info: SessionInfo; messages: Array<SessionMessageInfo> }
@@ -3055,6 +3097,16 @@ export type IntegrationInfo = {
   metadata?: { [x: string]: any }
   methods: Array<IntegrationMethod>
   connections: Array<ConnectionInfo>
+}
+
+export type SessionActionRecorded = {
+  id: EventID
+  created: number
+  metadata?: { [x: string]: any }
+  type: "session.action.recorded"
+  durable: { aggregateID: string; seq: EventSeq; version: 1 }
+  location?: LocationRef
+  data: { sessionID: SessionID; messageID: SessionMessageID; interaction: ActionInteractionInfo }
 }
 
 export type SessionEventDurable =
@@ -3079,6 +3131,7 @@ export type SessionEventDurable =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionActionRecorded
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -3138,6 +3191,7 @@ export type V2Event =
   | SessionExecutionFailed
   | SessionExecutionInterrupted
   | SessionInstructionsUpdated
+  | SessionActionRecorded
   | SessionSynthetic
   | SessionSkillActivated
   | SessionShellStarted
@@ -4111,7 +4165,7 @@ export type ExperimentalSessionImportInput = {
     readonly fork?: {
       readonly sessionID: string
       readonly boundary:
-        | { readonly type: "before"; readonly messageID: string }
+        | { readonly type: "before"; readonly messageID: string; readonly beforeTool?: string }
         | { readonly type: "through"; readonly messageID: string }
     }
     readonly projectID: string
@@ -4732,6 +4786,7 @@ export type EventSubscribeInput = {
         | "session.execution.failed"
         | "session.execution.interrupted"
         | "session.instructions.updated"
+        | "session.action.recorded"
         | "session.synthetic"
         | "session.skill.activated"
         | "session.shell.started"

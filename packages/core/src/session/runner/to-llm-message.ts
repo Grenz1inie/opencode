@@ -278,7 +278,8 @@ function toLLMMessage(message: SessionMessage.Info, model: Model.Ref, providerMe
     case "skill":
       return [Message.make({ id: message.id, role: "user", content: message.text })]
     case "system":
-      return [Message.system(message.text)]
+      if (!message.text) return []
+      return [message.metadata?.notice === "action-history" ? Message.assistant(message.text) : Message.system(message.text)]
     case "shell":
       // Background shell results enter context once, through their completion inbox item.
       if (message.metadata?.background === true) return []

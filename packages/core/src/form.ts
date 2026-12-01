@@ -78,6 +78,8 @@ export class CancelledError extends Schema.TaggedError<CancelledError>()("Form.C
 
 export type CreateInput = Omit<Form.Info, "id"> & {
   readonly id?: ID
+  /** Persist a business response under the same lock that accepts it, before waking its asker. */
+  readonly onResponse?: (state: TerminalState) => Effect.Effect<void>
   /** Validate before settlement. The returned effect publishes the accepted value to the asker. */
   readonly validate?: (answer: Answer) => Effect.Effect<Effect.Effect<void>, string>
 }
@@ -113,6 +115,7 @@ interface Entry {
   readonly state: State
   readonly deferred: Deferred.Deferred<TerminalState>
   readonly validate: CreateInput["validate"]
+  readonly onResponse?: CreateInput["onResponse"]
 }
 
 export const layer = Layer.effect(
@@ -156,10 +159,11 @@ export const layer = Layer.effect(
             state: { status: "pending" },
             deferred: yield* Deferred.make<TerminalState>(),
             validate: input.validate,
+            onResponse: input.onResponse,
           }
           yield* Cache.set(forms, id, entry)
           yield* bus.publish(Form.Event.Created, { form }).pipe(Effect.onError(() => Cache.invalidate(forms, id)))
-          if (closed) yield* cancel(id).pipe(Effect.orDie)
+          if (closed) yield* cancel(id, undefined, false).pipe(Effect.orDie)
           return form
         }),
       ),
@@ -171,7 +175,7 @@ export const layer = Layer.effect(
           const form = yield* create(input)
           const entry = yield* requireEntry(form.id).pipe(Effect.orDie)
           return yield* restore(Deferred.await(entry.deferred)).pipe(
-            Effect.onInterrupt(() => Effect.ignore(cancel(form.id))),
+            Effect.onInterrupt(() => Effect.ignore(cancel(form.id, undefined, false))),
           )
         }),
       ),
@@ -210,19 +214,20 @@ export const layer = Layer.effect(
           if (current.state.status !== "pending" || current.deferred !== entry.deferred)
             return yield* new AlreadySettledError({ id: input.id })
           const next: TerminalState = { status: "answered", answer: input.answer }
+          if (entry.onResponse) yield* entry.onResponse(next)
           yield* bus.publish(Form.Event.Replied, {
             id: input.id,
             sessionID: entry.form.sessionID,
             answer: input.answer,
           })
-          yield* Cache.set(forms, input.id, { ...entry, state: next, validate: undefined })
+          yield* Cache.set(forms, input.id, { ...entry, state: next, validate: undefined, onResponse: undefined })
           yield* accept
           yield* Deferred.succeed(entry.deferred, next)
         }),
       ).pipe(settlement.withLock(input.id))
     })
 
-    const cancel = Effect.fn("Form.cancel")((id: ID, options?: CancelOptions) =>
+    const cancel = Effect.fn("Form.cancel")((id: ID, options?: CancelOptions, userResponse = true) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const entry = yield* requireEntry(id)
@@ -231,8 +236,9 @@ export const layer = Layer.effect(
             status: "cancelled",
             ...(options?.message === undefined ? {} : { message: options.message }),
           }
+          if (userResponse && entry.onResponse) yield* entry.onResponse(next)
           yield* bus.publish(Form.Event.Cancelled, { id, sessionID: entry.form.sessionID })
-          yield* Cache.set(forms, id, { ...entry, state: next, validate: undefined })
+          yield* Cache.set(forms, id, { ...entry, state: next, validate: undefined, onResponse: undefined })
           yield* Deferred.succeed(entry.deferred, next)
         }),
       ).pipe(settlement.withLock(id)),
@@ -245,7 +251,7 @@ export const layer = Layer.effect(
       Effect.flatMap((entries) =>
         Effect.forEach(
           Array.from(entries).filter((entry) => entry.state.status === "pending"),
-          (entry) => cancel(entry.form.id).pipe(Effect.ignore),
+          (entry) => cancel(entry.form.id, undefined, false).pipe(Effect.ignore),
           { discard: true },
         ),
       ),

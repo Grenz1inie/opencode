@@ -159,6 +159,8 @@ export function createSessionTimelineInteraction(session: SessionModel, visible:
     viewReady: createMemo(() => !!session.identity.params.id && timeline.ready() && !!state.refs.scroller && visible()),
     following: follow.following,
     visibleUserMessages,
+    hasHistoryMessage: (id) => timeline.messages().some((message) =>
+      message.id === id && message.type === "system" && !!message.metadata?.actionInteraction),
     syncing: () => timeline.resource.loading,
     revertMessageID: session.data.revertMessageID,
     oldestMessageID: oldestMessage,

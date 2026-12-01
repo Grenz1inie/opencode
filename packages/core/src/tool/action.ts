@@ -3,14 +3,21 @@ export * as ActionTool from "./action.js"
 import { ActionOutput, Widget } from "@opencode/action-ui"
 import { McpTarget, type Catalog, type Definition, type Renderer } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import type { ActionInteraction } from "@opencode/schema/action-interaction"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
 import { isRecord } from "@opencode/util/record"
-import { Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
+import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { isDeepStrictEqual } from "node:util"
 import { ConfigEntryObserver } from "../config/plugin/entry-observer.js"
+import type { Bus } from "../bus.js"
+import type { Session } from "../session.js"
+import { ActionFormSource } from "./action-form-source.js"
+import { SessionMessage } from "@opencode/schema/session-message"
+import { ActionModelHistory } from "../session/action-model-history.js"
+import { ActionInteractionHistory } from "./action-interaction.js"
 import { Form } from "../form.js"
 import type { KV } from "../kv.js"
 import type { Mcp } from "../mcp/index.js"
@@ -33,6 +40,9 @@ export type Resources = Set<ResourceCatalog>
 type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly enabled: Effect.Effect<boolean>
   readonly resources: Resources
+  readonly location: ActionFormSource.Source["location"]
+  readonly bus: Bus.Interface
+  readonly message: Session.Interface["message"]
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
@@ -180,6 +190,7 @@ const compile = Effect.fnUntraced(function* (
     if (typeof condition !== "function") return yield* new Tool.Error({ message: `Invalid condition at followups.${id}.available` })
   const registration = Object.keys(operations).length || definition.invocation === "widget"
     ? {
+        tool: action,
         owner: host.owner,
         authorize: Effect.fnUntraced(function* (request: Tool.RequestContext, effective: Tool.Info) {
           yield* requireScope(request)
@@ -254,13 +265,50 @@ const compile = Effect.fnUntraced(function* (
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
+      const replay = ActionInteractionHistory.original(context)
+      const card = { sessionID: context.sessionID, messageID: invoker.messageID, callID: invoker.id }
+      const origin = replay?.origin ?? {
+        source: card,
+        revision: followup?.revision ?? context.id,
+        attemptID: context.id,
+      }
+      const persisted = followup || replay ? Effect.succeed(true) : host.message({
+        sessionID: context.sessionID, messageID: context.messageID,
+      }).pipe(Effect.map((message) => message?.type === "assistant" && message.content.some(
+        (part) => part.type === "tool" && part.id === context.id,
+      )))
+      let prompted = false
+      let reusableSource: ActionFormSource.Source | undefined
+      const ask: ActionInput.Ask = Effect.fnUntraced(function* (request, known = {}) {
+        if (!(yield* persisted)) return yield* host.forms.ask(request)
+        prompted = true
+        const reusable = registration && !confirmation && definition.invocation === undefined && !followup && !replay &&
+          request.fields.every((field) => editFields.has(field.key.split(".")[0]!))
+        return yield* ActionInteractionHistory.ask(host.forms, host.bus, origin, request, known, reusable
+          ? (form) => {
+            const source = {
+              sessionID: context.sessionID, formID: form.id, location: host.location, action: definition.name, agent: context.agent,
+              ...(context.subagent && { subagent: context.subagent }), registration: registration.source,
+              messageID: context.messageID, callID: context.id, form: { title: form.title, fields: form.fields, known },
+              draft: Object.fromEntries(Object.entries(rawInput).filter(([name]) =>
+                Object.hasOwn(definition.inputs, name) && !definition.inputs[name]?.bind &&
+                !Object.hasOwn(context.subagent?.bindings ?? {}, name),
+              )),
+            }
+            // Host bindings are resolved after the form and permission waits.
+            if (!input.bind) return ActionFormSource.capture(host.storage, source)
+            reusableSource = source
+            return Effect.void
+          }
+          : undefined)
+      })
       const requests = permissions.map((action) => ({ action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }))
       const assertNotDenied = Effect.forEach(requests, host.assertNotDenied, { discard: true }).pipe(
         Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
       )
       if (context.actionSource === "rule") yield* assertNotDenied
       const values = yield* Effect.gen(function* () {
-        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, invoker)
+        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, invoker, ask)
 
         const original = yield* input.validate(followup.input)
 
@@ -273,10 +321,12 @@ const compile = Effect.fnUntraced(function* (
 
         if (!edit) return yield* new Tool.Error({ message: "The Action input is no longer editable." })
 
-        return yield* edit(original, invoker, followup.operation.label)
+        return yield* edit(original, invoker, followup.operation.label, ask)
       })
-      const bind = !followup || invoke ? input.bind : undefined
-      let bound: Schema.JsonObject | undefined
+      if (replay && input.bind && !replay.dispatch.bound)
+        return yield* new Tool.Error({ message: "The original form's host bindings are unavailable." })
+      const bind = !replay && (!followup || invoke) ? input.bind : undefined
+      let bound: Schema.JsonObject | undefined = replay?.dispatch.bound
       if (input.collects || followup || confirmation) {
         const current = available || (confirmation && bind) ? yield* currentRequest(request) : request
         yield* requireAvailable(current)
@@ -287,7 +337,7 @@ const compile = Effect.fnUntraced(function* (
       }
       if (confirmation) {
         if (!followup) yield* context.progress({ actionOutput: { outputs: {} } })
-        const state = yield* host.forms.ask({
+        const state = yield* ask({
           sessionID: context.sessionID,
           title: confirmation.title,
           metadata: {
@@ -323,8 +373,11 @@ const compile = Effect.fnUntraced(function* (
         // Progress can survive in failed tool parts. Publish the running state without target data.
         progress: () => context.progress(deferredResult ? {} : { actionOutput: { outputs: {} } }),
       }
-      const targetInput = bound ? { ...values, ...bound } : values
+      const merged = bound ? { ...values, ...bound } : values
+      const targetInput = replay && bound ? yield* input.validate(merged) : merged
+      if (replay) yield* replay.dispatch.check
       const perform = Effect.gen(function* () {
+        if (reusableSource && bound) yield* ActionFormSource.capture(host.storage, { ...reusableSource, bound })
         const presentation = resolveView(catalog, definition, host.resources, resources)
         const raw = yield* typeof target === "function"
           ? Effect.suspend(() => target(targetInput, targetContext)).pipe(
@@ -335,7 +388,7 @@ const compile = Effect.fnUntraced(function* (
                   : targetFailure()),
               ),
             )
-          : runMcpTarget(host.mcp, target, targetInput, targetContext).pipe(
+          : runMcpTarget(host.mcp, target, targetInput, targetContext, confirmation !== undefined).pipe(
               Effect.tapError((error) =>
                 Effect.logWarning("MCP Action failed", {
                   provider: host.owner,
@@ -371,8 +424,39 @@ const compile = Effect.fnUntraced(function* (
         }
       })
 
-      if (!registration) return yield* perform
-      return yield* ActionFollowupRuntime.track(host.storage, registration, context, targetInput, perform)
+      const record = (
+        status: NonNullable<ActionInteraction.Info["status"]>,
+        result?: Effect.Success<typeof perform>,
+        commit = Effect.void,
+      ) => Effect.gen(function* () {
+        const output = result?.metadata.actionOutput
+        if (!prompted && !followup && !replay && (output?.view?.format !== "a2ui" ||
+          (deferredResult && !ActionOutput.automaticallyDisplayed(result?.metadata)) || !(yield* persisted))) {
+          return yield* commit
+        }
+        const messageID = replay ? context.messageID : SessionMessage.ID.create()
+        const model = result?.output
+        return yield* ActionInteractionHistory.append(host.bus, {
+          ...origin, kind: "result", status, card: followup?.card ?? card,
+          ...(output && { output: Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))(output) }),
+        }, messageID, () => Effect.gen(function* () {
+          yield* commit
+          if (!result || (!followup && !replay)) return
+          if (replay) yield* ActionResult.saveReplay(host.storage, context, result.metadata)
+          if ((model && Object.keys(model).length) || (replay && "actionResult" in result.metadata))
+            yield* ActionModelHistory.save(host.storage, context.sessionID, messageID, undefined, [
+              { type: "text", text: replay ? result.content : JSON.stringify(model) },
+            ])
+        }))
+      })
+      if (registration) return yield* ActionFollowupRuntime.track(host.storage, registration, context, targetInput, perform, record)
+      return yield* perform.pipe(
+        Effect.flatMap((result) => record("completed", result).pipe(
+          Effect.map((id) => id ? { ...result, metadata: { ...result.metadata, actionHistory: true } } : result),
+        )),
+        Effect.tapError((error) => record(error.metadata?.actionOutcome === "unconfirmed" ? "unconfirmed" : "failed")),
+        Effect.onError((cause) => Cause.hasInterrupts(cause) || Cause.hasDies(cause) ? record("unconfirmed") : Effect.void),
+      )
     })
 
   if (registration) ActionFollowupRuntime.attach(execute, registration)

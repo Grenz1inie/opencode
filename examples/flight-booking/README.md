@@ -28,11 +28,41 @@ $project
 3. 验证失败重试时，在独立项目的 `opencode.json` 中为 `mcp.servers.ticketdesk` 加上 `"environment": { "FLIGHT_FAIL_ONCE_DATE": "2027-03-13" }`。在新会话成功查询其他日期，再改到 13 日。该路线和日期的第一次查询失败，点「重试查询」应显示 13 日的报价。
 4. 同一查询用 `2027-03-10` 检查空态，用 `2027-03-11` 检查单卡。要核对调用，给同一 MCP 配置的 `environment` 加上 `FLIGHT_MCP_CALL_LOG`，值为独立项目中的 JSONL 文件绝对路径。每次收到工具调用写一条记录，含实参、状态和成功返回的样例数据。
 
+## 回看和重填
+
+查完 3 月 12 日的航班，再发「聊聊上海到北京」。回到最早的出发日期表单，点「重新填写」，选 3 月 13 日。新报价仍是杭州到成都。两份提交都留在聊天里，可从结果回到提交和原表单。
+
+点「从此表单分叉」会打开一段新聊天，停在日期尚未填写的位置。另选 3 月 14 日，只有新聊天会收到这次查询的报价。取消预订会留下取消记录，确认后才会出现成功回执。[子会话中比较三班报价的实测画面](./chat-fork.png)
+
+## 给每条记录加按钮
+
+在查询 Action 中指定每条报价的键，在按钮操作中绑定目标 Action 的输入。这里两处都用接口返回的 `offerId`。
+
+```yaml
+renderer:
+  output: offers
+  widget: flightOffer
+  bindings: { route: offers.route, date: offers.date }
+  collection:
+    path: offers.records
+    key: offerId
+    bindings: { offerId: offerId, flight: flight, times: times, fare: fare }
+followups:
+  book:
+    kind: invoke
+    action: flight_book
+    label: 预订
+    inputs: { offerId: offerId }
+    record: { confirmation: { 航班: flight, 票价: fare } }
+```
+
+这是[完整查询声明](./extension/search.action.yaml)中的关键字段。[Express 模板](./express-authoring/sample/flight-offer.express)用 `book = Button(bookLabel, "primary", runAction("book"))` 绑定该操作。用户点击 FB205 时，宿主从该行的已保存报价取出 `offerId`，确认后交给订票接口。用户另发「帮我选最便宜的一班」时，模型能读取 `schedule` 中的班次、时段和票价。`offers` 的 `filter_from_agent: true` 会从模型上下文中排除内部报价编号。
+
 ## 业务包
 
 [宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v2](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、改期和重试，并把 `offers.records` 绑定到[报价卡](./extension/uiWidgets/flightOffer/flightOffer.json)。报价卡由[同一份 Express 模板](./express-authoring/sample/flight-offer.express)生成，按钮调用 `runAction(operation="book")`。宿主从该按钮所属的已保存记录读取报价编号和确认信息，再把报价编号交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。
 
-[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板。确认完成后，原消息中的回执显示接口返回的预订号。用户另发消息请模型比较时，模型使用本次查询提供的班次和时段。
+[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。预订 Action 声明了 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)和[属性绑定](./extension/uiWidgets/flightReceipt/schema.json)。确认后，聊天里追加一张回执，显示接口返回的预订号。原报价和两次选班记录仍可回看。
 
 报价卡的 [schema.json](./extension/uiWidgets/flightOffer/schema.json) 在 `properties.attributes` 声明公开属性。旧 HXL 模板在 `contentBody.widgetBody` 中用 `{!$attrs.route}` 读属性。A2UI 模板用 `format: a2ui`、`version: "1.0"` 和 Basic Catalog 的 `catalogId` 声明格式，在 `body` 中用数据路径取值。例如，查询声明以 `offerId` 为键，将 `offers.records` 每行的整数 `fare` 绑定到该卡的 `/fare`。FB205 的接口票价为 920，模板中的 `票价 ¥${/fare}` 显示为「票价 ¥920」，改序后仍跟随 FB205。
 

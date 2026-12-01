@@ -133,6 +133,9 @@ export function createTimelineCache(
                 readMedia: data.readMedia,
                 peekMedia: data.peekMedia,
                 toolFile: data.toolFile,
+                get actionHistory() {
+                  return active() ? data.actionHistory : undefined
+                },
                 get actionFollowup() {
                   return actionFollowup()
                 },

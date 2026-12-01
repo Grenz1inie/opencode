@@ -518,6 +518,7 @@ export namespace Timeline {
             detail,
             new Set(
               messages.flatMap((message) =>
+                (message.type === "system" && !!message.metadata?.actionInteraction) ||
                 message.type === "compaction" ||
                 message.type === "model-switched" ||
                 message.type === "location-switched" ||

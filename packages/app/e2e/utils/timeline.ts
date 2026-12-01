@@ -130,6 +130,7 @@ type TimelineServerInput = Partial<
     | "configEntries"
     | "flags"
     | "actionFollowup"
+    | "actionFormHistory"
     | "forms"
     | "onFormReply"
     | "permissions"

@@ -22,6 +22,7 @@ export function createTimelineCursor(input: {
   /** The session's messages are ready and its timeline is mounted and on screen. */
   viewReady: Accessor<boolean>
   following: Accessor<boolean>
+  hasHistoryMessage: (id: string) => boolean
   visibleUserMessages: Accessor<SessionMessageUser[]>
   /** The transcript's first sync is still under way. */
   syncing: Accessor<boolean>
@@ -160,7 +161,7 @@ export function createTimelineCursor(input: {
     dispatch({
       type: "target.synced",
       messageID: id,
-      loaded: input.visibleUserMessages().some((message) => message.id === id),
+      loaded: input.visibleUserMessages().some((message) => message.id === id) || input.hasHistoryMessage(id),
       viewReady: input.viewReady(),
       syncing: input.syncing(),
       revertMessageID: input.revertMessageID(),

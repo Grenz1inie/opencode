@@ -1,7 +1,7 @@
 ## Priorities
 
 - Prioritise, in this order: stability, simplicity, performance.
-- Before changing session or timeline code, benchmark it against `origin/dev` with strobe (`packages/app/perf/README.md`): `strobe bench packages/app/perf/<area>.bench.ts --base origin/dev --head .`.
+- Use headless Playwright for unattended session and timeline checks on a shared desktop. Strobe measures visible windows. Run its before-and-after benchmark on a dedicated desktop or when the developer requests a foreground measurement. Record performance as unmeasured when that run is skipped. See the [benchmark guide](perf/README.md).
 
 ## Debugging
 

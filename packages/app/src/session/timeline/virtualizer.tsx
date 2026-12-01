@@ -695,7 +695,10 @@ export function createTimelineVirtualizer(input: Input) {
           )
         : -1
 
-      const promptIndex = rows().findIndex((row) => Predicate.isTagged(row, "UserMessage") && row.userMessageID === id)
+      const promptIndex = rows().findIndex((row) =>
+        (Predicate.isTagged(row, "UserMessage") && row.userMessageID === id) ||
+        (Predicate.isTagged(row, "Notice") && row.messageID === id),
+      )
 
       const index =
         partIndex >= 0 ? partIndex : promptIndex >= 0 ? promptIndex : input.projection.messageRowIndex().get(id)

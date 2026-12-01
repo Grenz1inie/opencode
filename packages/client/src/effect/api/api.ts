@@ -911,6 +911,37 @@ export type ExperimentalSessionLogOutput =
           readonly id: Event.ID
           readonly created: number
           readonly metadata?: { readonly [x: string]: unknown } | undefined
+          readonly type: "session.action.recorded"
+          readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
+          readonly location?:
+            | { readonly directory: AbsolutePath; readonly workspaceID?: Workspace.ID | undefined }
+            | undefined
+          readonly data: {
+            readonly sessionID: Session.ID
+            readonly messageID: SessionMessage.ID
+            readonly interaction: {
+              readonly kind: "form" | "submit" | "select" | "confirm" | "cancel" | "retry" | "result"
+              readonly source: { readonly sessionID: string; readonly messageID: string; readonly callID: string }
+              readonly revision: string
+              readonly attemptID: string
+              readonly card?:
+                | { readonly sessionID: string; readonly messageID: string; readonly callID: string }
+                | undefined
+              readonly form?: Form.Info | undefined
+              readonly known?: { readonly [x: string]: Schema.Json } | undefined
+              readonly answer?: Form.Answer | undefined
+              readonly label?: string | undefined
+              readonly details?: ReadonlyArray<string> | undefined
+              readonly reusable?: boolean | undefined
+              readonly status?: "completed" | "failed" | "unconfirmed" | undefined
+              readonly output?: Schema.Json | undefined
+            }
+          }
+        }
+      | {
+          readonly id: Event.ID
+          readonly created: number
+          readonly metadata?: { readonly [x: string]: unknown } | undefined
           readonly type: "session.synthetic"
           readonly durable: { readonly aggregateID: string; readonly seq: Event.Seq; readonly version: Event.Version }
           readonly location?:
@@ -2127,6 +2158,7 @@ export type EventSubscribeInput = {
         | "session.execution.failed"
         | "session.execution.interrupted"
         | "session.instructions.updated"
+        | "session.action.recorded"
         | "session.synthetic"
         | "session.skill.activated"
         | "session.shell.started"

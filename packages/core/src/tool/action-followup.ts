@@ -3,11 +3,14 @@ export * as ActionFollowupRuntime from "./action-followup.js"
 import { ActionOutput } from "@opencode/action-ui"
 import type { ActionContext, FollowupCondition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import type { Rpc } from "@opencode/schema/rpc"
 import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Option, Result, Schema } from "effect"
+import { Bus } from "../bus.js"
+import { ActionInteractionHistory } from "./action-interaction.js"
 import { Form } from "../form.js"
 import { Agent } from "@opencode/schema/agent"
 import { KV } from "../kv.js"
@@ -19,6 +22,8 @@ import { normalizedName } from "./runtime.js"
 const Saved = Schema.Struct({
   ...ActionFollowup.Snapshot.fields,
   source: Schema.String,
+  tool: Schema.optionalKey(Schema.String),
+  agent: Schema.optionalKey(Agent.ID),
   input: Schema.JsonObject,
   operations: Schema.Record(Schema.String, Schema.String),
   subagent: Schema.optionalKey(Agent.BusinessSubagentSelection),
@@ -31,6 +36,7 @@ const readSessionID = Schema.decodeUnknownOption(SessionID)
 const readMessageID = Schema.decodeUnknownOption(SessionMessage.ID)
 
 type Registration = {
+  readonly tool: string
   readonly owner: string
   readonly authorize: (request: ActionContext, tool: Tool.Info) => Effect.Effect<void, Tool.Error>
   readonly source: string
@@ -41,6 +47,7 @@ type Registration = {
 }
 type Attempt = {
   readonly card: ActionFollowup.Card
+  readonly revision: string
   readonly previous: Schema.Json
   readonly operation: ActionFollowup.Operation
   readonly input: Schema.JsonObject
@@ -52,6 +59,7 @@ type Attempt = {
 const registrations = new WeakMap<Tool.Info["execute"], Registration>()
 const attempts = new WeakMap<Tool.Context, Attempt>()
 export const attach = (execute: Tool.Info["execute"], value: Registration) => registrations.set(execute, value)
+export const registrationFor = (tool: Tool.Info) => registrations.get(tool.execute)
 export const attempt = (context: Tool.Context) => attempts.get(context)
 
 function key(card: ActionFollowup.Card) {
@@ -155,6 +163,11 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
   context: Tool.Context,
   input: Schema.JsonObject,
   execute: Effect.Effect<ActionResult, Tool.Error>,
+  record: (
+    status: "completed" | "failed" | "unconfirmed",
+    result: ActionResult | undefined,
+    commit: Effect.Effect<void>,
+  ) => Effect.Effect<SessionMessage.ID | void>,
 ) {
   const followup = attempt(context)
   const card = followup?.card ?? {
@@ -166,6 +179,8 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
   const revision = {
     revision: context.id,
     source: registration.source,
+    tool: registration.tool,
+    agent: context.agent,
     input: structuredClone(input),
     operations: Object.fromEntries(Object.entries(registration.operations).map(([id, op]) => [id, semantics(op)])),
     ...(context.subagent && { subagent: context.subagent }),
@@ -180,29 +195,30 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
           return yield* new Tool.Error({ message: "This Action result has changed.", metadata: { actionFollowupReason: "conflict" } })
       } else yield* storage.set(address, running)
       const result = yield* restore(execute.pipe(Effect.result)).pipe(
-        Effect.onError(() => storage.set(address, { ...revision, status: "unconfirmed" })),
+        Effect.onError(() => record("unconfirmed", undefined, storage.set(address, { ...revision, status: "unconfirmed" }))),
       )
 
       if (Result.isFailure(result)) {
         const failure = result.failure
         const diagnostic = Option.getOrUndefined(readDiagnostic(failure.metadata?.actionDiagnostic))
 
-        yield* storage.set(address, { ...revision, status: "failed", ...(diagnostic && { diagnostic }) })
+        const status = failure.metadata?.actionOutcome === "unconfirmed" ? "unconfirmed" : "failed"
+        yield* record(status, undefined, storage.set(address, { ...revision, status, ...(diagnostic && { diagnostic }) }))
         return yield* new Tool.Error({
           message: failure.message,
           error: failure.error,
           metadata: { ...failure.metadata, actionFollowup: true },
         })
       }
-      yield* storage.set(address, {
+      const recorded = yield* record("completed", result.success, storage.set(address, {
         ...revision,
         status: "completed",
         output: encodeOutput(result.success.metadata.actionOutput),
         ...(result.success.metadata.actionDiagnostic && { diagnostic: result.success.metadata.actionDiagnostic }),
-      })
+      }))
       return {
         ...result.success,
-        metadata: { ...result.success.metadata, actionFollowup: true },
+        metadata: { ...result.success.metadata, actionFollowup: true, ...(recorded && { actionHistory: true }) },
       }
     }),
   )
@@ -211,6 +227,7 @@ export const track = Effect.fn("ActionFollowup.track")(function* (
 export const Plugin = {
   id: "opencode.tool.action-followup",
   effect: Effect.fn("ActionFollowup.Plugin")(function* (ctx: Context) {
+    const bus = yield* Bus.Service
     const storage = yield* KV.Service
     const sessions = yield* Session.Service
     const tools = yield* Tool.Service
@@ -236,25 +253,32 @@ export const Plugin = {
 
       const message = yield* sessions.message({ sessionID, messageID, before: session.revert?.messageID })
 
-      if (message?.type !== "assistant") return
-
-      const part = message.content.find((part) => part.type === "tool" && part.id === card.callID)
-
-      if (part?.type !== "tool" || (part.state.status !== "completed" && part.state.status !== "error")) return
+      const part = message?.type === "assistant"
+        ? message.content.find((part) => part.type === "tool" && part.id === card.callID)
+        : undefined
+      const result = message?.type === "system"
+        ? Option.getOrUndefined(Schema.decodeUnknownOption(ActionInteraction.Info)(message.metadata?.actionInteraction))
+        : undefined
+      const standalone = result?.kind === "result" && result.card?.sessionID === card.sessionID &&
+        result.card.messageID === messageID && result.card.callID === card.callID
+      if (!standalone && (part?.type !== "tool" || (part.state.status !== "completed" && part.state.status !== "error"))) return
 
       const previous = yield* storage.get(key(card))
       const saved = Option.getOrUndefined(readSaved(previous))
       if (previous === undefined || !saved) return
 
+      const agent = message?.type === "assistant" ? message.agent : saved.agent
+      const name = part?.type === "tool" ? part.name : saved.tool
+      if (!agent || !name) return
       return {
         saved,
         previous,
-        currentAgent: session.agent ?? message.agent,
-        name: part.name,
+        currentAgent: session.agent ?? agent,
+        name,
         messageID,
         request: {
           sessionID,
-          agent: saved.subagent ? message.agent : session.agent ?? message.agent,
+          agent: saved.subagent ? agent : session.agent ?? agent,
           sessionMetadata: session.metadata,
           ...(saved.subagent && { subagent: saved.subagent }),
         },
@@ -424,12 +448,17 @@ export const Plugin = {
                 return yield* new Tool.Error({ message: "The selected Widget Action registration changed." })
             })
             attempts.set(context, {
-              card, previous: source.previous, operation,
+              card, revision, previous: source.previous, operation,
               input: operation.kind === "invoke" ? selected.input : source.saved.input,
               ...(selected.confirmation && { confirmation: selected.confirmation }),
               check,
             })
 
+            if (operation.kind !== "edit") yield* ActionInteractionHistory.append(bus, {
+              kind: operation.kind === "invoke" ? "select" : "retry",
+              source: card, revision, attemptID: context.id, label: operation.label,
+              ...(selected.confirmation && { details: selected.confirmation }),
+            })
             const execution = yield* tools.executeRegistered(selected.tool, selected.input, context).pipe(
               Effect.as(Result.succeed(true)),
               Effect.catch((error) => Effect.succeed(Result.fail(error))),
