@@ -1,4 +1,3 @@
-import { Schema } from "effect"
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import {
   isPermissionNotFoundError,
@@ -14,6 +13,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import {
+  actionFormAnchor,
   sessionActionFormRequest,
   sessionFormRequest,
   sessionMayHoldRequests,
@@ -36,8 +36,6 @@ import {
   type PermissionReplyEvent,
   type PermissionReplyState,
 } from "./permission-machine"
-
-const isAutomaticActionResult = Schema.is(Schema.Struct({ automatic: Schema.Literal(true) }))
 
 export function createSessionRequestModel() {
   const params = useParams()
@@ -143,17 +141,9 @@ export function createSessionRequestModel() {
       (item) => item.metadata?.kind === "mcp-elicitation",
     )
 
-    return locationForm ?? sessionActionFormRequest(data.session.list(), data.session.form.list, params.id, (id, tool) => {
-      // Explicit selections can act on a stored source whose original tool row is hidden.
-      const owner = data.session.message.get(id, tool.messageID)
-
-      if (owner?.type !== "assistant") return false
-
-      const part = owner.content.find((part) => part.type === "tool" && part.id === tool.id)
-      const metadata = part?.type === "tool" && part.state.status === "completed" ? part.state.metadata : undefined
-
-      return !!metadata && Object.hasOwn(metadata, "actionResult") && !isAutomaticActionResult(metadata.actionResult)
-    })
+    return locationForm ?? sessionActionFormRequest(data.session.list(), data.session.form.list, params.id, (item) =>
+      !!actionFormAnchor(data.session, item),
+    )
   })
 
   const permissionRequest = createMemo((): PermissionRequest | undefined => {

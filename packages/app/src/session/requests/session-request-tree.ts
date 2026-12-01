@@ -1,5 +1,6 @@
 import type { FormInfo, PermissionRequest, SessionInfo } from "@opencode/client/promise"
 import type { Data } from "@opencode/client/solid"
+import { actionResultSelection, isStoredActionResult } from "@opencode/session-ui/context"
 import { Option, Schema } from "effect"
 
 const readActionFormTool = Schema.decodeUnknownOption(Schema.Struct({
@@ -7,8 +8,39 @@ const readActionFormTool = Schema.decodeUnknownOption(Schema.Struct({
   id: Schema.NonEmptyString,
 }))
 
-export function actionFormTool(request: FormInfo) {
-  if (request.metadata?.kind === "action") return Option.getOrUndefined(readActionFormTool(request.metadata.tool))
+export function actionFormAnchor(session: Pick<Data["session"], "get" | "message">, form: FormInfo) {
+  if (form.metadata?.kind !== "action") return
+
+  const tool = Option.getOrUndefined(readActionFormTool(form.metadata.tool))
+
+  if (!tool) return
+
+  const source = session.message.get(form.sessionID, tool.messageID)
+  const revert = session.get(form.sessionID)?.revert?.messageID
+  const visible = (id: string) => !revert || id < revert
+
+  if (source?.type === "assistant" && visible(source.id)) {
+    const part = source.content.find((part) => part.type === "tool" && part.id === tool.id)
+
+    if (part?.type === "tool" && (part.state.status !== "completed" || !isStoredActionResult(part.state.metadata)))
+      return { messageID: tool.messageID, callID: tool.id }
+  }
+
+  // Several selections may refer to one stored result. Use its latest visible selection.
+  for (const message of session.message.list(form.sessionID).toReversed()) {
+    if (message.type !== "assistant" || !visible(message.id)) continue
+
+    const selected = message.content.findLast((part) => {
+      if (part.type !== "tool" || part.state.status !== "completed" || isStoredActionResult(part.state.metadata))
+        return false
+
+      const origin = actionResultSelection(part.state.metadata)?.origin
+
+      return origin?.followup && origin.messageID === tool.messageID && origin.callID === tool.id
+    })
+
+    if (selected?.type === "tool") return { messageID: message.id, callID: selected.id }
+  }
 }
 
 function sessionTreeRequest<T>(
@@ -100,13 +132,9 @@ export function sessionActionFormRequest(
   session: SessionInfo[],
   request: (sessionID: string) => FormInfo[] | undefined,
   sessionID: string | undefined,
-  storedSource?: (sessionID: string, tool: NonNullable<ReturnType<typeof actionFormTool>>) => boolean,
+  hasAnchor: (form: FormInfo) => boolean,
 ) {
-  return sessionTreeRequest(session, request, sessionID, (item) => {
-    if (item.metadata?.kind !== "action") return false
-
-    const tool = actionFormTool(item)
-
-    return !tool || item.sessionID !== sessionID || storedSource?.(item.sessionID, tool) === true
-  })
+  return sessionTreeRequest(session, request, sessionID, (item) =>
+    item.metadata?.kind === "action" && (item.sessionID !== sessionID || !hasAnchor(item)),
+  )
 }

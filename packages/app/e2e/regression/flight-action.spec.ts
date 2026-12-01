@@ -6,7 +6,7 @@ import { Schema } from "effect"
 import publishedReceipt from "../../../../examples/flight-booking/extension/uiWidgets/flightReceipt/flightReceipt.json" with { type: "json" }
 import receipt from "../../../../examples/flight-booking/receipt-preview/receipt.json" with { type: "json" }
 import { receiptEvidence, receiptSha256 } from "../utils/receipt-evidence"
-import { a2uiReceipt, assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+import { a2uiReceipt, assistantMessage, directory, partUpdated, sessionID, setupTimeline, toolPart, userMessage } from "../utils/timeline"
 
 const savedFlights = [
   { number: "CA 1741", departure: "08:20", arrival: "11:10", duration: "2h 50m", fare: 560 },
@@ -244,7 +244,7 @@ test("requests the declared Action for the selected quote in a reordered collect
         body: [
           { id: "root", component: "Column", children: ["title", "book"] },
           { id: "title", component: "Text", text: { "@path": "/caption" } },
-          { id: "book", component: "Button", child: "label",
+          { id: "book", component: "Button", child: "label", variant: "primary",
             action: { functionCall: { "@call": "runAction", args: { operation: "book" } } },
           },
           { id: "label", component: "Text", text: "Reserve" },
@@ -276,8 +276,21 @@ test("requests the declared Action for the selected quote in a reordered collect
   await expect(quotes.filter({ hasText: "QUOTE-3" }).getByRole("button", { name: "Reserve" })).toBeDisabled()
   await expect(page.getByRole("button", { name: "Reserve this quote" })).toHaveCount(0)
 
+  const selected = quotes.filter({ hasText: "QUOTE-1" })
+
+  const variant = await selected.locator("a2ui-surface").evaluate((element) => {
+    // SAFETY: The mounted SDK Surface has rendered this user's quote and its booking button.
+    const view = element as HTMLElement & {
+      surface: { componentsModel: { componentsMap: ReadonlyMap<string, { properties: { variant?: string } }> } }
+    }
+
+    return view.surface.componentsModel.componentsMap.get("book")?.properties.variant
+  })
+
+  expect(variant).toBe("primary")
+
   const received = page.waitForResponse((response) => response.url().includes("/opencode.action-followup/callAgentFunction"))
-  await quotes.filter({ hasText: "QUOTE-1" }).getByRole("button", { name: "Reserve" }).click()
+  await selected.getByRole("button", { name: "Reserve" }).click()
   const response = await received
   const request = readCall(response.request().postDataJSON())
   const id = request.input.callAgentFunction.functionCallId
@@ -291,7 +304,7 @@ test("requests the declared Action for the selected quote in a reordered collect
   expect(await response.json()).toEqual({ output: { version: "1.0", agentFunctionResponse: { functionCallId: id, value: null } } })
 })
 
-test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }) => {
+test("confirms a stored offer at its visible selection and replays its receipt", async ({ page }) => {
   const card = { sessionID, messageID: "msg_source", callID: "prt_source" }
 
   const result = {
@@ -312,31 +325,82 @@ test("runs an HXL offer operation and replays its A2UI receipt", async ({ page }
   }
 
   const runs: unknown[] = []
+  const replies: unknown[] = []
+  const started = Promise.withResolvers<void>()
+  const confirmed = Promise.withResolvers<void>()
   const receipt = a2uiReceipt("SIM-RECEIPT-B")
-  await setupTimeline(page, {
-    flags: { action_ui: true },
-    messages: [userMessage(), assistantMessage([toolPart("prt_selected", "read_result", "completed", {}, {
-      metadata: { actionResultSelection: {
-        id: "saved", types: { offers: "offer-list" }, renderer: { widget: "offers", type: "offer-list" },
-        origin: { messageID: card.messageID, callID: card.callID, followup: true }, result,
-      } },
-    })])],
-    actionFollowup: (method, body) => {
-      if (method === "run") runs.push(body)
+  const booked = { revision: "receipt-1", status: "completed", operations: [], output: receipt }
 
-      return runs.length
-        ? { revision: "receipt-1", status: "completed", operations: [], output: receipt }
-        : { revision: "updated-offers", status: "completed", operations: [
-          { id: "reserve-B", label: "Reserve second" }, { id: "edit", label: "Change date" },
-        ], output: result }
+  const form = {
+    id: "frm_confirm_stored",
+    sessionID,
+    title: "Confirm stored offer",
+    metadata: { kind: "action", operation: "confirm", tool: { messageID: card.messageID, id: card.callID } },
+    fields: [{ key: "confirmed", type: "boolean" as const, required: true }],
+  }
+
+  const select = (id: string) => toolPart(id, "show_action_result", "completed", { resultId: "saved" }, {
+    metadata: { actionResultSelection: {
+      id: "saved", types: { offers: "offer-list" }, renderer: { widget: "offers", type: "offer-list" },
+      origin: { messageID: card.messageID, callID: card.callID, followup: true }, result,
+    } },
+  })
+
+  const timeline = await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([
+      toolPart(card.callID, "read_offers", "completed", {}, {
+        metadata: { actionResult: { id: "saved", types: { offers: "offer-list" } } },
+      }),
+      select("prt_earlier_selected"),
+      select("prt_selected"),
+    ], { id: card.messageID })],
+    forms: () => runs.length > 0 && replies.length === 0 ? [form] : [],
+    onFormReply: (reply) => {
+      replies.push(reply)
+      confirmed.resolve()
+    },
+    actionFollowup: async (method, body) => {
+      if (method === "run") {
+        runs.push(body)
+        started.resolve()
+        await confirmed.promise
+
+        return booked
+      }
+
+      return replies.length ? booked : { revision: "updated-offers", status: "completed", operations: [
+        { id: "reserve-B", label: "Reserve second" }, { id: "edit", label: "Change date" },
+      ], output: result }
     },
   })
-  const offers = page.getByRole("region", { name: "Available offers" })
+
+  const selected = page.locator('[data-timeline-part-id="prt_selected"]')
+  const earlier = page.locator('[data-timeline-part-id="prt_earlier_selected"]')
+  const offers = selected.getByRole("region", { name: "Available offers" })
+
+  await expect(page.locator('[data-timeline-part-id="prt_source"]')).toHaveCount(0)
+  await expect(earlier.getByRole("region", { name: "Available offers" })).toBeVisible()
   await expect(offers.getByRole("button", { name: "Choose reserve-A" })).toBeDisabled()
-  await expect(page.getByRole("button", { name: "Change date" })).toBeEnabled()
+  await expect(selected.getByRole("button", { name: "Change date" })).toBeEnabled()
   await expect(page.getByRole("button", { name: "Reserve second" })).toHaveCount(0)
   await offers.getByRole("button", { name: "Choose reserve-B" }).click()
-  const saved = page.getByRole("region", { name: "Receipt" })
+  await started.promise
+  await timeline.send({
+    id: "evt_confirm_stored",
+    created: 1700000003000,
+    type: "form.created",
+    location: { directory },
+    data: { form },
+  })
+  await expect(selected.getByText("Confirm stored offer", { exact: true })).toBeVisible()
+  await expect(page.getByRole("button", { name: "Confirm", exact: true })).toHaveCount(1)
+  await expect(page.locator('[data-component="session-composer-dock"]').getByRole("button", { name: "Confirm", exact: true })).toHaveCount(0)
+  await selected.getByRole("button", { name: "Confirm", exact: true }).click()
+  await expect(selected.getByText("Confirm stored offer", { exact: true })).toHaveCount(0)
+  expect(replies).toEqual([{ sessionID, formID: form.id, body: { answer: { confirmed: true } } }])
+
+  const saved = selected.getByRole("region", { name: "Receipt" })
   await expect(saved.getByText("模拟预订成功", { exact: true })).toBeVisible()
   await expect(saved.getByText("杭州 → 成都", { exact: true })).toBeVisible()
   await expect(saved.getByText("2027-03-12 · FB205 · 15:30–17:55", { exact: true })).toBeVisible()

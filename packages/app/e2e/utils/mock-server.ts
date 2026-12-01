@@ -26,6 +26,8 @@ import { installSseTransport } from "./sse-transport"
 
 type Resolvable<T> = T | (() => T)
 
+const readRpcPayload = Schema.decodeUnknownSync(Schema.Json)
+
 // A hook's replacement response.
 export type MockAnswer = { status: number; body: unknown }
 
@@ -71,7 +73,7 @@ export interface MockServerConfig {
   // Without it, writes answer 501 MockUnsupported.
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
   flags?: Record<string, boolean>
-  actionFollowup?: (method: string, body: unknown) => Schema.Json
+  actionFollowup?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
   configEntries?: unknown[]
   directory: string
   project: unknown
@@ -1298,8 +1300,12 @@ function mockHandlers(
         rpcCall: (ctx) => {
           if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get")
             return Effect.succeed({ output: null })
-          if (ctx.params.rpcID === "opencode.action-followup" && config.actionFollowup)
-            return Effect.succeed({ output: config.actionFollowup(ctx.params.method, ctx.payload) })
+
+          const actionFollowup = config.actionFollowup
+
+          if (ctx.params.rpcID === "opencode.action-followup" && actionFollowup)
+            return Effect.promise(async () => ({ output: await actionFollowup(ctx.params.method, readRpcPayload(ctx.payload)) }))
+
           return Effect.fail(new MockUnsupported({ message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC` }))
         },
         sessionActive: () => {

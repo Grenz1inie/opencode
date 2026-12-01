@@ -26,7 +26,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { showToast } from "@/shell/notifications/toast"
 import { SessionExportProvider } from "@/session/commands/export-session"
 import { SessionElicitationDock } from "@/session/requests/session-elicitation-dock"
-import { actionFormTool } from "@/session/requests/session-request-tree"
+import { actionFormAnchor } from "@/session/requests/session-request-tree"
 import { createTurnDiffCache } from "@/session/timeline/turn-diffs"
 import { SessionReferenceMenu, type SessionReferenceMenuTarget } from "@/session/session-reference-menu"
 import { useSettings } from "@/settings/model"
@@ -356,9 +356,9 @@ function SessionUIContent(props: SessionUIProviderProps) {
       actionFollowup={actionFollowup}
       renderActionForm={(card) => (
         <Show when={data.session.form.list(card.sessionID)?.find((request) => {
-          const tool = actionFormTool(request)
+          const anchor = actionFormAnchor(data.session, request)
 
-          return tool?.messageID === card.messageID && tool.id === card.callID
+          return anchor?.messageID === card.messageID && anchor.callID === card.callID
         })} keyed>
           {(request) => <div class="mt-2"><SessionElicitationDock request={request} /></div>}
         </Show>

@@ -8,14 +8,13 @@ import { Option, Schema } from "effect"
 import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
 import { useData } from "../context"
 import type { AgentFunctionMessage, A2uiFollowup } from "./action-a2ui-widget"
+import { actionResultSelection } from "./action-result-state"
 import { ActionWidget, renderActionWidget } from "./action-widget"
 import { createCardChange, type CardChangeHost } from "./card-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
 
 const presentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
-
-const readSelection = Schema.decodeUnknownOption(ActionOutput.Selection)
 
 const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 
@@ -50,7 +49,7 @@ export function ActionResult(
 ) {
   const i18n = useI18n()
   const data = useData()
-  const selection = createMemo(() => Option.getOrUndefined(readSelection(props.metadata.actionResultSelection)))
+  const selection = createMemo(() => actionResultSelection(props.metadata))
 
   const initial = createMemo(() => {
     const selected = selection()
