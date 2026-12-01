@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
-import { assistantMessage, setupTimeline, toolPart, userMessage } from "../utils/timeline"
+import { assistantMessage, partUpdated, setupTimeline, toolPart, userMessage, type EventPayload } from "../utils/timeline"
 
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
@@ -204,6 +204,84 @@ test("renders an extension's declarative Action result using existing tiles", as
   await expect(card).toHaveCount(1)
   await expect(card.getByRole("heading", { name: "Sample SAMPLE-22", exact: true })).toBeVisible()
   await expect(page.getByText("MODEL_ONLY_FIXTURE")).toHaveCount(0)
+})
+
+test("renders saved automatic A2UI records in order and restores them on reload", async ({ page }) => {
+  const part = (batch: string, labels: readonly string[], result = batch) => {
+    const records = labels.map((caption) => ({ id: caption, attributes: { caption } }))
+
+    return toolPart(`prt_collection_${batch}`, `read_${batch}`, "completed", {}, {
+      output: "MODEL-ONLY-QUOTE",
+      metadata: {
+        actionResult: { id: `result_${result}`, types: { quotes: "quotes" }, automatic: true },
+        actionOutput: {
+          outputs: { quotes: [...labels] },
+          view: {
+            id: "sample/quote",
+            label: "Quote",
+            format: "a2ui",
+            version: "1.0",
+            catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+            records,
+            body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
+          },
+        },
+      },
+    })
+  }
+
+  const original = ["QUOTE-3", "QUOTE-1", "QUOTE-2"]
+
+  const timeline = await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [
+      userMessage(),
+      assistantMessage([part("empty", []), part("quotes", original), part("partner", ["PARTNER-8"])]),
+    ],
+  })
+
+  const cards = page.getByRole("region", { name: "Quote", exact: true })
+  const ordered = [...original, "PARTNER-8"]
+
+  await expect(cards).toHaveText(ordered)
+  await expect(page.locator('[data-timeline-part-id="prt_collection_empty"]').getByRole("status")).toHaveText("No list items")
+  await expect(page.getByText("MODEL-ONLY-QUOTE", { exact: true })).toHaveCount(0)
+
+  const removed = cards.and(page.locator('[data-record-id="QUOTE-1"]'))
+
+  const surface = await removed.locator("a2ui-surface").evaluateHandle((element) => {
+    // SAFETY: The A2UI element has already rendered the record and exposes its initialized Surface.
+    return (element as HTMLElement & {
+      surface: { disposed: boolean; dataModel: { set(path: string, value: string): void } }
+    }).surface
+  })
+
+  await surface.evaluate((value) => value.dataModel.set("/caption", "UPDATED QUOTE"))
+  await expect(cards).toHaveText(["QUOTE-3", "UPDATED QUOTE", "QUOTE-2", "PARTNER-8"])
+
+  const replacement = (labels: readonly string[], delivery: string) =>
+    partUpdated(part(delivery, labels, "quotes")).flatMap<EventPayload>((event) => {
+      if (event.type === "session.tool.called")
+        return [{ ...event, data: { ...event.data, id: "prt_collection_quotes" } }]
+
+      if (event.type === "session.tool.success")
+        return [{ ...event, data: { ...event.data, id: "prt_collection_quotes" } }]
+
+      return []
+    })
+
+  await timeline.send(replacement(original, "duplicate").filter((event) => event.type === "session.tool.success"))
+  await expect(cards).toHaveText(["QUOTE-3", "UPDATED QUOTE", "QUOTE-2", "PARTNER-8"])
+
+  await timeline.send(replacement(["QUOTE-3", "QUOTE-2"], "revision"))
+  await expect(removed).toHaveCount(0)
+  expect(await surface.evaluate((value) => value.disposed)).toBe(true)
+  await surface.evaluate((value) => value.dataModel.set("/caption", "STALE QUOTE"))
+  await surface.dispose()
+  await expect(cards).toHaveText(["QUOTE-3", "QUOTE-2", "PARTNER-8"])
+
+  await page.reload()
+  await expect(cards).toHaveText(ordered)
 })
 
 test("keeps the data of two selected A2UI results independent", async ({ page }) => {

@@ -5,7 +5,7 @@ import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
-import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch } from "solid-js"
+import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
 import { useData, type ActionFollowupHost } from "../context"
 import { ActionWidget, renderActionWidget } from "./action-widget"
 import { createCardChange } from "./card-change"
@@ -30,12 +30,11 @@ const errorCode = (cause: unknown) => Option.getOrUndefined(readFollowupError(ca
 
 type FollowupCard = { card: ActionFollowup.Card; host: ActionFollowupHost }
 
+const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
+
 export function ActionResult(
   props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID">,
 ) {
-  // A pending renderer belongs to its card, even if another card changes revision.
-  const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
-
   const i18n = useI18n()
   const data = useData()
   const selection = createMemo(() => Option.getOrUndefined(readSelection(props.metadata.actionResultSelection)))
@@ -139,6 +138,12 @@ export function ActionResult(
       : undefined
   })
 
+  const collection = createMemo(() => {
+    const template = widget()?.a2ui?.template
+
+    if (template?.records) return { template, records: new Map(template.records.map((record) => [record.id, record])) }
+  })
+
   const operations = createMemo(() => {
     const view = widget()
     const items = controls()?.operations
@@ -186,6 +191,9 @@ export function ActionResult(
   const output = createMemo(() => visible().length ? JSON.stringify(Object.fromEntries(visible()), null, 2) : undefined)
 
   const empty = createMemo(() => {
+    const batch = collection()
+
+    if (batch) return batch.records.size === 0
     const lists = visible().flatMap(([, value]) => Array.isArray(value) ? [value] : [])
 
     return lists.length > 0 && lists.every((items) => items.length === 0)
@@ -231,13 +239,22 @@ export function ActionResult(
               <span role="status">{i18n.t("ui.actionOutput.completed")}</span>
             </Show>
           }>
+            <Match when={collection()}>
+              {(batch) => (
+                <div class="flex flex-col gap-2">
+                  <For each={Array.from(batch().records.keys())}>
+                    {(id) => (
+                      <Show when={batch().records.get(id)}>
+                        {(record) => <A2uiCard template={batch().template} attributes={record().attributes} recordID={id} />}
+                      </Show>
+                    )}
+                  </For>
+                </div>
+              )}
+            </Match>
             <Match when={widget()?.a2ui} keyed>
               {(a2ui) => (
-                <ErrorBoundary fallback={<p role="status">{i18n.t("ui.actionOutput.invalid", { path: a2ui.template.id })}</p>}>
-                  <Suspense fallback={<span role="status">{i18n.t("ui.actionOutput.pending")}</span>}>
-                    <ActionA2uiWidget template={a2ui.template} attributes={a2ui.attributes} followup={controls()} />
-                  </Suspense>
-                </ErrorBoundary>
+                <A2uiCard template={a2ui.template} attributes={a2ui.attributes} followup={controls()} />
               )}
             </Match>
             <Match when={widget()?.tree}>
@@ -300,6 +317,18 @@ export function ActionResult(
       </Show>
       <Show when={followup.view().error}>{(message) => <p role="alert">{message()}</p>}</Show>
     </div>
+  )
+}
+
+function A2uiCard(props: ComponentProps<typeof ActionA2uiWidget>) {
+  const i18n = useI18n()
+
+  return (
+    <ErrorBoundary fallback={<p role="status">{i18n.t("ui.actionOutput.invalid", { path: props.template.id })}</p>}>
+      <Suspense fallback={<span role="status">{i18n.t("ui.actionOutput.pending")}</span>}>
+        <ActionA2uiWidget {...props} />
+      </Suspense>
+    </ErrorBoundary>
   )
 }
 

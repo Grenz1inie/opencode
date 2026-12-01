@@ -15,6 +15,7 @@ const catalog = basicCatalog.derive<LitComponentApi>({
 export default function ActionA2uiWidget(props: {
   template: ActionOutput.A2uiView
   attributes: Schema.JsonObject
+  recordID?: string
   followup?: WidgetFollowup
 }) {
   const processor = new MessageProcessor([catalog])
@@ -48,6 +49,15 @@ export default function ActionA2uiWidget(props: {
       dataModel: props.attributes,
     },
   }])
+  let applied = JSON.stringify(props.attributes)
+  createEffect(() => {
+    const attributes = props.attributes
+    const data = JSON.stringify(attributes)
+
+    if (data === applied) return
+    applied = data
+    processor.processMessages([{ version: template.version, updateDataModel: { surfaceId, value: attributes } }])
+  })
 
   const surface = processor.getSurface(surfaceId)
 
@@ -78,6 +88,7 @@ export default function ActionA2uiWidget(props: {
     <section
       aria-label={template.label}
       data-component="action-a2ui-widget"
+      data-record-id={props.recordID}
       class="min-w-0 rounded-md border border-border-weak-base p-3 [--a2ui-text-color-text:var(--text-base)] [--a2ui-line-height-body:var(--line-height-base)]"
     >
       {element}

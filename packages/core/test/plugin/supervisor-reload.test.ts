@@ -784,6 +784,60 @@ it.live("binds a YAML Action's displayable nested output to a published Widget",
   }),
 )
 
+it.live("binds a YAML Action collection to a published A2UI Widget", () =>
+  Effect.gen(function* () {
+    const directory = yield* tmpdirScoped()
+    const location = Location.Ref.make({ directory: AbsolutePath.make(directory.path) })
+    const mcp = yield* inventoryServer("warehouse-a", "read_inventory", {
+      ...receiptOutputs,
+      record: { loans: [receiptOutputs.record] },
+    })
+    const yaml = dynamicYaml.slice(0, dynamicYaml.indexOf("type: { details:")) + `type:
+      loans:
+        - { details: { caption: text }, loanNumber: text, asOf: date }
+    is_displayable: true
+    filter_from_agent: true
+  both: { type: text, is_displayable: true }
+  modelOnly: { type: text }
+  neither: { type: text, filter_from_agent: true }
+renderer:
+  output: record
+  widget: ${dynamicReceipt}
+  bindings: {}
+  collection:
+    path: record.loans
+    key: loanNumber
+    bindings: { label: details.caption, reference: loanNumber, date: asOf }
+`
+    const provider = path.join(directory.path, "receipt-provider")
+    yield* writeInventoryProject(directory.path, mcp.url, yaml, undefined, ["./receipt-provider"])
+    yield* writeDynamicReceipt(provider, "Published loan card")
+    yield* Effect.promise(() => Bun.write(path.join(provider, "uiWidgets", dynamicReceipt, dynamicReceipt + ".json"), JSON.stringify({
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/label" } }],
+    })))
+    const locations = yield* LocationServiceMap.Service
+    yield* Effect.gen(function* () {
+      const request = yield* inventoryRequest(location)
+      expect(request.toolNames).toContain(inventoryAction)
+      const result = yield* request.invoke(inventoryInput)
+      expect(result.output).toEqual({ both: "BOTH-72", modelOnly: "MODEL-72" })
+      expect(result.metadata?.actionOutput).toMatchObject({
+        view: {
+          id: dynamicReceipt,
+          label: "Published loan card",
+          records: [{ id: "STOCK-70", attributes: { label: "RECEIPT-72", reference: "STOCK-70", date: "2028-02-29" } }],
+        },
+      })
+      const presentation = JSON.stringify(result.metadata?.actionOutput)
+      for (const hidden of ["MODEL-72", "NEITHER-72", "NESTED-PRIVATE"]) expect(presentation).not.toContain(hidden)
+      expect(result.content[0]?.type === "text" && result.content[0].text).not.toContain("RECEIPT-72")
+    }).pipe(Effect.provide(locations.get(location)))
+  }),
+)
+
 it.live("shares a named result type and Widget while preserving the extracted Action identity", () =>
   Effect.gen(function* () {
     const directory = yield* tmpdirScoped()

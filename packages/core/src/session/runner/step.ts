@@ -159,7 +159,7 @@ export const make = Effect.gen(function* () {
               restore(executeTool(event, cancel)).pipe(
                 Effect.flatMap(toolOutput.truncate),
                 Effect.flatMap((outcome) => {
-                  if (input.endsTurnTool !== undefined && event.name === input.endsTurnTool) endsTurn = true
+                  if (event.name === input.endsTurnTool) endsTurn = true
                   const publish = publisher.toolExecution(event.id, event.name, outcome)
                   const name = outcome.action
                   if (!name || !actionResults) return publish

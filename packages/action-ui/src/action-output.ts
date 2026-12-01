@@ -26,7 +26,11 @@ const HxlView = Schema.Struct({
   ...WidgetResource.Hxl.fields,
   components: Schema.optionalKey(WidgetResource.Components),
 })
-const A2uiView = Schema.Struct({ ...viewFields, ...WidgetResource.A2ui.fields })
+const A2uiView = Schema.Struct({
+  ...viewFields,
+  ...WidgetResource.A2ui.fields,
+  records: Schema.optionalKey(Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, attributes: Schema.JsonObject }))),
+})
 export type A2uiView = typeof A2uiView.Type
 
 export const View = Schema.Union([HxlView, A2uiView])
@@ -50,7 +54,14 @@ export const Reference = Schema.Struct({
   id: Schema.NonEmptyString,
   types: Schema.Record(Schema.String, Schema.NonEmptyString),
   renderer: Schema.optionalKey(RendererReference),
+  automatic: Schema.optionalKey(Schema.Literal(true)),
 })
+
+const isAutomatic = Schema.is(Schema.Struct({ automatic: Schema.Literal(true) }))
+
+export function automaticallyDisplayed(metadata: Schema.JsonObject | undefined) {
+  return isAutomatic(metadata?.actionResult)
+}
 
 export const Selection = Schema.Struct({
   ...Reference.fields,

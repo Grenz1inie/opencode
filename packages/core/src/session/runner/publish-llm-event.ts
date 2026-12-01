@@ -1,3 +1,4 @@
+import { ActionOutput } from "@opencode/action-ui"
 import { type LLMEvent, type ProviderMetadata, type ToolResultValue } from "@opencode/ai/effect"
 import { isRecord } from "@opencode/util/record"
 import type { Agent } from "@opencode/schema/agent"
@@ -110,6 +111,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     called: boolean
     settled: boolean
     providerExecuted: boolean
+    automaticallyDisplayed?: true
     progress?: Tool.Metadata
     input?: InputExcerpt
     malformed?: boolean
@@ -587,6 +589,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       return yield* Effect.die(new Error(`Tool execution name changed for ${id}: ${tool.name} -> ${name}`))
     if (tool.settled) return yield* Effect.die(new Error(`Duplicate tool execution: ${id}`))
     tool.settled = true
+    if (result.action && ActionOutput.automaticallyDisplayed(result.metadata)) tool.automaticallyDisplayed = true
     LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))
@@ -619,7 +622,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       finish: stepSettlement,
       needsContinuation: Iterable.some(
         tools.values(),
-        (tool) => !tool.providerExecuted && (tool.called || tool.settled),
+        (tool) => !tool.providerExecuted && !tool.automaticallyDisplayed && (tool.called || tool.settled),
       ),
     }),
     startAssistant,

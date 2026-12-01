@@ -1,7 +1,7 @@
 export * as ActionTool from "./action.js"
 
 import { ActionOutput, Widget } from "@opencode/action-ui"
-import { McpTarget, type Catalog, type Definition } from "@opencode/plugin/action"
+import { McpTarget, type Catalog, type Definition, type Renderer } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
@@ -351,7 +351,8 @@ const compile = Effect.fnUntraced(function* (
         const projections = ActionOutput.project(definition.outputs, value)
         const boundView = bindView(presentation, projections.user)
         const result = ActionOutput.result(projections, boundView.view, boundView.diagnostic)
-        if (!deferredResult) return { ...result, output: projections.model }
+        const automatic = presentation.collection !== undefined
+        if (!deferredResult && !automatic) return { ...result, output: projections.model }
 
         const id = ActionResult.referenceID(context)
         return {
@@ -363,6 +364,7 @@ const compile = Effect.fnUntraced(function* (
               id,
               types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
               ...(boundView.renderer && { renderer: boundView.renderer }),
+              ...(automatic && { automatic: true }),
             },
           },
         }
@@ -429,6 +431,7 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
   output?: string
   type?: string
   bindings?: Readonly<Record<string, string>>
+  collection?: Renderer["collection"]
 }, ActionOutput.Diagnostic> {
   const id = definition.renderer
   if (id === undefined) return Result.succeed({ widget: definition.widget })
@@ -451,6 +454,7 @@ function resolveRenderer(catalog: Catalog, definition: Definition): Result.Resul
     type: renderer.type,
     ...(output !== undefined && { output }),
     ...(renderer.bindings !== undefined && { bindings: renderer.bindings }),
+    ...(renderer.collection !== undefined && { collection: renderer.collection }),
   })
 }
 
@@ -459,6 +463,7 @@ type ResolvedView = {
   diagnostic?: ActionOutput.Diagnostic
   renderer?: ActionOutput.RendererReference
   bindings?: Readonly<Record<string, string>>
+  collection?: Renderer["collection"]
   contract?: { package: string; validate: (attributes: Schema.JsonObject) => readonly PropertyKey[] | undefined }
 }
 
@@ -466,7 +471,7 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   const reference = resolveRenderer(catalog, definition)
   if (Result.isFailure(reference)) return { diagnostic: reference.failure }
 
-  const { widget, output, type, bindings } = reference.success
+  const { widget, output, type, bindings, collection } = reference.success
   if (widget === undefined) return {}
   const renderer = type === undefined ? undefined : { widget, type, ...(output !== undefined && { output }) }
   const active = Array.from(resources)
@@ -477,6 +482,7 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   const asset = owner?.dynamic?.assets.get(widget)
   const packageName = owner ? owner.dynamic?.package : local.dynamic?.package
   const failure = (...fields: PropertyKey[]): ResolvedView => ({
+    ...(collection && { collection }),
     diagnostic: {
       stage: "widget",
       path: ["widgets", widget, ...fields].map(String).join("."),
@@ -498,9 +504,11 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
   const presentation = {
     ...(renderer && { renderer }),
     ...(bindings !== undefined && { bindings }),
+    ...(collection && { collection }),
     ...(asset && packageName !== undefined && { contract: { package: packageName, validate: asset.invalidAttribute } }),
   }
   if (decoded.success.format === "a2ui") return { view: decoded.success, ...presentation }
+  if (collection) return failure("format")
 
   const componentsByName = Object.fromEntries(
     [...active, owner].flatMap(({ components }) => Object.entries(components ?? {})),
@@ -517,8 +525,25 @@ function resolveView(catalog: Catalog, definition: Definition, resources: Resour
 
 const jsonObject = (value: Schema.Json | undefined): value is Schema.JsonObject => isRecord(value)
 
+function bindingValue(source: Schema.Json, path: string) {
+  return path.split(".").reduce<Schema.Json | undefined>(
+    (data, key) => key && jsonObject(data) && Object.hasOwn(data, key) ? data[key] : undefined,
+    source,
+  )
+}
+
+function mappedAttributes(bindings: Readonly<Record<string, string>>, source: Schema.Json) {
+  const mapped: Array<[string, Schema.Json]> = []
+  for (const [attribute, path] of Object.entries(bindings)) {
+    const value = bindingValue(source, path)
+    if (value === undefined) return Result.fail(attribute)
+    mapped.push([attribute, value])
+  }
+  return Result.succeed(Object.fromEntries(mapped))
+}
+
 function bindView(presentation: ResolvedView, outputs: Schema.JsonObject): ResolvedView {
-  const { view, bindings, renderer, contract } = presentation
+  const { view, bindings, collection, renderer, contract } = presentation
   if (!view || (view.format !== "a2ui" && bindings === undefined && !contract)) return presentation
 
   const failure = (stage: "renderer" | "widget", ...fields: PropertyKey[]): ResolvedView => ({
@@ -528,19 +553,32 @@ function bindView(presentation: ResolvedView, outputs: Schema.JsonObject): Resol
       ...(contract && { package: contract.package }),
     },
   })
+  if (view.format === "a2ui" && collection) {
+    const items = bindingValue(outputs, collection.path)
+    if (!Array.isArray(items)) return failure("renderer", "collection", "path")
+    const common = mappedAttributes(bindings ?? {}, outputs)
+    if (Result.isFailure(common)) return failure("renderer", "bindings", common.failure)
+    const keys = new Set<string>()
+    const records = []
+    for (const item of items) {
+      const id = bindingValue(item, collection.key)
+      if (typeof id !== "string" || !id || keys.has(id)) return failure("renderer", "collection", "key")
+      keys.add(id)
+      const mapped = mappedAttributes(collection.bindings, item)
+      if (Result.isFailure(mapped)) return failure("renderer", "collection", "bindings", mapped.failure)
+      const attributes = { ...common.success, ...mapped.success }
+      const invalid = contract?.validate(attributes)
+      if (invalid) return failure("widget", "attributes", ...invalid)
+      records.push({ id, attributes })
+    }
+    return { view: { ...view, records }, renderer }
+  }
   let attributes =
     view.output === undefined ? outputs : Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
   if (bindings !== undefined) {
-    const mapped: Array<[string, Schema.Json]> = []
-    for (const [attribute, path] of Object.entries(bindings)) {
-      const value = path.split(".").reduce<Schema.Json | undefined>(
-        (data, key) => key && jsonObject(data) && Object.hasOwn(data, key) ? data[key] : undefined,
-        outputs,
-      )
-      if (value === undefined) return failure("renderer", "bindings", attribute)
-      mapped.push([attribute, value])
-    }
-    attributes = Object.fromEntries(mapped)
+    const mapped = mappedAttributes(bindings, outputs)
+    if (Result.isFailure(mapped)) return failure("renderer", "bindings", mapped.failure)
+    attributes = mapped.success
   }
   if (!jsonObject(attributes)) return failure("widget", "attributes")
   const invalid = contract?.validate(attributes)

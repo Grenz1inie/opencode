@@ -103,8 +103,8 @@ export function renderActionWidget(
   view?: ActionOutput.View,
 ): WidgetResult {
   if (view) {
-    if (view.format === "a2ui") return view.attributes
-      ? { a2ui: { template: view, attributes: view.attributes }, title: view.label }
+    if (view.format === "a2ui") return view.attributes || view.records
+      ? { a2ui: { template: view, attributes: view.attributes ?? {} }, title: view.label }
       : { diagnostic: `${view.id} · $.attributes`, title: view.label }
 
     const selected = view.output && Object.hasOwn(outputs, view.output) ? outputs[view.output] : undefined
