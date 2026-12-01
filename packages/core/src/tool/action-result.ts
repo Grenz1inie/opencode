@@ -6,6 +6,7 @@ import { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
 import { Hash } from "@opencode/util/hash"
 import { Effect, Option, Schema } from "effect"
+import { z } from "zod"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 
@@ -42,7 +43,7 @@ export const Plugin = {
       description: "Show one saved Action result as a card. Pass only its resultId. For a text-only reply, omit this tool.",
       options: { codemode: false },
       available: (request) => Effect.succeed(businessRequest(request)),
-      input: Schema.Struct({ resultId: Schema.NonEmptyString }),
+      input: z.strictObject({ resultId: z.string().min(1) }),
       execute: Effect.fn("ActionResult.show")(function* ({ resultId }, context) {
         if (!businessRequest(context) || !resultId.startsWith(prefix)) return yield* unavailable()
         const short = shortReference.test(resultId)
