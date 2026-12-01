@@ -6,6 +6,7 @@ import { Database } from "@opencode/core/database/database"
 import { Instructions } from "@opencode/core/instructions/index"
 import { SessionHistory } from "@opencode/core/session/history"
 import { ActionFormRuntime } from "@opencode/core/tool/action-form-history"
+import { ActionFormSource } from "@opencode/core/tool/action-form-source"
 import { ActionFormHistory } from "@opencode/schema/action-form-history"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
@@ -252,7 +253,7 @@ it.live("retries a failed Action edit with the saved input", () =>
 
 const scopedSession = Session.ID.make("ses_action")
 
-for (const scenario of ["bound route", "moved session", "revoked edit", "removed tool"] as const) {
+for (const scenario of ["bound route", "missing binding snapshot", "moved session", "revoked edit", "removed tool"] as const) {
   const received: Array<Parameters<Mcp.Interface["callTool"]>[0]> = []
   let permission = Effect.void
   const replayTest = testEffect(makePluginTestLayer(Layer.mock(Permission.Service, {
@@ -311,6 +312,18 @@ for (const scenario of ["bound route", "moved session", "revoked edit", "removed
     expect(received.map((call) => call.args)).toEqual([{ route: "private-original-route", date: "2027-03-12" }])
     yield* sessions.setMetadata({ sessionID, metadata: { route: "private-new-route" } })
     const source = { sessionID, formID: initial.form.id }
+    if (scenario === "missing binding snapshot") {
+      const storage = yield* KV.Service
+      const saved = yield* ActionFormSource.read(storage, sessionID, initial.form.id)
+      if (!saved) return yield* Effect.die("Missing the original form")
+      const { bound, ...legacy } = saved
+      expect(bound).toEqual({ route: "private-original-route" })
+      yield* ActionFormSource.capture(storage, legacy)
+      const failure = yield* client.submit({ ...source, submissionID: "legacy", answer: { date: "2027-03-13" } }).pipe(Effect.flip)
+      expect(["Rejected", "Unavailable"]).toContain(failure.type)
+      expect(received).toHaveLength(1)
+      return
+    }
     if (scenario === "bound route") {
       for (const fork of [false, true]) {
         const opened = yield* client.open({ ...source, fork })
@@ -339,7 +352,7 @@ for (const scenario of ["bound route", "moved session", "revoked edit", "removed
     yield* Deferred.succeed(release, undefined)
     const result = yield* Fiber.join(pending)
     expect(received).toHaveLength(1)
-    expect(result._tag).toBe("Failure")
+    expect(result).toMatchObject({ _tag: "Failure", failure: { type: expect.stringMatching(/^(Unavailable|Rejected)$/) } })
   }).pipe(Effect.ensuring(Effect.sync(() => {
     received.length = 0
     permission = Effect.void

@@ -21,6 +21,7 @@ const Source = Schema.Struct({
   registration: Schema.String,
   form: ActionFormHistory.FormSnapshot,
   draft: Schema.JsonObject,
+  bound: Schema.optionalKey(Schema.JsonObject),
 })
 export type Source = typeof Source.Type
 const encode = Schema.encodeSync(Schema.toCodecJson(Source))

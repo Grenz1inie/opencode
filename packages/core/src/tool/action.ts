@@ -267,7 +267,7 @@ const compile = Effect.fnUntraced(function* (
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
       const replay = ActionInteractionHistory.original(context)
       const card = { sessionID: context.sessionID, messageID: invoker.messageID, callID: invoker.id }
-      const origin = replay ?? {
+      const origin = replay?.origin ?? {
         source: card,
         revision: followup?.revision ?? context.id,
         attemptID: context.id,
@@ -278,13 +278,15 @@ const compile = Effect.fnUntraced(function* (
         (part) => part.type === "tool" && part.id === context.id,
       )))
       let prompted = false
+      let reusableSource: ActionFormSource.Source | undefined
       const ask: ActionInput.Ask = Effect.fnUntraced(function* (request, known = {}) {
         if (!(yield* persisted)) return yield* host.forms.ask(request)
         prompted = true
         const reusable = registration && !confirmation && definition.invocation === undefined && !followup && !replay &&
           request.fields.every((field) => editFields.has(field.key.split(".")[0]!))
         return yield* ActionInteractionHistory.ask(host.forms, host.bus, origin, request, known, reusable
-          ? (form) => ActionFormSource.capture(host.storage, {
+          ? (form) => {
+            const source = {
               sessionID: context.sessionID, formID: form.id, location: host.location, action: definition.name, agent: context.agent,
               ...(context.subagent && { subagent: context.subagent }), registration: registration.source,
               messageID: context.messageID, callID: context.id, form: { title: form.title, fields: form.fields, known },
@@ -292,7 +294,12 @@ const compile = Effect.fnUntraced(function* (
                 Object.hasOwn(definition.inputs, name) && !definition.inputs[name]?.bind &&
                 !Object.hasOwn(context.subagent?.bindings ?? {}, name),
               )),
-            })
+            }
+            // Host bindings are resolved after the form and permission waits.
+            if (!input.bind) return ActionFormSource.capture(host.storage, source)
+            reusableSource = source
+            return Effect.void
+          }
           : undefined)
       })
       const requests = permissions.map((action) => ({ action, resources: ["*"], save: ["*"], ...Permission.invocation(invoker) }))
@@ -316,8 +323,10 @@ const compile = Effect.fnUntraced(function* (
 
         return yield* edit(original, invoker, followup.operation.label, ask)
       })
-      const bind = !followup || invoke ? input.bind : undefined
-      let bound: Schema.JsonObject | undefined
+      if (replay && input.bind && !replay.dispatch.bound)
+        return yield* new Tool.Error({ message: "The original form's host bindings are unavailable." })
+      const bind = !replay && (!followup || invoke) ? input.bind : undefined
+      let bound: Schema.JsonObject | undefined = replay?.dispatch.bound
       if (input.collects || followup || confirmation) {
         const current = available || (confirmation && bind) ? yield* currentRequest(request) : request
         yield* requireAvailable(current)
@@ -364,8 +373,11 @@ const compile = Effect.fnUntraced(function* (
         // Progress can survive in failed tool parts. Publish the running state without target data.
         progress: () => context.progress(deferredResult ? {} : { actionOutput: { outputs: {} } }),
       }
-      const targetInput = bound ? { ...values, ...bound } : values
+      const merged = bound ? { ...values, ...bound } : values
+      const targetInput = replay && bound ? yield* input.validate(merged) : merged
+      if (replay) yield* replay.dispatch.check
       const perform = Effect.gen(function* () {
+        if (reusableSource && bound) yield* ActionFormSource.capture(host.storage, { ...reusableSource, bound })
         const presentation = resolveView(catalog, definition, host.resources, resources)
         const raw = yield* typeof target === "function"
           ? Effect.suspend(() => target(targetInput, targetContext)).pipe(

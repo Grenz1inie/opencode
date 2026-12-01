@@ -12,8 +12,12 @@ import { ActionConfirmation } from "@opencode/schema/form"
 import type { Schema } from "effect"
 
 type Link = Pick<ActionInteraction.Info, "source" | "revision" | "attemptID">
-const links = new WeakMap<Tool.Context, Link>()
-export const link = (context: Tool.Context, original: Link) => links.set(context, original)
+type Dispatch = {
+  readonly bound?: Schema.JsonObject | undefined
+  readonly check: Effect.Effect<void, Tool.Error>
+}
+const links = new WeakMap<Tool.Context, { origin: Link; dispatch: Dispatch }>()
+export const link = (context: Tool.Context, origin: Link, dispatch: Dispatch) => links.set(context, { origin, dispatch })
 export const original = (context: Tool.Context) => links.get(context)
 
 /** Record a host-owned interaction without admitting a prompt or waking the model. */
