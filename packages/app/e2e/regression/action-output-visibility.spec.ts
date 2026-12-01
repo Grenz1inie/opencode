@@ -263,8 +263,10 @@ test("renders saved automatic A2UI records in order and restores them on reload"
     partUpdated(part(delivery, labels, "quotes")).flatMap<EventPayload>((event) => {
       if (event.type === "session.tool.called")
         return [{ ...event, data: { ...event.data, id: "prt_collection_quotes" } }]
+
       if (event.type === "session.tool.success")
         return [{ ...event, data: { ...event.data, id: "prt_collection_quotes" } }]
+
       return []
     })
 

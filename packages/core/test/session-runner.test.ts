@@ -1663,21 +1663,26 @@ describe("SessionRunnerLLM", () => {
     expect(childCalls).toHaveLength(4)
   })
 
-  scenario("settles an automatic Action result without requesting model continuation", function* (s) {
+  const registerQuoteAction = Effect.fnUntraced(function* (gate = Effect.void) {
     const tools = yield* Tool.Service
     yield* tools.transform((editor) => editor.add({
       name: "read_quotes",
       description: "Read current quotes",
-      input: Schema.Struct({}),
+      input: Schema.Struct({ diagnostic: Schema.optionalKey(Schema.Boolean) }),
       options: { action: true, codemode: false },
-      execute: (_, context) => Effect.succeed({
+      execute: (input, context) => gate.pipe(Effect.as({
         content: "MODEL-QUOTE",
         metadata: {
           actionResult: { id: ActionResult.referenceID(context), types: { quotes: "list" }, automatic: true },
           actionOutput: { outputs: { quotes: ["USER-QUOTE"] } },
+          ...(input.diagnostic && { actionDiagnostic: { stage: "renderer", path: "widgets.quotes.bindings.label" } }),
         },
-      }),
+      })),
     }))
+  })
+
+  scenario("settles an automatic Action result without requesting model continuation", function* (s) {
+    yield* registerQuoteAction()
     yield* s.llm.push(
       TestLLM.toolCall("call-quotes", "read_quotes", {}),
       TestLLM.text("Asked by the user", "user-followup"),
@@ -1692,6 +1697,89 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests).toHaveLength(2)
     expect(JSON.stringify(s.requests[1]?.messages)).toContain("MODEL-QUOTE")
     expect(JSON.stringify(s.requests[1]?.messages)).not.toContain("USER-QUOTE")
+  })
+
+  for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
+    scenario(`continues after parallel ordinary and automatic Action calls when ${first} finishes first`, function* (s) {
+      const quotes = yield* Deferred.make<void>()
+      const echo = yield* s.blockTools()
+      const release = { echo: echo.release, quotes: Deferred.succeed(quotes, undefined) }
+      yield* registerQuoteAction(Deferred.await(quotes))
+      yield* s.llm.push(
+        TestLLM.toolCalls(
+          LLMEvent.toolCall({ id: "quotes", name: "read_quotes", input: {} }),
+          LLMEvent.toolCall({ id: "echo", name: "echo", input: { text: "Ordinary result" } }),
+        ),
+        TestLLM.text("Both tools completed.", "mixed-tools-answer"),
+      )
+      const settled = yield* s.bus.subscribe(SessionEvent.Tool.Success).pipe(
+        Stream.filter((event) => event.data.sessionID === sessionID && event.data.id === first),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      )
+      const run = yield* s.runPrompt("Read quotes and echo a note").pipe(Effect.forkChild)
+      yield* release[first]
+      yield* Fiber.join(settled)
+      yield* release[last]
+      yield* Fiber.join(run)
+
+      expect(s.requests).toHaveLength(2)
+      const results = s.requests[1]?.messages.flatMap((message) => (message.role === "tool" ? message.content : []))
+      expect(results?.find((part) => part.id === "echo")).toMatchObject({
+        type: "tool-result",
+        result: { type: "text", value: "Ordinary result" },
+      })
+      expect((yield* s.context).at(-1)).toMatchObject(
+        Expected.assistant({ finish: "stop" }, [Expected.text("Both tools completed.")]),
+      )
+    })
+  }
+
+  scenario("recovers malformed tool input alongside an automatic Action", function* (s) {
+    yield* registerQuoteAction()
+    yield* s.llm.push(
+      TestLLM.toolCalls(
+        LLMEvent.toolCall({ id: "call-quotes", name: "read_quotes", input: {} }),
+        LLMEvent.toolInputError({ id: "call-malformed", name: "echo", raw: '{"text":"partial' }),
+      ),
+      TestLLM.stop(),
+    )
+    yield* s.runPrompt("Read quotes and echo a note")
+    expect(s.requests).toHaveLength(2)
+    const results = s.requests[1]?.messages.flatMap((message) => (message.role === "tool" ? message.content : []))
+    expect(results?.find((part) => part.id === "call-malformed")).toMatchObject({
+      type: "tool-result",
+      result: { type: "error", value: { error: { type: "tool.input-json" } } },
+    })
+  })
+
+  scenario("settles an automatic Action display diagnostic without requesting model continuation", function* (s) {
+    yield* registerQuoteAction()
+    yield* s.llm.push(TestLLM.toolCall("call-diagnostic", "read_quotes", { diagnostic: true }), TestLLM.stop())
+    yield* s.runPrompt("Read quotes with an invalid view")
+    expect(s.requests).toHaveLength(1)
+    expect(requireAssistant(yield* s.messages).content).toMatchObject([
+      Expected.completedTool({ id: "call-diagnostic" }, {
+        metadata: { actionDiagnostic: { stage: "renderer", path: "widgets.quotes.bindings.label" } },
+      }),
+    ])
+  })
+
+  scenario("settles two parallel automatic Action collections without requesting model continuation", function* (s) {
+    yield* registerQuoteAction()
+    yield* s.llm.push(
+      TestLLM.toolCalls(
+        LLMEvent.toolCall({ id: "quotes-a", name: "read_quotes", input: {} }),
+        LLMEvent.toolCall({ id: "quotes-b", name: "read_quotes", input: {} }),
+      ),
+      TestLLM.stop(),
+    )
+    yield* s.runPrompt("Read both quote collections")
+    expect(s.requests).toHaveLength(1)
+    const completed = requireAssistant(yield* s.messages).content.flatMap((part) =>
+      part.type === "tool" && part.state.status === "completed" ? [part.id] : [],
+    )
+    expect(completed.sort()).toEqual(["quotes-a", "quotes-b"])
   })
 
   scenario("selects only a completed displayable Action result from the current session", function* (s) {
