@@ -24,16 +24,24 @@ const types = {
 const ScalarType = Schema.Literals(["text", "date", "number", "integer", "boolean"])
 const isScalarType = Schema.is(ScalarType)
 type OutputFields = { readonly [name: string]: OutputType }
-type OutputType = typeof ScalarType.Type | OutputFields
+type OutputList = readonly [OutputType]
+type OutputType = typeof ScalarType.Type | OutputFields | OutputList
 const OutputFields: Schema.Codec<OutputFields> = Schema.Record(
   Schema.NonEmptyString,
   Schema.suspend(() => OutputType),
 )
-const OutputType: Schema.Codec<OutputType> = Schema.Union([ScalarType, OutputFields])
+const OutputList: Schema.Codec<OutputList> = Schema.Tuple([Schema.suspend(() => OutputType)])
+const OutputType: Schema.Codec<OutputType> = Schema.Union([ScalarType, OutputList, OutputFields])
+const isOutputList = Schema.is(OutputList)
 const RendererDeclaration = Schema.Struct({
   output: Schema.NonEmptyString,
   widget: Schema.NonEmptyString,
   bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+  collection: Schema.optionalKey(Schema.Struct({
+    path: Schema.NonEmptyString,
+    key: Schema.NonEmptyString,
+    bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+  })),
 })
 const InlineID = Schema.String.check(Schema.isPattern(/^inline:.+:[0-9a-f]{64}$/))
 const Origin = Schema.Struct({
@@ -90,7 +98,7 @@ const Declaration = Schema.Struct({
   outputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
-      type: Schema.Union([Schema.NonEmptyString, OutputFields]),
+      type: Schema.Union([Schema.NonEmptyString, OutputList, OutputFields]),
       is_displayable: Schema.optionalKey(Schema.Boolean),
       filter_from_agent: Schema.optionalKey(Schema.Boolean),
     }),
@@ -113,7 +121,7 @@ type Loaded = ReturnType<typeof resolveOutputs> & {
 }
 
 function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyMap<string, NamedType>) {
-  const outputTypes: Record<string, OutputFields> = {}
+  const outputTypes: Record<string, OutputFields | OutputList> = {}
   const defaults: Array<{ renderer: typeof RendererDeclaration.Type; rendererId?: string }> = []
   const outputs = Object.fromEntries(
     Object.entries(declared.outputs).map(([output, { type, ...field }]) => {
@@ -231,9 +239,9 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
 }
 
 function outputCodec(type: OutputType): Schema.Codec<Schema.Json, Schema.Json> {
-  return typeof type === "string"
-    ? ActionInput.standardTypes[types[type]]
-    : Schema.Struct(Object.fromEntries(Object.entries(type).map(([name, child]) => [name, outputCodec(child)])))
+  if (typeof type === "string") return ActionInput.standardTypes[types[type]]
+  if (isOutputList(type)) return Schema.Array(outputCodec(type[0]))
+  return Schema.Struct(Object.fromEntries(Object.entries(type).map(([name, child]) => [name, outputCodec(child)])))
 }
 
 function standardFields<T extends { readonly type: keyof typeof types }>(fields: Readonly<Record<string, T>>) {
