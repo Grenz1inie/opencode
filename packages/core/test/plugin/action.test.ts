@@ -167,6 +167,7 @@ it.live("retries a failed Action edit with the saved input", () =>
     const client = host.rpc(ActionFollowup.Definition)
     const edit = yield* openForm(client.run({ card, revision: callID, operation: "edit" }))
     expect(edit.form.fields).toEqual([expect.objectContaining({ key: "date", format: "date", default: original.date })])
+    expect(edit.form.metadata?.tool).toEqual({ messageID, id: callID })
     expect(calls).toEqual([original])
     yield* forms.reply({ id: edit.form.id, answer: { date: changed.date } })
 
@@ -323,7 +324,16 @@ scoped.live("preserves the user fallback when selecting a saved Action with an i
   }),
 )
 
-const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succeed(true)) {
+const reorderedChoices = [
+  { code: "offer-gamma", flight: "GAMMA-308", fare: 413 },
+  { code: "offer-alpha", flight: "ALPHA-101", fare: 981 },
+  { code: "offer-beta", flight: "BETA-206", fare: 752 },
+]
+
+const selectionCard = Effect.fnUntraced(function* (
+  condition = () => Effect.succeed(true),
+  records?: readonly { code: string; flight: string; fare: number }[],
+) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
   yield* ActionFollowupRuntime.Plugin.effect(host)
@@ -333,21 +343,58 @@ const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succ
   const received: Schema.JsonObject[] = []
   const source = "sample_choices"
   const action = "sample_reserve"
-  const choose = { kind: "invoke", label: "Reserve second", action, inputs: { code: "rows.1.code" } } as const
+  const choose = records
+    ? {
+        kind: "invoke" as const, label: "Reserve", action, inputs: { code: "code" },
+        record: { confirmation: { Flight: "flight", Fare: "fare" } },
+      }
+    : { kind: "invoke" as const, label: "Reserve second", action, inputs: { code: "rows.1.code" } }
   yield* plugins.activate([extension("sample-reservations", {
     actions: [{
       name: source, target: "list", description: "List choices", scope: "subagent", inputs: {},
       outputs: { rows: { type: "rows", is_displayable: true, filter_from_agent: true } },
-      followups: { choose: { ...choose, available: condition }, missing: { ...choose, inputs: { code: "rows.2.code" } } },
+      ...(records && { renderer: "choice" }),
+      followups: {
+        choose: { ...choose, available: condition },
+        ...(!records && { missing: { ...choose, inputs: { code: "rows.2.code" } } }),
+      },
     }, {
       name: action, target: "reserve", description: "Reserve a choice", scope: "subagent", invocation: "widget",
       confirmation: { title: "Reserve?", message: "Confirm the selected code." },
       inputs: { code: { type: "lightning__textType", is_required: true } },
       outputs: { receipt: { type: "text", is_displayable: true } },
     }],
-    types: { rows: Schema.Array(Schema.Struct({ code: Schema.String })), text: Schema.String },
+    types: {
+      rows: Schema.Array(Schema.Struct({
+        code: Schema.String,
+        flight: Schema.optionalKey(Schema.String),
+        fare: Schema.optionalKey(Schema.Number),
+      })),
+      text: Schema.String,
+    },
+    renderers: {
+      choice: {
+        type: "rows", output: "rows", widget: "choice",
+        collection: { path: "rows", key: "code", bindings: { code: "code", flight: "flight", fare: "fare" } },
+      },
+    },
+    widgets: {
+      choice: {
+        format: "a2ui", version: "1.0",
+        catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        label: "Choices",
+        body: [
+          { id: "root", component: "Column", children: ["flight", "reserve"] },
+          { id: "flight", component: "Text", text: { "@path": "/flight" } },
+          { id: "reserve-label", component: "Text", text: "Reserve" },
+          { id: "reserve", component: "Button", child: "reserve-label", action: {
+            functionCall: { "@call": "runAction", args: { operation: "choose" } },
+          } },
+        ],
+      },
+    },
     targets: {
-      list: () => Effect.succeed({ rows: [{ code: "one" }, { code: "two" }] }),
+      list: () => Effect.succeed({ rows: records ?? [{ code: "one" }, { code: "two" }] }),
       reserve: (input) => Effect.sync(() => {
         received.push(input)
         return { receipt: input.code }
@@ -392,7 +439,14 @@ const selectionCard = Effect.fnUntraced(function* (condition = () => Effect.succ
   })
   const client = host.rpc(ActionFollowup.Definition)
   const request = { card, revision: callID, operation: "choose" }
-  return { client, card, request, received, host }
+  const invoke = (recordID: string, functionCallId: string, operation = request.operation) => ({
+    card, revision: request.revision, recordID, version: "1.0" as const,
+    callAgentFunction: {
+      surfaceId: "offer-surface", functionCallId,
+      callFunction: { "@call": "runAction", args: { operation } },
+    },
+  })
+  return { client, card, request, received, host, invoke }
 })
 
 scoped.live("confirms the server-selected row, consumes the revision once and returns the saved receipt on reload", () =>
@@ -425,6 +479,72 @@ scoped.live("confirms the server-selected row, consumes the revision once and re
   }),
 )
 
+scoped.live("dispatches a reordered record through a correlated A2UI call and saves one confirmed receipt", () =>
+  Effect.gen(function* () {
+    const { client, card, received, host, invoke } = yield* selectionCard(undefined, reorderedChoices)
+    const forms = yield* Form.Service
+    expect((yield* client.get(card)).operations).toEqual([
+      { id: "choose", label: "Reserve", recordIDs: ["offer-gamma", "offer-alpha", "offer-beta"] },
+    ])
+    expect(yield* client.callAgentFunction(invoke("outside-result", "unknown-row"))).toMatchObject({
+      agentFunctionResponse: { functionCallId: "unknown-row", error: { code: "Rejected" } },
+    })
+    expect(yield* client.callAgentFunction(invoke("offer-gamma", "unknown-op", "undeclared"))).toMatchObject({
+      agentFunctionResponse: { functionCallId: "unknown-op", error: { code: "InvalidOperation" } },
+    })
+    const wrongFunction = invoke("offer-gamma", "unknown-function")
+    wrongFunction.callAgentFunction.callFunction["@call"] = "sample_reserve"
+    expect(yield* client.callAgentFunction(wrongFunction)).toMatchObject({
+      agentFunctionResponse: { functionCallId: "unknown-function", error: { code: "InvalidOperation" } },
+    })
+    const other = yield* host.session.create()
+    expect(yield* client.callAgentFunction({
+      ...invoke("offer-beta", "wrong-session"), card: { ...card, sessionID: other.id },
+    })).toMatchObject({ agentFunctionResponse: { functionCallId: "wrong-session", error: { code: "Unavailable" } } })
+    expect(received).toEqual([])
+
+    const first = yield* openForm(client.callAgentFunction(invoke("offer-alpha", "cancel-alpha")))
+    expect(first.form.metadata?.message).toContain("Flight: ALPHA-101\nFare: 981")
+    yield* forms.cancel(first.form.id)
+    expect(yield* Fiber.join(first.fiber)).toEqual({
+      version: "1.0", agentFunctionResponse: { functionCallId: "cancel-alpha", value: null },
+    })
+    expect(received).toEqual([])
+
+    const confirm = invoke("offer-beta", "confirm-beta")
+    const forged = {
+      ...confirm,
+      callAgentFunction: { ...confirm.callAgentFunction, callFunction: {
+        "@call": "runAction",
+        args: { operation: "choose", action: "sample_choices", code: "offer-gamma", fare: 1 },
+      } },
+    }
+    const next = yield* openForm(client.callAgentFunction(forged))
+    expect(next.form.metadata).toMatchObject({ tool: { messageID: card.messageID, id: card.callID }, operation: "confirm" })
+    expect(next.form.metadata?.message).toContain("Flight: BETA-206\nFare: 752")
+    expect(yield* client.callAgentFunction(confirm)).toMatchObject({
+      agentFunctionResponse: { functionCallId: "confirm-beta", error: { code: "Conflict" } },
+    })
+    expect(received).toEqual([])
+    const reply = forms.reply({ id: next.form.id, answer: { confirmed: true } }).pipe(Effect.exit)
+    const replies = yield* Effect.all([reply, reply], { concurrency: "unbounded" })
+    expect(replies.map((reply) => reply._tag).sort()).toEqual(["Failure", "Success"])
+    const completed = yield* Fiber.join(next.fiber)
+    expect(completed).toMatchObject({
+      version: "1.0",
+      agentFunctionResponse: {
+        functionCallId: "confirm-beta",
+        value: { status: "completed", output: { outputs: { receipt: "offer-beta" } }, operations: [] },
+      },
+    })
+    expect(completed.agentFunctionResponse).toMatchObject({ value: yield* client.get(card) })
+    expect(yield* client.callAgentFunction(confirm)).toMatchObject({
+      agentFunctionResponse: { functionCallId: "confirm-beta", error: { code: "Conflict" } },
+    })
+    expect(received).toEqual([{ code: "offer-beta" }])
+  }),
+)
+
 scoped.live("preserves an independent writer's durable claim made between the final check and dispatch", () =>
   Effect.gen(function* () {
     let competingClaim = Effect.void
@@ -454,13 +574,15 @@ const restricted = testEffect(makePluginTestLayer(Layer.mock(Permission.Service,
 
 restricted.live("checks both registrations again when permission changes during confirmation", () =>
   Effect.gen(function* () {
-    const { client, card, request, received } = yield* selectionCard()
+    const { client, card, invoke, received } = yield* selectionCard(undefined, reorderedChoices)
     const forms = yield* Form.Service
     for (const action of ["sample_choices", "sample_reserve"]) {
-      const pending = yield* openForm(client.run(request))
+      const pending = yield* openForm(client.callAgentFunction(invoke("offer-beta", action)))
       deniedWidgetActions.add(action)
       yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
-      expect(yield* Fiber.join(pending.fiber).pipe(Effect.flip)).toMatchObject({ type: "PermissionDenied" })
+      expect(yield* Fiber.join(pending.fiber)).toMatchObject({
+        agentFunctionResponse: { functionCallId: action, error: { code: "PermissionDenied" } },
+      })
       expect((yield* client.get(card)).operations).toEqual([])
       deniedWidgetActions.delete(action)
     }
@@ -470,15 +592,17 @@ restricted.live("checks both registrations again when permission changes during 
 scoped.live("rejects a selection whose condition becomes false during confirmation", () =>
   Effect.gen(function* () {
     let allowed = true
-    const { client, card, request, received } = yield* selectionCard(() => Effect.sync(() => allowed))
+    const { client, card, invoke, received } = yield* selectionCard(() => Effect.sync(() => allowed), reorderedChoices)
     const forms = yield* Form.Service
     const original = yield* client.get(card)
-    const pending = yield* openForm(client.run(request))
+    const pending = yield* openForm(client.callAgentFunction(invoke("offer-alpha", "condition")))
 
     allowed = false
     yield* forms.reply({ id: pending.form.id, answer: { confirmed: true } })
 
-    expect(yield* Fiber.join(pending.fiber).pipe(Effect.flip)).toMatchObject({ type: "ConditionFailed" })
+    expect(yield* Fiber.join(pending.fiber)).toMatchObject({
+      agentFunctionResponse: { functionCallId: "condition", error: { code: "ConditionFailed" } },
+    })
     expect(received).toHaveLength(0)
     expect(yield* client.get(card)).toEqual({ ...original, operations: [] })
   }),
@@ -842,9 +966,17 @@ it.live("waits for explicit business confirmation, and rechecks availability aft
       context: { sessionID: Session.ID.make("ses_action"), agent: Agent.ID.make("build") },
     })
     const supplied = { sampleID: "CAL-28", confirmed: true }
-    const approval = yield* openForm(execute(snapshot, supplied))
+    const progress: Tool.Metadata[] = []
+    const approval = yield* openForm(snapshot.execute({
+      sessionID: Session.ID.make("ses_action"),
+      agent: Agent.defaultID,
+      messageID: SessionMessage.ID.make("msg_action"),
+      call: { type: "tool-call", id: "call_action", name: action.name, input: supplied },
+      progress: (update) => Effect.sync(() => progress.push(update)).pipe(Effect.asVoid),
+    }))
     expect(approval.form.title).toBe("Confirm publication")
     expect(approval.form.metadata).toMatchObject({ kind: "action", operation: "confirm", action: action.name })
+    expect(progress).toEqual([{ actionOutput: { outputs: {} } }])
     expect(received).toEqual([])
     const permission = { id: approval.form.id, answer: { confirmed: true } }
     yield* forms.reply(permission)

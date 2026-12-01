@@ -1,0 +1,114 @@
+{
+  "format": "a2ui",
+  "version": "1.0",
+  "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  "body": [
+    {
+      "id": "header",
+      "component": "Text",
+      "text": "航班报价",
+      "variant": "body"
+    },
+    {
+      "id": "route",
+      "component": "Text",
+      "text": {
+        "@path": "/route"
+      },
+      "variant": "body"
+    },
+    {
+      "id": "date",
+      "component": "Text",
+      "text": {
+        "@path": "/date"
+      },
+      "variant": "body"
+    },
+    {
+      "id": "routeDate",
+      "component": "Row",
+      "children": [
+        "route",
+        "date"
+      ],
+      "align": "center",
+      "justify": "spaceBetween"
+    },
+    {
+      "id": "flight",
+      "component": "Text",
+      "text": {
+        "@path": "/flight"
+      },
+      "variant": "body"
+    },
+    {
+      "id": "times",
+      "component": "Text",
+      "text": {
+        "@path": "/times"
+      },
+      "variant": "body"
+    },
+    {
+      "id": "fare",
+      "component": "Text",
+      "text": {
+        "@call": "formatString",
+        "args": {
+          "value": "票价 ¥${/fare}"
+        }
+      },
+      "variant": "body"
+    },
+    {
+      "id": "fareTimes",
+      "component": "Row",
+      "children": [
+        "fare",
+        "times"
+      ],
+      "align": "center",
+      "justify": "spaceBetween"
+    },
+    {
+      "id": "bookLabel",
+      "component": "Text",
+      "text": {
+        "@call": "formatString",
+        "args": {
+          "value": "预订 ${/flight}"
+        }
+      },
+      "variant": "body"
+    },
+    {
+      "id": "book",
+      "component": "Button",
+      "child": "bookLabel",
+      "variant": "primary",
+      "action": {
+        "functionCall": {
+          "@call": "runAction",
+          "args": {
+            "operation": "book"
+          }
+        }
+      }
+    },
+    {
+      "id": "root",
+      "component": "Column",
+      "children": [
+        "header",
+        "routeDate",
+        "flight",
+        "fareTimes",
+        "book"
+      ],
+      "align": "stretch",
+      "justify": "start"
+    }
+  ]
+}

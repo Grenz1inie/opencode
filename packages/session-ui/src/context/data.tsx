@@ -8,6 +8,7 @@ import type {
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
+import { createMemo, Show, type JSX } from "solid-js"
 import type { WidgetActionHost } from "../tools/widget-action-host"
 import type { CardChangeHost } from "../tools/card-change"
 
@@ -72,7 +73,9 @@ export type ToolFileSource = {
   peek: (input: ToolFileInput) => string | undefined
 }
 
-export type ActionFollowupHost = CardChangeHost<ActionFollowup.Result, ActionFollowup.Run["operation"]>
+export type ActionFollowupHost = CardChangeHost<ActionFollowup.Result, ActionFollowup.Run["operation"]> & {
+  callAgentFunction: (input: ActionFollowup.FunctionRun, signal: AbortSignal) => Promise<ActionFollowup.FunctionResponse>
+}
 
 export const {
   use: useData,
@@ -90,6 +93,7 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     actionFollowup?: ActionFollowupHost
+    renderActionForm?: (card: ActionFollowup.Card) => JSX.Element
     widgetActions?: WidgetActionHost
     readMedia?: ReadMediaUrlFn
     peekMedia?: PeekMediaUrlFn
@@ -126,6 +130,9 @@ export const {
       get actionFollowup() {
         return props.actionFollowup
       },
+      get renderActionForm() {
+        return props.renderActionForm
+      },
       get widgetActions() {
         return props.widgetActions
       },
@@ -138,3 +145,15 @@ export const {
     }
   },
 })
+
+export function ToolActionForm(props: { sessionID?: string; messageID?: string; callID?: string }) {
+  const data = useData()
+
+  const card = createMemo(() => {
+    const sessionID = props.sessionID ?? data.sessionID
+
+    if (sessionID && props.messageID && props.callID) return { sessionID, messageID: props.messageID, callID: props.callID }
+  })
+
+  return <Show when={card()} keyed>{(card) => data.renderActionForm?.(card)}</Show>
+}

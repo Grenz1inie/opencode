@@ -260,7 +260,7 @@ const compile = Effect.fnUntraced(function* (
       )
       if (context.actionSource === "rule") yield* assertNotDenied
       const values = yield* Effect.gen(function* () {
-        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, context)
+        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, invoker)
 
         const original = yield* input.validate(followup.input)
 
@@ -273,7 +273,7 @@ const compile = Effect.fnUntraced(function* (
 
         if (!edit) return yield* new Tool.Error({ message: "The Action input is no longer editable." })
 
-        return yield* edit(original, context, followup.operation.label)
+        return yield* edit(original, invoker, followup.operation.label)
       })
       const bind = !followup || invoke ? input.bind : undefined
       let bound: Schema.JsonObject | undefined
@@ -286,18 +286,19 @@ const compile = Effect.fnUntraced(function* (
         if (confirmation && bind) bound = yield* bind(current)
       }
       if (confirmation) {
+        if (!followup) yield* context.progress({ actionOutput: { outputs: {} } })
         const state = yield* host.forms.ask({
           sessionID: context.sessionID,
           title: confirmation.title,
           metadata: {
-            ...ActionInput.formMetadata(definition.name, context),
+            ...ActionInput.formMetadata(definition.name, invoker),
             operation: ActionConfirmation.operation,
             message: invoke ? [
               confirmation.message,
               followup.operation.label,
-              ...Object.entries(followup.input).map(([name, value]) =>
+              ...(followup.confirmation ?? Object.entries(followup.input).map(([name, value]) =>
                 `${definition.inputs[name]?.title ?? name}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
-              ),
+              )),
             ].join("\n") : confirmation.message,
           },
           fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],

@@ -1,3 +1,3 @@
 为机票查询做一张单班报价卡。顶部显示「航班报价」，接着显示路线和日期，再显示航班号。最后把飞行时间和「票价 ¥金额」各放在一行。
 
-五个公开字段是 `$/route`（文字）、`$/date`（日期）、`$/flight`（文字）、`$/times`（文字）、`$/fare`（整数）。动态值都绑定字段，票价用 `formatString` 加前缀。只生成一个 `root`，使用 `Column`、`Row` 和 `Text`。样例数据另给，模板里没有数据赋值、交互或第二个 Surface。
+界面字段是 `$/route`（文字）、`$/date`（日期）、`$/flight`（文字）、`$/times`（文字）、`$/fare`（整数）。动态值都绑定字段，票价用 `formatString` 加前缀。底部加「预订 航班号」按钮，用 `runAction(operation="book")` 交给宿主办理。只生成一个 `root`，使用 `Column`、`Row`、`Text` 和 `Button`。样例数据另给。

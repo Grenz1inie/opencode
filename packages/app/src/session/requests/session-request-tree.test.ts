@@ -83,6 +83,20 @@ describe("sessionPermissionRequest", () => {
   })
 })
 
+test("leaves a tool-owned Action form to its own Session timeline", () => {
+  const form: FormInfo = {
+    ...question("offer", "root"),
+    metadata: { kind: "action", tool: { messageID: "msg_quote", id: "call_quote" } },
+  }
+
+  const sessions = [session({ id: "parent" }), session({ id: "root", parentID: "parent" })]
+  const forms = (id: string) => id === "root" ? [form] : undefined
+
+  expect(sessionActionFormRequest(sessions, forms, "root", () => true)).toBeUndefined()
+  expect(sessionActionFormRequest(sessions, forms, "parent", () => true)).toBe(form)
+  expect(sessionActionFormRequest(sessions, forms, "root", () => false)).toBe(form)
+})
+
 test("leaves existing session forms selectable when an Action is also pending", () => {
   const action: FormInfo = { ...question("flight", "root"), metadata: { kind: "action" } }
   const mcp: FormInfo = { ...question("mcp", "root"), metadata: { kind: "mcp-elicitation", server: "release" } }
@@ -90,7 +104,7 @@ test("leaves existing session forms selectable when an Action is also pending", 
   for (const legacy of [question("q", "root"), search("search", "root"), mcp]) {
     const forms = { root: [action, legacy] }
     expect(sessionFormRequest(tree, forms, "root")).toBe(legacy)
-    expect(sessionActionFormRequest(tree, (id) => (id === "root" ? forms.root : undefined), "root")).toBe(action)
+    expect(sessionActionFormRequest(tree, (id) => (id === "root" ? forms.root : undefined), "root", () => false)).toBe(action)
   }
 
   expect(sessionFormRequest(tree, { root: [action] }, "root")).toBeUndefined()

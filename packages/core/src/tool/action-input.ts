@@ -356,6 +356,7 @@ export function compile(
       Schema.Struct(Object.fromEntries(pending.map(({ name, codec }) => [name, codec]))),
     )
     const accepted = yield* Deferred.make<Schema.JsonObject>()
+    yield* context.progress({ actionOutput: { outputs: {} } })
     const state = yield* forms
       .ask({
         sessionID: context.sessionID,

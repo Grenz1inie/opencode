@@ -4,12 +4,13 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio"
 // Use the host's Effect instance when decoding schemas created by its loader.
 import { Effect, Schema } from "../../packages/core/node_modules/effect/dist/index.js"
 import path from "node:path"
-import { Widget } from "../../packages/action-ui/src"
+import { ActionOutput, Widget } from "../../packages/action-ui/src"
 import { ActionYaml } from "../../packages/core/src/plugin/action-yaml"
 import { BusinessWidget } from "../../packages/core/src/plugin/business-widget"
 import { Agent } from "../../packages/schema/src/agent"
 import { Config } from "../../packages/schema/src/config"
 import { ConfigAgent } from "../../packages/schema/src/config/agent"
+import { compileWidget } from "./express-authoring/compile"
 import host from "./opencode.json"
 
 const directory = path.join(import.meta.dir, host.plugins[0]!)
@@ -31,15 +32,22 @@ beforeAll(async () => {
 }, 30_000) // Cold-start a real Bun MCP process on Windows.
 afterAll(() => client.close())
 
-test("the host mounts both actions and requires confirmation for widget bookings", async () => {
+test("the host pins the record booking role to v2 and mounts its declared actions", async () => {
   const config = Schema.decodeUnknownSync(Config.Info, { onExcessProperty: "error" })(host)
   const main = Schema.decodeUnknownSync(ConfigAgent.MainAgent)(await yaml("main.agent.yaml"))
-  const role = Schema.decodeUnknownSync(Agent.BusinessSubagent)(await yaml("booking.subagent.yaml"))
+  const role = Schema.decodeUnknownSync(Agent.BusinessSubagent, { onExcessProperty: "error" })(
+    await yaml("booking.subagent.yaml"),
+  )
   const agent = config.agents?.[host.default_agent]
+  const route = main.subagent_routes?.[0]
   expect(agent?.main_agent).toBe(main.name)
-  expect(main.subagent_routes?.[0]?.target).toBe(role.name)
-  expect(agent?.subagents?.[role.name]).toBe(role.version)
-  expect(role.actions).toEqual([search.name, book.name])
+  expect(route?.target).toBe(role.name)
+  expect(agent?.subagents?.[role.name]).toBe("v2")
+  expect(role.version).toBe("v2")
+
+  const mounted = role.actions.map((name) => catalog.actions.find((action) => action.name === name))
+  expect(mounted).toEqual([search, book])
+  expect(catalog.renderers?.[search.renderer!]?.collection).toMatchObject({ path: "offers.records", key: "offerId" })
   expect(book).toMatchObject({ invocation: "widget", confirmation: { title: "确认预订航班" } })
   expect(search.inputs.date).toMatchObject({ is_required: true, is_user_input: true })
   expect(search.followups).toMatchObject({ "change-date": { kind: "edit", field: "date" }, retry: { kind: "retry" } })
@@ -67,38 +75,42 @@ async function bindCard(action: NonNullable<typeof search>, outputs: Schema.Json
   return { widget: renderer.widget, resource: asset.resource, attrs }
 }
 
-test("each offer button binds its own saved quote and yields the displayed itinerary and price", async () => {
-  const result = await client.callTool({ name: "search", arguments: input })
+test("the selected non-first quote yields its own itinerary and price on the receipt", async () => {
+  const trip = { ...input, date: "2027-03-14" }
+  const result = await client.callTool({ name: "search", arguments: trip })
   const outputs = Schema.decodeUnknownSync(Schema.JsonObject)(result.structuredContent)
-  const offers = await bindCard(search, outputs)
-  if (offers.resource.format !== "a2ui") throw new Error("Expected an A2UI offer card")
-  const buttons = offers.resource.body.filter((component) => component.component === "Button")
-  expect(buttons.map((button) => button.action.event.name)).toEqual(["book-first", "book-second"])
-  const references = new Set<string>()
-  for (const [index, button] of buttons.entries()) {
-    const operation = search.followups?.[button.action.event.name]
-    if (operation?.kind !== "invoke") throw new Error("Offer row needs a registered booking operation")
-    expect(operation.action).toBe(book.name)
-    const offerId = Widget.bind("{!$attrs." + operation.inputs.offerId + "}", { $attrs: outputs })
-    const args = { offerId: Schema.decodeUnknownSync(Schema.String)(offerId) }
-    const booked = await client.callTool({ name: "book", arguments: args })
-    const receipt = Schema.decodeUnknownSync(Schema.JsonObject)(booked.structuredContent)
-    const expected = index === 0 ? { flight: "FB101", fare: 680, times: "08:10–10:25" }
-      : { flight: "FB205", fare: 920, times: "15:30–17:55" }
-    expect(receipt).toMatchObject({ receipt: { ...expected, date: input.date, route: "上海 → 成都" } })
-    const reference = Schema.decodeUnknownSync(Schema.String)(Widget.bind("{!$attrs.receipt.reference}", { $attrs: receipt }))
-    references.add(reference)
-    const card = await bindCard(book, receipt)
-    expect(card.widget).toBe("flightReceipt")
-    expect(card.resource).toMatchObject({
-      format: "a2ui",
-      version: "1.0",
-      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-    })
-    expect(card.attrs).toEqual({ ...expected, date: input.date, route: "上海 → 成都", reference })
-    expect((await client.callTool({ name: "book", arguments: args })).structuredContent).toEqual(receipt)
-  }
-  expect(references.size).toBe(2)
+  const renderer = catalog.renderers?.[search.renderer!]
+  if (!renderer?.output || !renderer.collection) throw new Error("Missing quotes collection")
+  Schema.decodeUnknownSync(catalog.types[renderer.type]!)(outputs[renderer.output])
+
+  const records = Schema.decodeUnknownSync(Schema.Array(Schema.JsonObject))(
+    Widget.bind("{!$attrs." + renderer.collection.path + "}", { $attrs: outputs }),
+  )
+  const selected = records[2]
+  const operation = search.followups?.book
+  if (!selected || operation?.kind !== "invoke") throw new Error("Missing booking operation or saved quote")
+  expect(operation).toMatchObject({
+    action: book.name,
+    record: { confirmation: { 航班: "flight", 时段: "times", 票价: "fare" } },
+  })
+
+  const offerId = Widget.bind("{!$attrs." + operation.inputs.offerId + "}", { $attrs: selected })
+  const args = { offerId: Schema.decodeUnknownSync(Schema.String)(offerId) }
+  const booked = await client.callTool({ name: "book", arguments: args })
+  const receipt = Schema.decodeUnknownSync(Schema.JsonObject)(booked.structuredContent)
+  const expected = { flight: "FB205", fare: 920, times: "15:30–17:55", date: trip.date, route: "上海 → 成都" }
+  expect(receipt).toMatchObject({ receipt: expected })
+
+  const reference = Schema.decodeUnknownSync(Schema.String)(Widget.bind("{!$attrs.receipt.reference}", { $attrs: receipt }))
+  const card = await bindCard(book, receipt)
+  expect(card.widget).toBe("flightReceipt")
+  expect(card.resource).toMatchObject({
+    format: "a2ui",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+  })
+  expect(card.attrs).toEqual({ ...expected, reference })
+  expect((await client.callTool({ name: "book", arguments: args })).structuredContent).toEqual(receipt)
 })
 
 test("the changed date survives a transient failure and retry, and unknown quotes cannot be booked", async () => {
@@ -108,4 +120,54 @@ test("the changed date survives a transient failure and retry, and unknown quote
   expect(next.structuredContent).toMatchObject({ offers: { route: "上海 → 成都", date: "2027-03-13" } })
   expect((await client.callTool({ name: "book", arguments: { offerId: "unknown" } })).isError).toBe(true)
   expect((await client.callTool({ name: "search", arguments: { ...input, date: "2027-02-30" } })).isError).toBe(true)
+})
+
+test("search returns the same three flights in a different order for the reorder fixture", async () => {
+  const ordinary = await client.callTool({ name: "search", arguments: input })
+  const reordered = await client.callTool({ name: "search", arguments: { ...input, date: "2027-03-14" } })
+
+  expect(ordinary.structuredContent).toMatchObject({
+    offers: { records: [{ flight: "FB101" }, { flight: "FB205" }, { flight: "FB312" }] },
+  })
+  expect(reordered.structuredContent).toMatchObject({
+    offers: { records: [{ flight: "FB312" }, { flight: "FB101" }, { flight: "FB205" }] },
+  })
+})
+
+test("offers keep their fare and identifier on the user side and share the same schedule with the model", async () => {
+  const result = await client.callTool({ name: "search", arguments: { ...input, date: "2027-03-14" } })
+  const output = Schema.decodeUnknownSync(Schema.JsonObject)(result.structuredContent)
+  for (const [name, policy] of Object.entries(search.outputs)) {
+    Schema.decodeUnknownSync(catalog.types[policy.type]!)(output[name])
+  }
+
+  const projections = ActionOutput.project(search.outputs, output)
+  expect(Object.keys(projections.user)).toEqual(["offers"])
+
+  const records = Schema.decodeUnknownSync(Schema.Array(Schema.JsonObject))(
+    Widget.bind("{!$attrs.offers.records}", { $attrs: projections.user }),
+  )
+  expect(records).toHaveLength(3)
+  for (const record of records) {
+    expect(record).toMatchObject({ offerId: expect.any(String), fare: expect.any(Number) })
+  }
+
+  expect(projections.model).toEqual({ schedule: records.map(({ flight, times }) => ({ flight, times })) })
+})
+
+test("the installed search uses the authored Express Widget with a declared booking function", async () => {
+  const renderer = catalog.renderers?.[search.renderer!]
+  expect(renderer?.collection).toMatchObject({ path: "offers.records", key: "offerId" })
+  if (!renderer) throw new Error("Missing quote renderer")
+
+  const widget = path.join(directory, "uiWidgets", renderer.widget)
+  const source = await Bun.file(path.join(import.meta.dir, "express-authoring/sample/flight-offer.express")).text()
+  const schema = await Bun.file(path.join(widget, "schema.json")).text()
+  const compiled = compileWidget(source, schema)
+  expect(await Bun.file(path.join(widget, renderer.widget + ".json")).json()).toEqual(compiled)
+  expect(compiled.body).toContainEqual(expect.objectContaining({
+    component: "Button",
+    variant: "primary",
+    action: { functionCall: { "@call": "runAction", args: { operation: "book" } } },
+  }))
 })

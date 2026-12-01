@@ -26,7 +26,7 @@ import { createResizeObserver } from "@solid-primitives/resize-observer"
 import { Effect, Option, Schema } from "effect"
 import { createTwoFilesPatch, diffLines } from "diff"
 import { Dynamic } from "solid-js/web"
-import { type SessionSummary, useData } from "../context"
+import { ToolActionForm, type SessionSummary, useData } from "../context"
 import { useFileComponent } from "@opencode/ui/context/file"
 import { ActionResult } from "./action-result"
 import { isActionResult } from "./action-result-state"
@@ -1637,6 +1637,7 @@ export function ToolDisplay(
             <Dynamic component={render()} {...props} />
           </Match>
         </Switch>
+        <ToolActionForm sessionID={props.sessionID} messageID={props.messageID} callID={props.callID} />
         <ToolResultImages images={props.images ?? []} onContentRendered={props.onContentRendered} />
       </div>
     </Show>

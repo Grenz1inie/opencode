@@ -86,6 +86,7 @@ export function createTimelineCache(
         const turnDiff = select(() => data.turnDiff)
         const widgetActions = select(() => data.widgetActions)
         const actionFollowup = select(() => data.actionFollowup)
+        const renderActionForm = select(() => data.renderActionForm)
 
         const view = () =>
           render(
@@ -134,6 +135,9 @@ export function createTimelineCache(
                 toolFile: data.toolFile,
                 get actionFollowup() {
                   return actionFollowup()
+                },
+                get renderActionForm() {
+                  return renderActionForm()
                 },
                 get widgetActions() {
                   return widgetActions()

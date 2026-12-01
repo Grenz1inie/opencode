@@ -12,7 +12,7 @@
       "mode": "primary",
       "main_agent": "flight-desk",
       "subagents": {
-        "flight.booking": "v1"
+        "flight.booking": "v2"
       }
     }
   },

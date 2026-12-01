@@ -13,12 +13,20 @@ function object(properties: NonNullable<Tool["inputSchema"]["properties"]>) {
 const leg = { flight: text, times: text, fare }
 const offer = object({ offerId: text, ...leg })
 const trip = { route: text, date }
+const schedule = [
+  { flight: "FB101", times: "08:10–10:25", fare: 680 },
+  { flight: "FB205", times: "15:30–17:55", fare: 920 },
+  { flight: "FB312", times: "18:50–21:05", fare: 760 },
+] as const
 const tools: Tool[] = [
   {
     name: "search",
-    description: "Search the simulated morning and afternoon flights for one route and date.",
+    description: "Search the simulated flights for one route and date.",
     inputSchema: object({ origin: text, destination: text, date }),
-    outputSchema: object({ offers: object({ ...trip, first: offer, second: offer }) }),
+    outputSchema: object({
+      offers: object({ ...trip, records: { type: "array", items: offer } }),
+      schedule: { type: "array", items: object({ flight: text, times: text }) },
+    }),
   },
   {
     name: "book",
@@ -33,20 +41,32 @@ const quotes = new Map<string, { itinerary: Itinerary; reference?: string }>()
 const failedSearches = new Set<string>()
 const error = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] })
 
-function quote(route: string, date: string, flight: string, times: string, fare: number) {
+function quote(route: string, date: string, leg: Omit<Itinerary, "route" | "date">) {
   const offerId = crypto.randomUUID()
-  quotes.set(offerId, { itinerary: { route, date, flight, times, fare } })
-  return { offerId, flight, times, fare }
+  quotes.set(offerId, { itinerary: { route, date, ...leg } })
+  return { offerId, ...leg }
 }
 
 const server = new Server({ name: "ticketdesk", version: "1.0.0" }, { capabilities: { tools: {} } })
 server.setRequestHandler("tools/list", async () => ({ tools }))
 server.setRequestHandler("tools/call", async ({ params }) => {
   const args = params.arguments ?? {}
+  const at = new Date().toISOString()
+  const result = call(params.name, args)
   if (process.env.FLIGHT_MCP_CALL_LOG) {
-    appendFileSync(process.env.FLIGHT_MCP_CALL_LOG, JSON.stringify({ at: new Date().toISOString(), tool: params.name, args }) + "\n")
+    appendFileSync(process.env.FLIGHT_MCP_CALL_LOG, JSON.stringify({
+      at,
+      tool: params.name,
+      args,
+      status: "isError" in result ? "error" : "ok",
+      structuredContent: result.structuredContent,
+    }) + "\n")
   }
-  if (params.name === "search") {
+  return result
+})
+
+function call(name: string, args: Record<string, unknown>) {
+  if (name === "search") {
     const { origin, destination, date } = args
     if (typeof origin !== "string" || !origin.trim() || typeof destination !== "string" || !destination.trim())
       return error("请填写出发地和目的地。")
@@ -59,17 +79,24 @@ server.setRequestHandler("tools/call", async ({ params }) => {
       failedSearches.add(key)
       return error("模拟查询暂时失败，请重试。")
     }
-    const offers = {
-      route, date,
-      first: quote(route, date, "FB101", "08:10–10:25", 680),
-      second: quote(route, date, "FB205", "15:30–17:55", 920),
+    const flights = date === "2027-03-10" ? []
+      : date === "2027-03-11" ? [schedule[0]]
+      : date === "2027-03-14" ? [schedule[2], schedule[0], schedule[1]]
+      : schedule
+    const records = flights.map((leg) => quote(route, date, leg))
+    return {
+      structuredContent: {
+        offers: { route, date, records },
+        schedule: records.map(({ flight, times }) => ({ flight, times })),
+      },
+      content: [],
     }
-    return { structuredContent: { offers }, content: [] }
   }
-  if (params.name !== "book") return error("未知工具。")
+  if (name !== "book") return error("未知工具。")
   const saved = typeof args.offerId === "string" && quotes.get(args.offerId)
   if (!saved) return error("报价已失效，请重新查询。")
   saved.reference ??= "SIM-" + crypto.randomUUID()
   return { structuredContent: { receipt: { reference: saved.reference, ...saved.itinerary } }, content: [] }
-})
+}
+
 await server.connect(new StdioServerTransport())

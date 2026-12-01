@@ -131,6 +131,7 @@ type TimelineServerInput = Partial<
     | "flags"
     | "actionFollowup"
     | "forms"
+    | "onFormReply"
     | "permissions"
     | "sessionPermissions"
     | "onPrompt"

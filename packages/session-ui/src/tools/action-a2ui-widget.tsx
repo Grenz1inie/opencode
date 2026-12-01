@@ -2,9 +2,23 @@ import { A2uiSurface, type LitComponentApi } from "@a2ui/lit"
 import { MessageProcessor } from "@a2ui/web_core"
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1"
 import type { ActionOutput } from "@opencode/action-ui"
-import type { Schema } from "effect"
+import { ActionFollowup } from "@opencode/schema/action-followup"
+import { Schema } from "effect"
 import { createEffect, createMemo, createUniqueId, onCleanup } from "solid-js"
 import type { WidgetFollowup } from "./action-widget"
+import { cardChangeTimeout } from "./card-change"
+
+export type AgentFunctionMessage = Omit<ActionFollowup.FunctionRun, "card" | "revision">
+
+export type A2uiFollowup = Omit<WidgetFollowup, "operations"> & {
+  operations: ActionFollowup.Result["operations"]
+  callAgentFunction: (message: AgentFunctionMessage) => Promise<ActionFollowup.FunctionResponse>
+}
+
+const readAgentFunction = Schema.decodeUnknownSync(Schema.Struct({
+  version: ActionFollowup.FunctionRun.fields.version,
+  callAgentFunction: ActionFollowup.FunctionRun.fields.callAgentFunction,
+}))
 
 const catalog = basicCatalog.derive<LitComponentApi>({
   catalogId: basicCatalog.id,
@@ -16,27 +30,59 @@ export default function ActionA2uiWidget(props: {
   template: ActionOutput.A2uiView
   attributes: Schema.JsonObject
   recordID?: string
-  followup?: WidgetFollowup
+  followup?: A2uiFollowup
 }) {
-  const processor = new MessageProcessor([catalog])
-  onCleanup(() => processor.dispose())
-
   const template = props.template
   const surfaceId = createUniqueId()
 
-  const allowed = (operation: string) => {
+  const processor = new MessageProcessor([catalog], undefined, {
+    defaultTimeoutMs: cardChangeTimeout,
+    async outboundListener(message) {
+      if (!("callAgentFunction" in message) || message.callAgentFunction.surfaceId !== surfaceId) return
+
+      const call = readAgentFunction(message)
+      const followup = props.followup
+
+      if (!followup) throw new Error("Action operation is unavailable")
+
+      const id = call.callAgentFunction.callFunction.args?.operation
+      const operation = followup.operations.find((item) => item.id === id)
+      const recordID = operation?.recordIDs && props.recordID
+
+      const response = await followup.callAgentFunction({
+        ...call,
+        ...(recordID !== undefined && { recordID }),
+      })
+
+      if (processor.getSurface(surfaceId)) processor.processMessages([response])
+    },
+  })
+
+  onCleanup(() => processor.dispose())
+
+  const allowed = (operation: string, recordID?: string) => {
     const followup = props.followup
 
-    return followup && !followup.busy && followup.operations.some(({ id }) => id === operation)
+    return followup && !followup.busy && followup.operations.some(({ id, recordIDs }) =>
+      id === operation && (recordIDs === undefined || (recordID !== undefined && recordIDs.includes(recordID))),
+    )
   }
 
   const buttons = template.body.filter((component) => component.component === "Button")
 
   // Basic Catalog uses checks to disable its native button.
-  const checked = createMemo(() => buttons.map((button) => ({
-    ...button,
-    "@checks": allowed(button.action.event.name) ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
-  })))
+  const checked = createMemo(() => buttons.map((button) => {
+    const action = button.action
+
+    const enabled = "event" in action
+      ? allowed(action.event.name)
+      : allowed(action.functionCall.args.operation, props.recordID)
+
+    return {
+      ...button,
+      "@checks": enabled ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
+    }
+  }))
 
   const initial = checked()
 
@@ -66,7 +112,8 @@ export default function ActionA2uiWidget(props: {
   const actions = surface.onAction.subscribe(({ surfaceId: source, sourceComponentId, name }) => {
     if (source !== surfaceId || !allowed(name)) return
 
-    if (!buttons.some(({ id, action }) => id === sourceComponentId && action.event.name === name)) return
+    if (!buttons.some(({ id, action }) => id === sourceComponentId && "event" in action && action.event.name === name))
+      return
 
     props.followup?.run(name)
   })

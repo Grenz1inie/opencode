@@ -13,6 +13,7 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { projectSettingsKey, useSettings } from "@/settings/model"
 import { useWorkspaceLocation } from "@/workspaces/location"
 import {
+  actionFormAnchor,
   sessionActionFormRequest,
   sessionFormRequest,
   sessionMayHoldRequests,
@@ -140,7 +141,9 @@ export function createSessionRequestModel() {
       (item) => item.metadata?.kind === "mcp-elicitation",
     )
 
-    return locationForm ?? sessionActionFormRequest(data.session.list(), data.session.form.list, params.id)
+    return locationForm ?? sessionActionFormRequest(data.session.list(), data.session.form.list, params.id, (item) =>
+      !!actionFormAnchor(data.session, item),
+    )
   })
 
   const permissionRequest = createMemo((): PermissionRequest | undefined => {

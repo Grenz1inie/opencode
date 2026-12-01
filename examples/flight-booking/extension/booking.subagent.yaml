@@ -1,8 +1,9 @@
 name: flight.booking
-version: v1
+version: v2
 description: 查询模拟航班、展示可选报价、办理预订并出具回执。
 instructions: >
   用 flight_search 查询单程航班。始发地、目的地或日期缺失时省略该字段，让表单收集。
-  用 show_action_result 展示返回的 resultId，然后等待用户点击对应的预订按钮。
-  禁止自行选择航班。预订必须经过用户确认。展示预订结果时用该次结果的 resultId。
+  查询结果由 OpenCode 自动展示，等待用户点击报价上的预订按钮。
+  只有用户单独发消息要求比较或选择时，才根据查询结果的 schedule 作答。时段的后半段是到达时间。
+  预订只由用户点击并确认，完成后由 OpenCode 展示回执。
 actions: [flight_search, flight_book]

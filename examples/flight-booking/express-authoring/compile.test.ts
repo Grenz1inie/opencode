@@ -34,6 +34,22 @@ test("compiles an Express layout into a reproducible v1.0 Widget", () => {
   expect(compileWidget(source, contract)).toEqual(widget)
 })
 
+test.each(["default", "primary", "borderless"])("preserves the standard %s Button variant", (variant) => {
+  const widget = compileWidget([
+    "root = Column([bookButton])",
+    'bookLabel = Text("预订")',
+    `bookButton = Button(bookLabel, "${variant}", runAction("book"))`,
+  ].join("\n"), contract)
+
+  expect(widget.body.find((component) => component.id === "bookButton")).toEqual({
+    id: "bookButton",
+    component: "Button",
+    child: "bookLabel",
+    variant,
+    action: { functionCall: { "@call": "runAction", args: { operation: "book" } } },
+  })
+})
+
 test.each([
   ["root = Column([quote])\nquote = Text($/privateFare)", "quote.text: undeclared public field /privateFare"],
   [

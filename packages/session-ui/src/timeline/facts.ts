@@ -1,4 +1,3 @@
-import { ActionOutput } from "@opencode/action-ui"
 import type { SessionMessageAssistant } from "@opencode/client/promise"
 import { getFilename } from "@opencode/util/path"
 import { Option, Predicate, Schema } from "effect"
@@ -9,7 +8,7 @@ import {
   currentToolMetadata,
   readImagePath,
 } from "../message/current-tool-state"
-import { isActionResult } from "../tools/action-result-state"
+import { isActionResult, isStoredActionResult } from "../tools/action-result-state"
 import { isInterruptedError } from "./turn-phase-machine"
 
 /**
@@ -216,7 +215,7 @@ function placeFact(tool: Tool, id: string, read: Reads, scriptDiffs = true): Pla
     tool: tool.name,
     mode: modes.get(name) ?? "tool",
     actionResult:
-      state.status === "completed" && Object.hasOwn(metadata, "actionResult") && !ActionOutput.automaticallyDisplayed(metadata)
+      state.status === "completed" && isStoredActionResult(metadata)
         ? "stored"
         : isActionResult(tool.name, metadata) ? "visible" : undefined,
     status: state.status,

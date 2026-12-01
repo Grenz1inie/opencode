@@ -2,6 +2,8 @@ import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { createEffect, createMemo, createSignal, on, onCleanup } from "solid-js"
 import { initial, presentation, transition, type Event, type Revision, type State } from "./card-change-machine"
 
+export const cardChangeTimeout = 300_000
+
 export type CardChangeHost<R extends Revision, O> = {
   get: (input: ActionFollowup.Card, signal: AbortSignal) => Promise<R | null>
   change: (input: { card: ActionFollowup.Card; revision: string; operation: O }, signal: AbortSignal) => Promise<R | null>
@@ -70,14 +72,14 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
     const previous = state()
     const view = presentation(previous)
 
-    if (previous.status !== "ready" || !view.available || view.busy) return
+    if (previous.status !== "ready" || !view.available || view.busy) return false
 
     const target = previous.target
 
     if (operation === undefined || !allowed(target, previous.result, operation)) {
       dispatch({ type: "invalid", target, error: unavailable() })
 
-      return
+      return false
     }
 
     const attempt = Symbol()
@@ -97,12 +99,14 @@ export function createCardChange<R extends Revision, O, T extends Target<R, O>>(
     void Promise.try(() =>
       target.host.change(
         { card: target.card, operation, revision: previous.result?.revision ?? target.card.callID },
-        AbortSignal.timeout(300_000),
+        AbortSignal.timeout(cardChangeTimeout),
       ),
     ).then(
       (result) => settle(result),
       (error) => settle(undefined, unavailable(error)),
     )
+
+    return true
   }
 
   return { view: createMemo(() => presentation(state())), run }

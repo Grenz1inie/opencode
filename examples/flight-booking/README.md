@@ -1,6 +1,6 @@
 # 模拟航班预订
 
-在 OpenCode 原生聊天中输入出发地、目的地和日期，查看两班航班的时间和票价。点击某行的预订按钮后，OpenCode 会要求确认，确认后显示该航班的预订回执。报价和预订仅保存在本地 MCP 进程的内存中，重启后须重新查询。示例不连接航空公司或支付服务。
+在 OpenCode 原生聊天中输入出发地和目的地，在消息内补齐日期。每班航班显示一张报价卡，点击预订会先显示所选航班的确认信息，确认后出具回执。报价和预订只保存在模拟 MCP 进程的内存中，重启进程后须重新查询才能再次办理。
 
 ## 启动
 
@@ -19,18 +19,20 @@ $project
 
 按仓库的[原生聊天启动步骤](../../docs/business-subagents/README.md#2-打开原生聊天)运行当前分支的服务和 Web App。在页面打开上面输出的项目目录，新建会话，选 `flight-desk`。服务进程的 PATH 需要包含 Bun。OpenCode 会通过 stdio 启动 `ticketdesk`。
 
+从 `flight.booking@v1` 升级时，在原项目目录更新 `extension` 和 `booking-mcp.ts`，并在 `opencode.json` 中将 `agents.flight-desk.subagents` 下的 `flight.booking` 改为 `v2`。保留原会话数据库。重新打开项目后仍可查看已保存的回执，重新查询即可取得新版报价卡。
+
 ## 走一遍预订
 
-1. 输入「帮我查上海到成都的航班，给我看报价」。在日期表单中填 `2027-03-12`。
-2. 报价卡显示 FB101（08:10–10:25，¥680）和 FB205（15:30–17:55，¥920）。点「更改出发日期」，提交新日期，检查路线和两行报价。
-3. 点击「预订 FB205」，在确认框中取消。报价卡仍可选。再次点击并确认，核对回执上的 FB205、日期、¥920 和以 `SIM-` 开头的预订号。
-4. 要验证失败重试，在独立项目的 `opencode.json` 中为 `mcp.servers.ticketdesk` 增加 `"environment": { "FLIGHT_FAIL_ONCE_DATE": "2027-03-13" }`。先成功查询其他日期，再用「更改出发日期」改到 13 日。该路线和日期的第一次查询失败，点「重试查询」应显示 13 日的报价。
+1. 输入「查杭州到成都的航班」。在该消息的「出发日期」表单中填 `2027-03-12`。提交后显示 FB101（08:10–10:25，¥680）、FB205（15:30–17:55，¥920）和 FB312（18:50–21:05，¥760）。
+2. 点「更改出发日期」，改到 `2027-03-14`。报价顺序变为 FB312、FB101、FB205。点「预订 FB101」，核对确认信息后取消。再点「预订 FB205」并确认。核对回执上的 FB205、日期、¥920 和以 `SIM-` 开头的预订号。刷新会话后回执号保持一致。
+3. 验证失败重试时，在独立项目的 `opencode.json` 中为 `mcp.servers.ticketdesk` 加上 `"environment": { "FLIGHT_FAIL_ONCE_DATE": "2027-03-13" }`。在新会话成功查询其他日期，再改到 13 日。该路线和日期的第一次查询失败，点「重试查询」应显示 13 日的报价。
+4. 同一查询用 `2027-03-10` 检查空态，用 `2027-03-11` 检查单卡。要核对调用，给同一 MCP 配置的 `environment` 加上 `FLIGHT_MCP_CALL_LOG`，值为独立项目中的 JSONL 文件绝对路径。每次收到工具调用写一条记录，含实参、状态和成功返回的样例数据。
 
 ## 业务包
 
-[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v1](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、卡片、改期和重试。[报价卡](./extension/uiWidgets/flightOffers/flightOffers.json)使用 A2UI `Button`。两行分别用 `action.event.name` 声明 `book-first` 和 `book-second`。服务端从已保存的输出读取 `offers.first.offerId` 或 `offers.second.offerId`，交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。该 Action 使用 `invocation: widget` 和原生确认框。
+[宿主配置](./opencode.json)挂接 [主 Agent](./extension/main.agent.yaml) 和 [flight.booking@v2](./extension/booking.subagent.yaml)，分别授权 Action 和 MCP 目标。[查询声明](./extension/search.action.yaml)负责表单、改期和重试，并把 `offers.records` 绑定到[报价卡](./extension/uiWidgets/flightOffer/flightOffer.json)。报价卡由[同一份 Express 模板](./express-authoring/sample/flight-offer.express)生成，按钮调用 `runAction(operation="book")`。宿主从该按钮所属的已保存记录读取报价编号和确认信息，再把报价编号交给[预订声明](./extension/book.action.yaml)中的 `flight_book`。
 
-[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。同一报价重复预订会得到相同预订号。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板的数据模型。模板声明 v1.0 Basic Catalog，用 `/reference` 等数据路径显示本次预订的结果。确认完成后，回执会替换原报价卡。
+[模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。预订 Action 按名称选中 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)，再用[已声明的属性](./extension/uiWidgets/flightReceipt/schema.json)填充模板。确认完成后，原消息中的回执显示接口返回的预订号。用户另发消息请模型比较时，模型使用本次查询提供的班次和时段。
 
 ## 只读回执预览
 
@@ -55,7 +57,7 @@ bun run e2e/utils/check-receipt-preview.ts http://127.0.0.1:4370/ path/to/openco
 
 ## 测试
 
-从仓库内的示例目录运行。测试读取生产 YAML 和 Widget 加载器，通过标准 MCP 客户端启动本地服务，检查两行按钮绑定、回执、重复预订、无效报价、日期和失败重试。
+从仓库内的示例目录运行。测试使用示例的 Action 声明、Express 编译器和 Widget 加载器，通过标准 MCP 客户端核对改序、非首项预订、回执和日期查询失败后的重试。
 
 ```sh
 cd examples/flight-booking

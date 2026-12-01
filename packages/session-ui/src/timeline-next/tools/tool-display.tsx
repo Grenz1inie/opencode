@@ -2,7 +2,7 @@ import { useI18n } from "@opencode/ui/context/i18n"
 import { createMemo, Match, Show, Switch, type Component } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { GenericTool } from "../../components/basic-tool"
-import { useData } from "../../context"
+import { ToolActionForm, useData } from "../../context"
 import { ActionResult } from "../../tools/action-result"
 import { isActionResult } from "../../tools/action-result-state"
 import { stoppedShell } from "../../tools/run-machine"
@@ -134,6 +134,7 @@ export function ToolDisplay(
             <Dynamic component={render()} {...props} />
           </Match>
         </Switch>
+        <ToolActionForm sessionID={props.sessionID} messageID={props.messageID} callID={props.callID} />
         <ToolResultImages images={props.images ?? []} onContentRendered={props.onContentRendered} />
       </div>
     </Show>

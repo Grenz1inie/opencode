@@ -59,7 +59,7 @@ export const Reference = Schema.Struct({
 
 const isAutomatic = Schema.is(Schema.Struct({ automatic: Schema.Literal(true) }))
 
-export function automaticallyDisplayed(metadata: Schema.JsonObject | undefined) {
+export function automaticallyDisplayed(metadata: Readonly<Record<string, unknown>> | undefined) {
   return isAutomatic(metadata?.actionResult)
 }
 
