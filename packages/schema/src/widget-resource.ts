@@ -1,6 +1,7 @@
 export * as WidgetResource from "./widget-resource.js"
 
 import { Schema } from "effect"
+import { ActionFollowup } from "./action-followup.js"
 import { optional } from "./schema.js"
 
 export const ComponentRenderer = Schema.Literals(["widget", "column", "row", "text", "icon", "separator", "button", "badge"])
@@ -63,7 +64,10 @@ const A2uiComponent = Schema.Union([
     id: Schema.NonEmptyString,
     component: Schema.Literal("Button"),
     child: Schema.NonEmptyString,
-    action: Schema.Struct({ event: Schema.Struct({ name: Schema.NonEmptyString }) }),
+    action: Schema.Union([
+      Schema.Struct({ event: Schema.Struct({ name: Schema.NonEmptyString }) }),
+      Schema.Struct({ functionCall: ActionFollowup.FunctionCall }),
+    ]),
   }),
   Schema.Struct({
     id: Schema.NonEmptyString,

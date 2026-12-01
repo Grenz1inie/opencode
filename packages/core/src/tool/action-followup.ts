@@ -4,6 +4,7 @@ import { ActionOutput } from "@opencode/action-ui"
 import type { ActionContext, FollowupCondition } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionFollowup } from "@opencode/schema/action-followup"
+import type { Rpc } from "@opencode/schema/rpc"
 import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Option, Result, Schema } from "effect"
@@ -43,6 +44,7 @@ type Attempt = {
   readonly previous: Schema.Json
   readonly operation: ActionFollowup.Operation
   readonly input: Schema.JsonObject
+  readonly confirmation?: readonly string[]
   readonly check: Effect.Effect<void, Tool.Error>
 }
 
@@ -59,6 +61,7 @@ function key(card: ActionFollowup.Card) {
 function semantics(operation: ActionFollowup.Operation) {
   if (operation.kind === "invoke") return JSON.stringify([
     "invoke", operation.action, Object.keys(operation.inputs).sort().map((name) => [name, operation.inputs[name]]),
+    ...(operation.record ? [Object.entries(operation.record.confirmation)] : []),
   ])
   return operation.kind === "edit" ? "edit:" + operation.field : "retry"
 }
@@ -68,13 +71,25 @@ function operationAllowed(saved: Saved, id: string, operation: ActionFollowup.Op
 }
 
 const readPresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
+const readFunction = Schema.decodeUnknownOption(ActionFollowup.FunctionCall)
 
-function selectedInput(saved: Saved, operation: Extract<ActionFollowup.Operation, { kind: "invoke" }>) {
-  const presentation = Option.getOrUndefined(readPresentation(saved.output))
-  if (!presentation || saved.diagnostic) return
-  const inputs: [string, Schema.Json][] = []
-  for (const [name, path] of Object.entries(operation.inputs)) {
-    let value: Schema.Json | undefined = presentation.outputs
+type Invoke = Extract<ActionFollowup.Operation, { kind: "invoke" }>
+type Selection = { input: Schema.JsonObject; confirmation?: readonly string[] }
+type Rejection = Rpc.ErrorName<typeof ActionFollowup.Definition.methods.run>
+
+function savedPresentation(saved: Saved) {
+  return saved.diagnostic ? undefined : Option.getOrUndefined(readPresentation(saved.output))
+}
+
+function collectionRecords(presentation: ActionOutput.Presentation | undefined) {
+  const view = presentation?.view
+  return view?.format === "a2ui" ? view.records : undefined
+}
+
+function mappedValues(source: Schema.JsonObject, paths: Readonly<Record<string, string>>) {
+  const values: [string, Schema.Json][] = []
+  for (const [name, path] of Object.entries(paths)) {
+    let value: Schema.Json | undefined = source
     for (const key of path.split(".")) {
       if (!key || !value || typeof value !== "object" || !Object.hasOwn(value, key)) return
       if (Array.isArray(value)) {
@@ -85,9 +100,41 @@ function selectedInput(saved: Saved, operation: Extract<ActionFollowup.Operation
       }
     }
     if (value === undefined) return
-    inputs.push([name, value])
+    values.push([name, value])
   }
-  return Object.fromEntries(inputs)
+  return Object.fromEntries(values)
+}
+
+function selectedRecord(attributes: Schema.JsonObject, inputs: Invoke["inputs"], fields: Invoke["inputs"]) {
+  const input = mappedValues(attributes, inputs)
+  const confirmation = mappedValues(attributes, fields)
+  if (!input || !confirmation) return
+  return {
+    input,
+    confirmation: Object.entries(confirmation).map(([label, value]) =>
+      `${label}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
+    ),
+  }
+}
+
+function selectedInput(saved: Saved, operation: Invoke, recordID: string | undefined): Selection | undefined {
+  const presentation = savedPresentation(saved)
+  if (!presentation) return
+  if (operation.record) {
+    const record = collectionRecords(presentation)?.find(({ id }) => id === recordID)
+    return record && selectedRecord(record.attributes, operation.inputs, operation.record.confirmation)
+  }
+  if (recordID !== undefined) return
+  const input = mappedValues(presentation.outputs, operation.inputs)
+  return input && { input }
+}
+
+function recordChoices(saved: Saved, operation: Invoke) {
+  const fields = operation.record?.confirmation
+  if (!fields) return
+  return (collectionRecords(savedPresentation(saved)) ?? []).flatMap(({ id, attributes }) =>
+    selectedRecord(attributes, operation.inputs, fields) ? [id] : [],
+  )
 }
 
 function visible(saved: Saved, operations: ActionFollowup.Result["operations"]): ActionFollowup.Result {
@@ -256,23 +303,28 @@ export const Plugin = {
       return failure.metadata?.actionFollowupReason === "condition" ? "ConditionFailed" : "Rejected"
     }
 
-    const dispatch = Effect.fn("ActionFollowup.dispatch")(function* (source: Source, card: ActionFollowup.Card, operation: ActionFollowup.Operation) {
+    const dispatch = Effect.fn("ActionFollowup.dispatch")(function* (
+      source: Source,
+      card: ActionFollowup.Card,
+      operation: ActionFollowup.Operation,
+      recordID?: string,
+    ) {
       const originalInput = yield* source.installed.encode(source.saved.input)
-      if (operation.kind !== "invoke") return { tool: source.tool, input: originalInput }
+      if (operation.kind !== "invoke") return { tool: source.tool, input: originalInput, confirmation: undefined }
       yield* source.installed.authorize(source.request, source.tool)
-      const input = selectedInput(source.saved, operation)
+      const selected = selectedInput(source.saved, operation, recordID)
       const unavailable = () => new Tool.Error({ message: "This saved selection has no available Widget Action." })
-      if (!input || source.currentAgent !== source.request.agent) return yield* unavailable()
+      if (!selected || source.currentAgent !== source.request.agent) return yield* unavailable()
       const tool = yield* tools.findAction(normalizedName({ name: operation.action }), source.request)
       const installed = tool && registrations.get(tool.execute)
       if (!tool || !installed || tool.name !== operation.action || tool.options?.actionInvocation !== "widget" ||
         installed.owner !== source.installed.owner) return yield* unavailable()
       const bindings = source.request.subagent?.bindings ?? {}
-      if (Object.keys(input).some((key) => !tool.options?.actionInputs?.includes(key) || Object.hasOwn(bindings, key)))
+      if (Object.keys(selected.input).some((key) => !tool.options?.actionInputs?.includes(key) || Object.hasOwn(bindings, key)))
         return yield* unavailable()
       yield* installed.authorize(source.request, tool)
       yield* assertAccess({ ...source, tool, installed }, card)
-      return { tool, input }
+      return { tool, ...selected }
     })
 
     const eligible = (check: Effect.Effect<boolean, Tool.Error>) =>
@@ -289,11 +341,16 @@ export const Plugin = {
       const allowed = assertAccess(source, card).pipe(Effect.andThen(available))
       if (!(yield* eligible(allowed))) return []
 
-      const operations = yield* Effect.filter(candidates, ([id, operation]) => eligible(assertCondition(source, id).pipe(
-        Effect.andThen(dispatch(source, card, operation)),
-        Effect.as(true),
-      )))
-      return operations.map(([id, { label }]) => ({ id, label }))
+      const operations = yield* Effect.forEach(candidates, ([id, operation]) => Effect.gen(function* () {
+        const recordIDs = operation.kind === "invoke" ? recordChoices(source.saved, operation) : undefined
+        if (recordIDs?.length === 0) return
+        const allowed = yield* eligible(assertCondition(source, id).pipe(
+          Effect.andThen(dispatch(source, card, operation, recordIDs?.[0])),
+          Effect.as(true),
+        ))
+        if (allowed) return { id, label: operation.label, ...(recordIDs && { recordIDs }) }
+      }))
+      return operations.filter((operation) => operation !== undefined)
     })
     const readResult = Effect.fn("ActionFollowup.readResult")(function* (card: ActionFollowup.Card, original: CardSource) {
       const saved = original.saved
@@ -317,6 +374,96 @@ export const Plugin = {
         Effect.catch((error) => Effect.logWarning("Failed to publish revised Action result", { error })),
       )
 
+    const failure = (type: Rejection, message: string) => ({ type, message })
+    const toRejection = (error: Tool.Error) => failure(rejection(error), error.message)
+    const run = ({ card, operation: id, revision }: ActionFollowup.Run, recordID?: string) => {
+      const address = key(card)
+
+      return Effect.acquireUseRelease(
+        Effect.sync(() => {
+          if (active.has(address)) return false
+          active.add(address)
+          return true
+        }),
+        (claimed) =>
+          Effect.gen(function* () {
+            if (!claimed) return yield* Effect.fail(failure("Conflict", "An operation on this Action result is already running."))
+
+            const original = yield* readCard(card)
+            if (original && original.saved.revision !== revision)
+              return yield* Effect.fail(failure("Conflict", "This Action result has a newer revision."))
+            const source = yield* resolve(original)
+            if (!source) return yield* Effect.fail(failure("Unavailable", "Action result is unavailable in this session."))
+
+            const operation = Object.hasOwn(source.installed.operations, id) ? source.installed.operations[id] : undefined
+
+            if (!operation || !operationAllowed(source.saved, id, operation) || (recordID !== undefined && operation.kind !== "invoke"))
+              return yield* Effect.fail(failure("InvalidOperation", "This operation is unavailable for the current Action result."))
+
+            yield* assertAccess(source, card).pipe(Effect.mapError(toRejection))
+            yield* assertCondition(source, id).pipe(Effect.mapError(toRejection))
+            const selected = yield* dispatch(source, card, operation, recordID).pipe(Effect.mapError(toRejection))
+
+            const context: Tool.Context = {
+              sessionID: source.request.sessionID,
+              agent: source.request.agent,
+              ...(source.request.subagent && { subagent: source.request.subagent }),
+              messageID: source.messageID,
+              id: Tool.CallID.make(crypto.randomUUID()),
+              progress: () => Effect.void,
+            }
+            const check = Effect.gen(function* () {
+              const current = yield* resolve(yield* readCard(card))
+              if (!current || current.tool.execute !== source.tool.execute || current.saved.revision !== revision ||
+                current.request.agent !== source.request.agent)
+                return yield* new Tool.Error({ message: "The Action result or its registration changed." })
+              yield* assertAccess(current, card)
+              yield* assertCondition(current, id)
+              if (operation.kind === "invoke" &&
+                (yield* dispatch(current, card, operation, recordID)).tool.execute !== selected.tool.execute)
+                return yield* new Tool.Error({ message: "The selected Widget Action registration changed." })
+            })
+            attempts.set(context, {
+              card, previous: source.previous, operation,
+              input: operation.kind === "invoke" ? selected.input : source.saved.input,
+              ...(selected.confirmation && { confirmation: selected.confirmation }),
+              check,
+            })
+
+            const execution = yield* tools.executeRegistered(selected.tool, selected.input, context).pipe(
+              Effect.as(Result.succeed(true)),
+              Effect.catch((error) => Effect.succeed(Result.fail(error))),
+              Effect.catchDefect((cause) => {
+                if (cause instanceof Form.CancelledError) return Effect.succeed(Result.succeed(false))
+                if (cause instanceof Permission.DeclinedError)
+                  return Effect.fail(failure("PermissionDenied", "Permission to run this Action was declined."))
+                return Effect.die(cause)
+              }),
+              Effect.onError(() => load(card).pipe(
+                Effect.flatMap((latest) => latest?.revision === context.id
+                  ? publish(card, visible(latest, []))
+                  : Effect.void),
+              )),
+            )
+
+            const latest = yield* readCard(card)
+
+            if (!latest || latest.saved.revision !== context.id) {
+              if (Result.isFailure(execution)) return yield* Effect.fail(toRejection(execution.failure))
+              if (!execution.success) return null
+              return yield* Effect.fail(failure("Rejected", "The Action result could not be saved."))
+            }
+
+            // Notify other clients of the saved revision before asking plugins for current operations.
+            yield* publish(card, visible(latest.saved, []))
+            return yield* readResult(card, latest)
+          }),
+        (claimed) => Effect.sync(() => {
+          if (claimed) active.delete(address)
+        }),
+      )
+    }
+
     const rpc = yield* ctx.rpc.register(ActionFollowup.Definition, {
       get: (card, call) =>
         Effect.gen(function* () {
@@ -326,91 +473,23 @@ export const Plugin = {
 
           return yield* readResult(card, source)
         }),
-      run: ({ card, operation: id, revision }, call) => {
-        const address = key(card)
+      run: (input, call) => run(input).pipe(
+        Effect.mapError((error) => call.error(error.type, error.message, null)),
+      ),
+      callAgentFunction: ({ card, revision, recordID, callAgentFunction }) => {
+        const functionCallId = callAgentFunction.functionCallId
+        const call = Option.getOrUndefined(readFunction(callAgentFunction.callFunction))
+        const respond = (response: ActionFollowup.FunctionResponse["agentFunctionResponse"]): ActionFollowup.FunctionResponse =>
+          ({ version: "1.0", agentFunctionResponse: response })
 
-        return Effect.acquireUseRelease(
-          Effect.sync(() => {
-            if (active.has(address)) return false
-            active.add(address)
-            return true
-          }),
-          (claimed) =>
-            Effect.gen(function* () {
-              if (!claimed) return yield* Effect.fail(call.error("Conflict", "An operation on this Action result is already running.", null))
+        if (!call) return Effect.succeed(respond({
+          functionCallId, error: { code: "InvalidOperation", message: "This Action function is unavailable." },
+        }))
 
-              const original = yield* readCard(card)
-              if (original && original.saved.revision !== revision)
-                return yield* Effect.fail(call.error("Conflict", "This Action result has a newer revision.", null))
-              const source = yield* resolve(original)
-              if (!source) return yield* Effect.fail(call.error("Unavailable", "Action result is unavailable in this session.", null))
-
-              const operation = Object.hasOwn(source.installed.operations, id) ? source.installed.operations[id] : undefined
-
-              if (!operation || !operationAllowed(source.saved, id, operation))
-                return yield* Effect.fail(call.error("InvalidOperation", "This operation is unavailable for the current Action result.", null))
-
-              const toRejection = (failure: Tool.Error) => call.error(rejection(failure), failure.message, null)
-              yield* assertAccess(source, card).pipe(Effect.mapError(toRejection))
-              yield* assertCondition(source, id).pipe(Effect.mapError(toRejection))
-              const selected = yield* dispatch(source, card, operation).pipe(Effect.mapError(toRejection))
-
-              const context: Tool.Context = {
-                sessionID: source.request.sessionID,
-                agent: source.request.agent,
-                ...(source.request.subagent && { subagent: source.request.subagent }),
-                messageID: source.messageID,
-                id: Tool.CallID.make(crypto.randomUUID()),
-                progress: () => Effect.void,
-              }
-              const check = Effect.gen(function* () {
-                const current = yield* resolve(yield* readCard(card))
-                if (!current || current.tool.execute !== source.tool.execute || current.saved.revision !== revision ||
-                  current.request.agent !== source.request.agent)
-                  return yield* new Tool.Error({ message: "The Action result or its registration changed." })
-                yield* assertAccess(current, card)
-                yield* assertCondition(current, id)
-                if (operation.kind === "invoke" && (yield* dispatch(current, card, operation)).tool.execute !== selected.tool.execute)
-                  return yield* new Tool.Error({ message: "The selected Widget Action registration changed." })
-              })
-              attempts.set(context, {
-                card, previous: source.previous, operation,
-                input: operation.kind === "invoke" ? selected.input : source.saved.input,
-                check,
-              })
-
-              const execution = yield* tools.executeRegistered(selected.tool, selected.input, context).pipe(
-                Effect.as(Result.succeed(true)),
-                Effect.catch((failure) => Effect.succeed(Result.fail(failure))),
-                Effect.catchDefect((cause) => {
-                  if (cause instanceof Form.CancelledError) return Effect.succeed(Result.succeed(false))
-                  if (cause instanceof Permission.DeclinedError)
-                    return Effect.fail(call.error("PermissionDenied", "Permission to run this Action was declined.", null))
-                  return Effect.die(cause)
-                }),
-                Effect.onError(() => load(card).pipe(
-                  Effect.flatMap((latest) => latest?.revision === context.id
-                    ? publish(card, visible(latest, []))
-                    : Effect.void),
-                )),
-              )
-
-              const latest = yield* readCard(card)
-
-              if (!latest || latest.saved.revision !== context.id) {
-                if (Result.isFailure(execution)) return yield* Effect.fail(toRejection(execution.failure))
-                if (!execution.success) return null
-                return yield* Effect.fail(call.error("Rejected", "The Action result could not be saved.", null))
-              }
-
-              // Notify other clients of the saved revision before asking plugins for current operations.
-              yield* publish(card, visible(latest.saved, []))
-              return yield* readResult(card, latest)
-            }),
-          (claimed) => Effect.sync(() => {
-            if (claimed) active.delete(address)
-          }),
-        )
+        return run({ card, revision, operation: call.args.operation }, recordID).pipe(Effect.match({
+          onSuccess: (value) => respond({ functionCallId, value }),
+          onFailure: (error) => respond({ functionCallId, error: { code: error.type, message: error.message } }),
+        }))
       },
     }).pipe(Effect.orDie)
   }),
