@@ -1076,6 +1076,17 @@ export function createData(config: CreateDataInput) {
         }
         return
       }
+      case "session.action.recorded": {
+        const { interaction, messageID, sessionID } = event.data
+        message.insert(sessionID, {
+          id: messageID,
+          type: interaction.kind === "form" || interaction.kind === "result" ? "system" : "user",
+          text: "",
+          metadata: { actionInteraction: interaction },
+          time: { created: event.created },
+        })
+        return
+      }
       case "session.instructions.updated":
         // Mirror the projector: the initial baseline and empty-rendering deltas carry no text
         // and produce no transcript message.

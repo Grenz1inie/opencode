@@ -164,6 +164,17 @@ export function update(adapter: Adapter, event: SessionEvent.DurableEvent) {
           }),
         )
       },
+      "session.action.recorded": (event) => {
+        const { interaction, messageID } = event.data
+        const type = interaction.kind === "form" || interaction.kind === "result" ? "system" : "user"
+        return adapter.appendMessage({
+          id: messageID,
+          type,
+          metadata: { actionInteraction: interaction },
+          text: "",
+          time: { created },
+        })
+      },
       "session.synthetic": (event) => {
         return adapter.appendMessage(
           SessionMessage.Synthetic.make({

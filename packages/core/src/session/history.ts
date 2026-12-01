@@ -395,7 +395,11 @@ export const firstUserMessage = Effect.fn("SessionHistory.firstUserMessage")(fun
       text: sql<unknown>`json_extract(${SessionMessageTable.data}, '$.text')`,
     })
     .from(SessionMessageTable)
-    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
+    .where(and(
+      eq(SessionMessageTable.session_id, sessionID),
+      eq(SessionMessageTable.type, "user"),
+      sql`(json_type(${SessionMessageTable.data}, '$.metadata.actionInteraction') is null or json_extract(${SessionMessageTable.data}, '$.text') != '')`,
+    ))
     .orderBy(asc(SessionMessageTable.seq))
     .get()
     .pipe(Effect.orDie)
@@ -410,7 +414,11 @@ export const latestUserMessageID = Effect.fn("SessionHistory.latestUserMessageID
   const row = yield* db
     .select({ id: SessionMessageTable.id })
     .from(SessionMessageTable)
-    .where(and(eq(SessionMessageTable.session_id, sessionID), eq(SessionMessageTable.type, "user")))
+    .where(and(
+      eq(SessionMessageTable.session_id, sessionID),
+      eq(SessionMessageTable.type, "user"),
+      sql`(json_type(${SessionMessageTable.data}, '$.metadata.actionInteraction') is null or json_extract(${SessionMessageTable.data}, '$.text') != '')`,
+    ))
     .orderBy(desc(SessionMessageTable.seq))
     .get()
     .pipe(Effect.orDie)

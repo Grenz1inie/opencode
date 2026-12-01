@@ -2,6 +2,7 @@ export * as SessionEvent from "./session-event.js"
 
 import { Schema } from "effect"
 import { optional } from "./schema.js"
+import { ActionInteraction } from "./action-interaction.js"
 import { Event } from "./event.js"
 import { FinishReason } from "./llm.js"
 import { Content } from "./tool.js"
@@ -280,6 +281,13 @@ export const InstructionsUpdated = Event.durable({
   },
 })
 export type InstructionsUpdated = typeof InstructionsUpdated.Type
+
+export const ActionRecorded = Event.durable({
+  type: "session.action.recorded",
+  ...options,
+  schema: { ...Base, messageID: SessionMessage.ID, interaction: ActionInteraction.Info },
+})
+export type ActionRecorded = typeof ActionRecorded.Type
 
 export const Synthetic = Event.durable({
   type: "session.synthetic",
@@ -685,6 +693,7 @@ export const Definitions = Event.inventory(
   Execution.Failed,
   Execution.Interrupted,
   InstructionsUpdated,
+  ActionRecorded,
   Synthetic,
   Skill.Activated,
   Shell.Started,
