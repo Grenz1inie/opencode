@@ -39,6 +39,7 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     const calls: Schema.JsonObject[] = []
     const name = "find_schedule"
     const agent = Agent.defaultID
+    const bindings = { network: "regional-rail" }
     const subagent = { name: "schedule.clerk", version: "v1" }
     yield* plugins.activate([{
       id: "public-schedule",
@@ -47,12 +48,16 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
         actions: [{
           name, scope: "subagent", target: "schedule", description: "Look up the original route.",
           inputs: {
+            network: { type: "lightning__textType", is_required: true },
             origin: { type: "lightning__textType", is_required: true, is_user_input: true },
             destination: { type: "lightning__textType", is_required: true, is_user_input: true },
             date: { type: "lightning__dateType", is_required: true, is_user_input: true },
           },
           outputs: { receipt: { type: "text", is_displayable: true } },
-          followups: { change: { kind: "edit", field: "date", label: "Change date" } },
+          followups: { change: {
+            kind: "edit", field: "date", label: "Change date",
+            available: (input) => Effect.succeed(input.network === bindings.network),
+          } },
         }],
         types: { text: Schema.String },
         targets: { schedule: (input) => Effect.suspend(() => {
@@ -91,7 +96,9 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     const unlisten = yield* bus.listen((evt) => evt.type === Form.Event.Created.type
       ? Deferred.succeed(pending, Schema.decodeUnknownSync(Form.Event.Created.data)(evt.data).form).pipe(Effect.asVoid)
       : Effect.void)
-    const snapshot = yield* tools.snapshot(undefined, { actions: new Set([name]), context: { sessionID, agent, subagent } })
+    const snapshot = yield* tools.snapshot(undefined, {
+      actions: new Set([name]), context: { sessionID, agent, subagent: { ...subagent, bindings } },
+    })
     const lookup = yield* snapshot.execute({
       sessionID, messageID, agent, call: { type: "tool-call", id: callID, name, input: original },
     }).pipe(Effect.forkChild)
@@ -109,12 +116,13 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     const reopened = yield* client.open({ sessionID, formID: source.id, fork: false })
     expect(reopened.form.known).toEqual(original)
     expect(reopened.form.fields.map((field) => field.key)).toEqual(["date"])
-    expect(calls).toEqual([{ ...original, date: "2027-03-12" }])
+    const route = { ...original, ...bindings }
+    expect(calls).toEqual([{ ...route, date: "2027-03-12" }])
     const attempt = { sessionID, formID: reopened.formID, submissionID: "second-date", answer: { date: "2027-03-13" } }
     expect(yield* client.submit({ ...attempt, answer: { ...attempt.answer, origin: "辽宁" } }).pipe(Effect.flip))
       .toMatchObject({ type: "InvalidAnswer" })
     yield* Effect.all([client.submit(attempt), client.submit(attempt)], { concurrency: 2 })
-    expect(calls).toEqual([{ ...original, date: "2027-03-12" }, { ...original, date: "2027-03-13" }])
+    expect(calls).toEqual([{ ...route, date: "2027-03-12" }, { ...route, date: "2027-03-13" }])
 
     const child = yield* client.open({ sessionID, formID: source.id, fork: true })
     expect(child.sessionID).not.toBe(sessionID)
@@ -127,7 +135,7 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     const parentBefore = yield* sessions.messages({ sessionID })
     expect(yield* client.submit({ ...attempt, sessionID: child.sessionID }).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
     yield* client.submit({ sessionID: child.sessionID, formID: child.formID, submissionID: "child-date", answer: { date: "2027-03-14" } })
-    expect(calls).toEqual(["2027-03-12", "2027-03-13", "2027-03-14"].map((date) => ({ ...original, date })))
+    expect(calls).toEqual(["2027-03-12", "2027-03-13", "2027-03-14"].map((date) => ({ ...route, date })))
     expect(yield* sessions.messages({ sessionID })).toEqual(parentBefore)
     const rows = yield* sessions.messages({ sessionID: child.sessionID, type: "system", order: "asc" })
     const resultRow = rows.findLast((row) => Schema.is(ActionInteraction.Info)(row.metadata?.actionInteraction)
@@ -155,7 +163,7 @@ it.live("reopens and forks the unanswered query, pins its route, and delivers ea
     const rejected = { ...attempt, submissionID: "rejected-date", answer: { date: "2027-03-15" } }
     const failures = yield* Effect.all([client.submit(rejected).pipe(Effect.flip), client.submit(rejected).pipe(Effect.flip)],
       { concurrency: 2 })
-    expect(failures.map((failure) => failure.type)).toEqual(["Rejected", "Rejected"])
+    expect(failures).toMatchObject([{ type: "Rejected" }, { type: "Rejected" }])
     expect(calls.filter((call) => call.date === "2027-03-15")).toHaveLength(1)
   }),
 )

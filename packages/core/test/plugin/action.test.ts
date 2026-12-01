@@ -320,7 +320,7 @@ for (const scenario of ["bound route", "missing binding snapshot", "moved sessio
       expect(bound).toEqual({ route: "private-original-route" })
       yield* ActionFormSource.capture(storage, legacy)
       const failure = yield* client.submit({ ...source, submissionID: "legacy", answer: { date: "2027-03-13" } }).pipe(Effect.flip)
-      expect(["Rejected", "Unavailable"]).toContain(failure.type)
+      expect(failure).toMatchObject({ type: expect.stringMatching(/^(Rejected|Unavailable)$/) })
       expect(received).toHaveLength(1)
       return
     }
