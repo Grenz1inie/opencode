@@ -14,7 +14,7 @@ import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionFormSource } from "./action-form-source.js"
 import { ActionInput } from "./action-input.js"
 import { ActionInteractionHistory } from "./action-interaction.js"
-import { normalizedName } from "./runtime.js"
+import { boundInputs, normalizedName } from "./runtime.js"
 
 const unavailable = "This form is unavailable in this session."
 const failureState = Schema.decodeUnknownOption(Schema.Struct({
@@ -65,11 +65,12 @@ export const Plugin = {
       const registration = tool && ActionFollowupRuntime.registrationFor(tool)
       if (!tool || !registration || registration.source !== source.registration || tool.options?.actionInvocation) return
       yield* registration.authorize(request, tool)
+      const targetInput = { ...values, ...Object.fromEntries(boundInputs(tool, request)), ...source.bound }
       for (const field of new Set(source.form.fields.map((field) => field.key.split(".")[0]))) {
         const edits = Object.entries(registration.operations).filter(([, operation]) => operation.kind === "edit" && operation.field === field)
         const allowed = yield* Effect.findFirst(edits, ([id]) => {
           const condition = registration.conditions.get(id)
-          return condition ? condition(values, request) : Effect.succeed(true)
+          return condition ? condition(targetInput, request) : Effect.succeed(true)
         })
         if (Option.isNone(allowed)) return
       }
@@ -116,8 +117,7 @@ export const Plugin = {
           if (invalid) return yield* Effect.fail(call.error("InvalidAnswer", invalid, null))
           const values = source.form.fields.reduce((draft, field) =>
             ActionInput.write(draft, field.key.split("."), input.answer[field.key]), source.draft)
-          const targetInput = source.bound ? { ...values, ...source.bound } : values
-          const selected = yield* resolve(state, targetInput).pipe(Effect.mapError(() => call.error("Unavailable", unavailable, null)))
+          const selected = yield* resolve(state, values).pipe(Effect.mapError(() => call.error("Unavailable", unavailable, null)))
           if (!selected) return yield* Effect.fail(call.error("Unavailable", unavailable, null))
           const context: Tool.Context = {
             sessionID: source.sessionID, messageID: SessionMessage.ID.create(), id: Tool.CallID.make(crypto.randomUUID()),
@@ -127,7 +127,7 @@ export const Plugin = {
           ActionInteractionHistory.link(context, origin, {
             bound: source.bound,
             check: Effect.gen(function* () {
-              const current = yield* resolve(yield* read(input), targetInput)
+              const current = yield* resolve(yield* read(input), values)
               if (!current || current.tool.execute !== selected.tool.execute || current.agent !== selected.agent)
                 return yield* new Tool.Error({ message: unavailable })
             }),

@@ -37,7 +37,7 @@ export const definition = (tool: Tool.Info<any, any>, codemode = false): ToolDef
   }
 }
 
-function boundInputs(tool: Pick<Tool.Info, "options">, context?: Tool.RequestContext) {
+export function boundInputs(tool: Pick<Tool.Info, "options">, context?: Tool.RequestContext) {
   const bindings = context?.subagent?.bindings
   const names = tool.options?.actionInputs
   if (!bindings || !names) return []
