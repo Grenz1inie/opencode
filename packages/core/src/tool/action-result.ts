@@ -2,11 +2,13 @@ export * as ActionResult from "./action-result.js"
 
 import { ActionOutput, Widget } from "@opencode/action-ui"
 import type { Context } from "@opencode/plugin/effect/plugin"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Tool } from "@opencode/schema/tool"
 import { Hash } from "@opencode/util/hash"
 import { Effect, Option, Schema } from "effect"
 import { z } from "zod"
+import { KV } from "../kv.js"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 
@@ -16,6 +18,39 @@ const decodeLegacyID = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.T
 const decodeReference = Schema.decodeUnknownOption(ActionOutput.Reference)
 const decodePresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
 const decodeDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
+const ReplayReference = Schema.Struct({
+  messageID: SessionMessage.ID, callID: Tool.CallID, reference: ActionOutput.Reference,
+  diagnostic: Schema.optionalKey(ActionOutput.Diagnostic),
+})
+const decodeReplay = Schema.decodeUnknownOption(ReplayReference)
+const encodeReplay = Schema.encodeSync(Schema.toCodecJson(ReplayReference))
+const decodeInteraction = Schema.decodeUnknownOption(ActionInteraction.Info)
+const replayKey = (sessionID: string, id: string) => "opencode.action-result:" + JSON.stringify([sessionID, id])
+
+// A direct resubmission creates a system result and has no assistant tool part.
+export function saveReplay(storage: KV.Interface, context: Tool.Context, metadata: Readonly<Record<string, unknown>>) {
+  const reference = Option.getOrUndefined(decodeReference(metadata.actionResult))
+  if (!reference) return Effect.void
+  const diagnostic = Option.getOrUndefined(decodeDiagnostic(metadata.actionDiagnostic))
+  return storage.set(replayKey(context.sessionID, reference.id), encodeReplay({
+    messageID: context.messageID, callID: context.id, reference, ...(diagnostic && { diagnostic }),
+  }))
+}
+
+function resultMetadata(message: SessionMessage.Info | undefined, callID: string, replay?: typeof ReplayReference.Type) {
+  if (message?.type === "assistant") {
+    const part = message.content.find((part) => part.type === "tool" && part.id === callID)
+    if (part?.type === "tool" && part.state.status === "completed") return part.state.metadata
+  }
+  if (message?.type !== "system" || !replay) return
+  const recorded = Option.getOrUndefined(decodeInteraction(message.metadata?.actionInteraction))
+  if (recorded?.kind !== "result" || recorded.status !== "completed" || recorded.card?.messageID !== message.id ||
+    recorded.card.callID !== callID) return
+  return {
+    actionOutput: recorded.output, actionResult: replay.reference,
+    actionDiagnostic: replay.diagnostic, actionFollowup: true,
+  }
+}
 
 export const referenceID = ({
   sessionID,
@@ -37,6 +72,7 @@ export const Plugin = {
   effect: Effect.fn("ActionResult.Plugin")(function* (ctx: Context) {
     const sessions = yield* Session.Service
     const permission = yield* Permission.Service
+    const storage = yield* KV.Service
 
     yield* ctx.tool.transform((editor) => editor.add({
       name,
@@ -61,16 +97,17 @@ export const Plugin = {
           session.location.workspaceID !== ctx.location.workspaceID
         ) return yield* unavailable()
 
-        const source = short ? yield* sessions.actionResultSource(session.id, resultId) : legacy
+        const indexed = short ? yield* sessions.actionResultSource(session.id, resultId) : legacy
+        const replay = !indexed && short
+          ? Option.getOrUndefined(decodeReplay(yield* storage.get(replayKey(session.id, resultId))))
+          : undefined
+        const source = indexed ?? (replay && [replay.messageID, replay.callID] as const)
         if (!source) return yield* unavailable()
         const [messageID, callID] = source
         const message = yield* sessions.message({ sessionID: context.sessionID, messageID, before: session.revert?.messageID })
-        if (message?.type !== "assistant") return yield* unavailable()
-        const part = message.content.find((part) => part.type === "tool" && part.id === callID)
-        if (part?.type !== "tool" || part.state.status !== "completed") return yield* unavailable()
-        if (short && referenceID({ sessionID: session.id, messageID, id: part.id }) !== resultId)
+        if (short && referenceID({ sessionID: session.id, messageID, id: callID }) !== resultId)
           return yield* unavailable()
-        const metadata = part.state.metadata
+        const metadata = resultMetadata(message, callID, replay)
         const reference = Option.getOrUndefined(decodeReference(metadata?.actionResult))
         const result = Option.getOrUndefined(decodePresentation(metadata?.actionOutput))
         if (!reference || reference.id !== resultId || !result) return yield* unavailable()

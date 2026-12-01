@@ -427,11 +427,15 @@ const compile = Effect.fnUntraced(function* (
         return yield* ActionInteractionHistory.append(host.bus, {
           ...origin, kind: "result", status, card: followup?.card ?? card,
           ...(output && { output: Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))(output) }),
-        }, messageID, () => (followup || replay) && model && Object.keys(model).length > 0
-          ? commit.pipe(Effect.andThen(ActionModelHistory.save(host.storage, context.sessionID, messageID, undefined, [
-              { type: "text", text: JSON.stringify(model) },
-            ])))
-          : commit)
+        }, messageID, () => Effect.gen(function* () {
+          yield* commit
+          if (!result || (!followup && !replay)) return
+          if (replay) yield* ActionResult.saveReplay(host.storage, context, result.metadata)
+          if ((model && Object.keys(model).length) || (replay && "actionResult" in result.metadata))
+            yield* ActionModelHistory.save(host.storage, context.sessionID, messageID, undefined, [
+              { type: "text", text: replay ? result.content : JSON.stringify(model) },
+            ])
+        }))
       })
       if (registration) return yield* ActionFollowupRuntime.track(host.storage, registration, context, targetInput, perform, record)
       return yield* perform.pipe(
