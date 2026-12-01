@@ -134,7 +134,7 @@ test("search returns the same three flights in a different order for the reorder
   })
 })
 
-test("offers keep their fare and identifier on the user side and share the same schedule with the model", async () => {
+test("a model comparing flights receives fares and times without booking identifiers", async () => {
   const result = await client.callTool({ name: "search", arguments: { ...input, date: "2027-03-14" } })
   const output = Schema.decodeUnknownSync(Schema.JsonObject)(result.structuredContent)
   for (const [name, policy] of Object.entries(search.outputs)) {
@@ -152,7 +152,11 @@ test("offers keep their fare and identifier on the user side and share the same 
     expect(record).toMatchObject({ offerId: expect.any(String), fare: expect.any(Number) })
   }
 
-  expect(projections.model).toEqual({ schedule: records.map(({ flight, times }) => ({ flight, times })) })
+  expect(projections.model).toEqual({ schedule: [
+    { flight: "FB312", times: "18:50–21:05", fare: 760 },
+    { flight: "FB101", times: "08:10–10:25", fare: 680 },
+    { flight: "FB205", times: "15:30–17:55", fare: 920 },
+  ] })
 })
 
 test("the installed search uses the authored Express Widget with a declared booking function", async () => {

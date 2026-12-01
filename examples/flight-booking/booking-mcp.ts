@@ -25,7 +25,7 @@ const tools: Tool[] = [
     inputSchema: object({ origin: text, destination: text, date }),
     outputSchema: object({
       offers: object({ ...trip, records: { type: "array", items: offer } }),
-      schedule: { type: "array", items: object({ flight: text, times: text }) },
+      schedule: { type: "array", items: object(leg) },
     }),
   },
   {
@@ -87,7 +87,7 @@ function call(name: string, args: Record<string, unknown>) {
     return {
       structuredContent: {
         offers: { route, date, records },
-        schedule: records.map(({ flight, times }) => ({ flight, times })),
+        schedule: records.map(({ flight, times, fare }) => ({ flight, times, fare })),
       },
       content: [],
     }

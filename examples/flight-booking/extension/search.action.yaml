@@ -15,7 +15,7 @@ outputs:
     is_displayable: true
     filter_from_agent: true
   schedule:
-    type: [{ flight: text, times: text }]
+    type: [{ flight: text, times: text, fare: integer }]
     is_displayable: false
 renderer:
   output: offers
