@@ -50,6 +50,15 @@ export interface Renderer {
   readonly output?: string
   /** Maps Widget attributes to dotted paths in the user-visible named outputs. */
   readonly bindings?: Readonly<Record<string, string>>
+  /** Automatically displays one A2UI Widget per record, in the order returned by the Action. */
+  readonly collection?: {
+    /** Dotted path to the list in the user-visible named outputs. */
+    readonly path: string
+    /** Dotted path to a unique, stable string ID within each record. */
+    readonly key: string
+    /** Maps Widget attributes to dotted paths within each record. */
+    readonly bindings: Readonly<Record<string, string>>
+  }
 }
 
 export interface Definition {

@@ -1236,6 +1236,61 @@ it.live("saves an A2UI Widget with only its bound user-visible Action data", () 
   }),
 )
 
+it.live("saves ordered A2UI records and result identity from a registered collection renderer", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const widget = {
+      label: "Sample record",
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
+    } as const
+    const collection = {
+      path: "receipt.rows",
+      key: "code",
+      bindings: { caption: "description" },
+    }
+    yield* plugins.activate([
+      extension("collection-sample", {
+        actions: [{ ...definition, renderer: "sample/collection" }],
+        types: {
+          ...types,
+          receipt: Schema.Struct({ rows: Schema.Array(Schema.Struct({ code: Schema.String, description: Schema.String })) }),
+        },
+        targets: {
+          [definition.target]: ({ sampleID }) => Effect.succeed({
+            receipt: { rows: sampleID === "empty" ? [] : [
+              { code: "r3", description: "USER-THREE" },
+              { code: "r1", description: "USER-ONE" },
+              { code: "r2", description: "USER-TWO" },
+            ] },
+            note: "USER-NOTE",
+          }),
+        },
+        widgets: { [definition.widget]: widget },
+        renderers: {
+          "sample/collection": { type: "receipt", output: "receipt", widget: definition.widget, collection },
+        },
+      }),
+    ])
+    const snapshot = yield* tools.snapshot()
+    const result = yield* execute(snapshot, { sampleID: "many" })
+    expect(result.metadata?.actionResult).toMatchObject({ id: expect.stringMatching(/^result_/), automatic: true })
+    expect(result.metadata?.actionOutput.view).toMatchObject({
+      id: definition.widget,
+      records: [
+        { id: "r3", attributes: { caption: "USER-THREE" } },
+        { id: "r1", attributes: { caption: "USER-ONE" } },
+        { id: "r2", attributes: { caption: "USER-TWO" } },
+      ],
+    })
+    const empty = yield* execute(snapshot, { sampleID: "empty" })
+    expect(empty.metadata?.actionOutput.view).toMatchObject({ id: definition.widget, records: [] })
+  }),
+)
+
 it.live("renders a local Widget with a component registered by another plugin", () =>
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
