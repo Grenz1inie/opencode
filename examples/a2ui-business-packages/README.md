@@ -15,7 +15,7 @@ git -C (Join-Path $sample seven) status --porcelain=v1 --untracked-files=all
 $sample
 ```
 
-文件清单和基线 SHA-256 在 `$sample/manifest.json`。两个项目分别为 1 改 3 增、1 改 6 增，删除都是 0。
+文件清单和基线 SHA-256 在 `$sample/manifest.json`。复用现有卡共 4 个文件（1 改 3 增），发布自定义卡共 7 个文件（1 改 6 增）。两例均无删除，共用的 `opencode.json` 在每个项目各计一次。
 
 | 路径 | 四文件 | 七文件 | 内容 |
 | --- | --- | --- | --- |
@@ -45,6 +45,8 @@ bun examples/a2ui-business-packages/fixture-api.ts
 | --- | --- | --- | --- | --- | --- | --- |
 | 四文件 | `confirmation` | `booking.confirmation` | `reference` | `/reference` | `PARTNER-OTA-17` |
 | 七文件 | `confirmation` | `booking.confirmation` | `receiptCode` | `/receiptCode` | `PARTNER-OTA-23` |
+
+提交日期后，合作方接口应收到 1 次查询，刷新回执后仍为 1 次。四文件例使用提供方发布的卡，实际查询由当前项目发给合作方，提供方业务调用为 0 次。
 
 ## 文件清单回归
 

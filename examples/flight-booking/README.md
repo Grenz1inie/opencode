@@ -64,6 +64,10 @@ followups:
 
 [模拟 MCP](./booking-mcp.ts)按报价编号查回航线、日期、班次和票价。预订 Action 声明了 [A2UI 回执卡](./extension/uiWidgets/flightReceipt/flightReceipt.json)和[属性绑定](./extension/uiWidgets/flightReceipt/schema.json)。确认后，聊天里追加一张回执，显示接口返回的预订号。原报价和两次选班记录仍可回看。
 
+报价卡的 [schema.json](./extension/uiWidgets/flightOffer/schema.json) 在 `properties.attributes` 声明公开属性。旧 HXL 模板在 `contentBody.widgetBody` 中用 `{!$attrs.route}` 读属性。A2UI 模板用 `format: a2ui`、`version: "1.0"` 和 Basic Catalog 的 `catalogId` 声明格式，在 `body` 中用数据路径取值。例如，查询声明以 `offerId` 为键，将 `offers.records` 每行的整数 `fare` 绑定到该卡的 `/fare`。FB205 的接口票价为 920，模板中的 `票价 ¥${/fare}` 显示为「票价 ¥920」，改序后仍跟随 FB205。
+
+普通查询成功后，宿主按声明自动展示各行报价。需要主动展示某个已保存结果时，模型也可向 `show_action_result` 传入该结果的 `resultId`。打开确认框和取消均不调用预订接口，确认调用一次；刷新或重开会话可核对同一回执号。
+
 ## 只读回执预览
 
 在示例目录安装依赖并启动预览。页面用 A2UI SDK 加载原回执模板和脱敏样例数据。[回执模板](./extension/uiWidgets/flightReceipt/flightReceipt.json) · [脱敏数据](./receipt-preview/receipt.json)
@@ -74,7 +78,7 @@ bun install --frozen-lockfile --ignore-scripts
 bun run receipt-preview/serve.ts
 ```
 
-在浏览器打开本地预览地址。[A2UI 回执预览](http://127.0.0.1:4370/)
+在浏览器打开本地预览地址。[A2UI 回执预览](http://127.0.0.1:4370/) · [第三方许可](http://127.0.0.1:4370/third-party-a2ui-licenses.txt)
 
 预览保持运行时，在 `packages/app` 运行原生聊天的回执回归。把 `e2e/test-results` 中生成的 `opencode-receipt.json` 路径传给第二条命令。
 
@@ -92,5 +96,5 @@ bun run e2e/utils/check-receipt-preview.ts http://127.0.0.1:4370/ path/to/openco
 ```sh
 cd examples/flight-booking
 bun install --frozen-lockfile --ignore-scripts
-bun test example.test.ts
+bun test example.test.ts notices.test.ts
 ```
