@@ -1869,6 +1869,7 @@ describe("SessionRunnerLLM", () => {
       TestLLM.toolCall("call-hidden", "show_action_result", { resultId: ids[1]! }),
       TestLLM.toolCall("call-invalid-view", "show_action_result", { resultId: ids[2]! }),
       TestLLM.toolCall("call-invalid-attributes", "show_action_result", { resultId: ids[3]! }),
+      TestLLM.toolCall("call-widget-override", "show_action_result", { resultId: copied, widget: "another-widget" }),
       TestLLM.toolCall("call-show", "show_action_result", { resultId: copied }),
       TestLLM.toolCall("call-show-legacy", "show_action_result", { resultId: ids[5]! }),
       TestLLM.text("The selected records are shown.", "shown"),
@@ -1889,6 +1890,10 @@ describe("SessionRunnerLLM", () => {
     expect(toolsById.get("call-invalid-attributes")?.state).toMatchObject({
       status: "error",
       error: { message: expect.stringContaining("widgets.library/loan-receipt.attributes.text") },
+    })
+    expect(toolsById.get("call-widget-override")?.state).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("widget") },
     })
     const state = toolsById.get("call-show")?.state
     expect(state).toMatchObject({
