@@ -11,9 +11,19 @@ inputCard:
   bindings: { reference: reference }
   event: submitDate
 outputs:
-  listing:
-    type: { records: [{ objectId: text, title: text, detail: text, fee: integer }] }
+  loan:
+    type: { reference: text, date: date, names: text, fees: text }
     is_displayable: true
     filter_from_agent: true
-  comparison:
-    type: [{ title: text, fee: integer }]
+  status: { type: text }
+presentations:
+  fees:
+    description: 查看本次借展查询的费用摘要
+    output: loan
+    widget: loanFees
+    bindings: { reference: loan.reference, date: loan.date, value: loan.fees }
+  items:
+    description: 查看本次借展查询的可借清单
+    output: loan
+    widget: loanItems
+    bindings: { reference: loan.reference, date: loan.date, value: loan.names }

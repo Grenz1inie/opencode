@@ -1,0 +1,15 @@
+{
+  "title": "费用摘要",
+  "type": "object",
+  "properties": {
+    "attributes": {
+      "lightning:type": "lightning__objectType",
+      "required": ["reference", "date", "value"],
+      "properties": {
+        "reference": { "lightning:type": "lightning__textType" },
+        "date": { "lightning:type": "lightning__dateType" },
+        "value": { "lightning:type": "lightning__textType" }
+      }
+    }
+  }
+}

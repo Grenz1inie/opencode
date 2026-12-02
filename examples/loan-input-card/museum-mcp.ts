@@ -27,7 +27,11 @@ server.setRequestHandler("tools/call", async ({ params }) => {
   }
   if (!ok) return { isError: true, content: [{ type: "text", text: "未知借展申请或日期" }] }
   return { content: [], structuredContent: {
-    loan: { names: "鎏金铜镜 / 青瓷执壶 / 竹刻笔筒", fees: "1700 元" }, status: "查询成功",
+    loan: {
+      reference: args.reference, date: args.date,
+      names: "鎏金铜镜 / 青瓷执壶 / 竹刻笔筒", fees: "1700 元",
+    },
+    status: "查询成功",
   } }
 })
 await server.connect(new StdioServerTransport())
