@@ -1,6 +1,6 @@
 export * as ActionYaml from "./action-yaml.js"
 
-import { McpTarget, type Catalog, type Renderer, type StandardInputType, type Target } from "@opencode/plugin/action"
+import { InputCard, McpTarget, type Catalog, type Renderer, type StandardInputType, type Target } from "@opencode/plugin/action"
 import type { createPluginSources } from "@opencode/plugin/source"
 import { ConfigAgent } from "@opencode/schema/config/agent"
 import { ActionFollowup } from "@opencode/schema/action-followup"
@@ -86,6 +86,7 @@ const Declaration = Schema.Struct({
   available: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })),
   renderer: Schema.optionalKey(RendererDeclaration),
+  inputCard: Schema.optionalKey(InputCard),
   inputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({

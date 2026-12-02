@@ -168,6 +168,7 @@ export const make = Effect.fn("PluginHost.make")(function* (
           bus,
           location,
           message: sessions.message,
+          messages: sessions.messages,
           assertNotDenied: permission.assertNotDenied,
           readSession: context.session.get,
           forms,

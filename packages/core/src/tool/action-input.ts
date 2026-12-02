@@ -47,12 +47,21 @@ type Entry = {
   readonly collection?: Collector
 }
 export type Ask = (input: Form.CreateInput, known?: Schema.JsonObject) => ReturnType<Form.Interface["ask"]>
+type Prepared = {
+  readonly kind: "ready" | "card"
+  readonly values: Schema.JsonObject
+}
 type Compiled = {
   readonly schema:
     | Schema.Codec<Schema.JsonObject, Schema.JsonObject>
     | StandardSchemaV1<Schema.JsonObject, Schema.JsonObject>
   readonly collects: boolean
-  readonly prepare: (input: Schema.JsonObject, context: Tool.Context, ask?: Ask) => Effect.Effect<Schema.JsonObject, Tool.Error>
+  readonly prepare: (
+    input: Schema.JsonObject,
+    context: Tool.Context,
+    ask?: Ask,
+    cardFields?: ReadonlySet<string>,
+  ) => Effect.Effect<Prepared, Tool.Error>
   readonly validate: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly encode: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
@@ -311,7 +320,10 @@ export function compile(
       validate,
       encode,
       prepare: (input: Schema.JsonObject) =>
-        Effect.succeed(bind ? Object.fromEntries(Object.entries(input).filter(([name]) => publicKeys.has(name))) : input),
+        Effect.succeed({
+          kind: "ready",
+          values: bind ? Object.fromEntries(Object.entries(input).filter(([name]) => publicKeys.has(name))) : input,
+        }),
       ...(bind && { bind }),
     })
   }
@@ -322,7 +334,12 @@ export function compile(
   const json = inputJsonSchema(advertised)
   for (const { path } of controls) makeOmittable(json, path)
   const schema = { "~standard": { ...draftSchema, jsonSchema: { input: () => json, output: () => json } } }
-  const prepare = Effect.fnUntraced(function* (draft: Schema.JsonObject, context: Tool.Context, ask: Ask = forms.ask) {
+  const prepare = Effect.fnUntraced(function* (
+    draft: Schema.JsonObject,
+    context: Tool.Context,
+    ask: Ask = forms.ask,
+    cardFields?: ReadonlySet<string>,
+  ) {
     const known: Array<[string, Schema.Json]> = []
     const pending: Array<{ name: string; codec: InputCodec; collection: Collector; draft?: Schema.JsonObject }> = []
     for (const { name, codec, required, collection } of entries) {
@@ -343,14 +360,17 @@ export function compile(
       pending.push({ name, codec, collection, ...(partial && { draft: partial }) })
     }
     const knownValues = Object.fromEntries(known)
-    if (!pending.length) return knownValues
+    if (!pending.length) return { kind: "ready", values: knownValues } as const
+    if (cardFields && pending.every(({ name }) => cardFields.has(name))) {
+      return { kind: "card", values: knownValues } as const
+    }
 
     const drafts: Schema.JsonObject = Object.fromEntries(
       pending.flatMap(({ name, draft }) => (draft ? [[name, draft]] : [])),
     )
     const edits = pending.flatMap(({ collection }) => collection.controls)
     const [first, ...rest] = edits.map(({ path, field }) => prefill(field, read(drafts, path)))
-    if (!first) return knownValues
+    if (!first) return { kind: "ready", values: knownValues } as const
 
     const editors = pending.flatMap(({ collection }) => (collection.editor ? [collection.editor] : []))
     const decodeEdits = Schema.decodeUnknownEffect(
@@ -389,7 +409,7 @@ export function compile(
         ),
     }, visible).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
     if (state.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
-    return yield* Deferred.await(accepted)
+    return { kind: "ready", values: yield* Deferred.await(accepted) } as const
   })
   return Result.succeed({ schema, collects: true, prepare, validate, encode, ...(bind && { bind }) })
 }

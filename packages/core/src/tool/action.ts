@@ -1,13 +1,14 @@
 export * as ActionTool from "./action.js"
 
 import { ActionOutput, Widget } from "@opencode/action-ui"
-import { McpTarget, type Catalog, type Definition, type Renderer } from "@opencode/plugin/action"
+import { InputCard, McpTarget, type Catalog, type Definition, type Renderer } from "@opencode/plugin/action"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import type { ActionInteraction } from "@opencode/schema/action-interaction"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Tool } from "@opencode/schema/tool"
 import { WidgetResource } from "@opencode/schema/widget-resource"
+import { Hash } from "@opencode/util/hash"
 import { isRecord } from "@opencode/util/record"
 import { Cause, Effect, Exit, Option, Result, Schema, SchemaAST, SchemaIssue, Scope } from "effect"
 import { isDeepStrictEqual } from "node:util"
@@ -43,6 +44,7 @@ type Host = Pick<Context, "tool" | "permission" | "event"> & {
   readonly location: ActionFormSource.Source["location"]
   readonly bus: Bus.Interface
   readonly message: Session.Interface["message"]
+  readonly messages: Session.Interface["messages"]
   readonly forms: Form.Interface
   readonly mcp: Pick<Mcp.Interface, "callTool">
   readonly owner: string
@@ -160,6 +162,17 @@ const compile = Effect.fnUntraced(function* (
       )
 
   const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms))
+  const inputCard = definition.inputCard === undefined
+    ? undefined
+    : yield* Schema.decodeUnknownEffect(InputCard)(definition.inputCard).pipe(
+        Effect.mapError((error) => new Tool.Error({ message: `Invalid input card for "${definition.name}": ${error.message}` })),
+      )
+  for (const name of inputCard?.fields ?? []) {
+    const field = Object.hasOwn(definition.inputs, name) ? definition.inputs[name] : undefined
+    if (!field?.is_required || !field.is_user_input || field.bind)
+      return yield* new Tool.Error({ message: `Input card field "${name}" must be a required, user-editable Action input` })
+  }
+  const cardFields = inputCard && new Set(inputCard.fields)
   if (definition.invocation === "widget" && !confirmation)
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
   const output = yield* outputFields(catalog, definition.outputs)
@@ -307,12 +320,17 @@ const compile = Effect.fnUntraced(function* (
         Effect.mapError((error) => new Tool.Error({ message: error.message, error })),
       )
       if (context.actionSource === "rule") yield* assertNotDenied
-      const values = yield* Effect.gen(function* () {
-        if (!followup || followup.operation.kind === "invoke") return yield* input.prepare(rawInput, invoker, ask)
+      const prepared = yield* Effect.gen(function* () {
+        if (!followup || followup.operation.kind === "invoke") {
+          const fields = !followup && !replay && context.actionSource === undefined && !context.automation
+            ? cardFields
+            : undefined
+          return yield* input.prepare(rawInput, invoker, ask, fields)
+        }
 
         const original = yield* input.validate(followup.input)
 
-        if (followup.operation.kind === "retry") return original
+        if (followup.operation.kind === "retry") return { kind: "ready" as const, values: original }
         if (Object.hasOwn(context.subagent?.bindings ?? {}, followup.operation.field)) {
           return yield* new Tool.Error({ message: `Action input "${followup.operation.field}" is bound by the host` })
         }
@@ -321,8 +339,50 @@ const compile = Effect.fnUntraced(function* (
 
         if (!edit) return yield* new Tool.Error({ message: "The Action input is no longer editable." })
 
-        return yield* edit(original, invoker, followup.operation.label, ask)
+        return { kind: "ready" as const, values: yield* edit(original, invoker, followup.operation.label, ask) }
       })
+      if (prepared.kind === "card" && inputCard) {
+        yield* assertNotDenied
+        const resolved = resolveWidget({ widget: inputCard.widget }, host.resources, resources)
+        const view = resolved.view
+        if (view?.format !== "a2ui")
+          return yield* new Tool.Error({ message: `Missing A2UI input Widget "${inputCard.widget}"` })
+        const submit = view.body.find((node) =>
+          node.component === "Button" && "event" in node.action && node.action.event.name === inputCard.event,
+        )
+        if (!submit)
+          return yield* new Tool.Error({ message: `Input Widget "${inputCard.widget}" has no "${inputCard.event}" button` })
+        const publicValues = Object.fromEntries(Object.entries(prepared.values).filter(
+          ([name]) => !Object.hasOwn(context.subagent?.bindings ?? {}, name),
+        ))
+        const boundWidget = bindView({ ...resolved, bindings: inputCard.bindings ?? {} }, publicValues)
+        if (!boundWidget.view)
+          return yield* new Tool.Error({ message: `Invalid input Widget binding at ${boundWidget.diagnostic?.path ?? inputCard.widget}` })
+        const [prompt] = yield* host.messages({
+          sessionID: context.sessionID, type: "user", order: "asc", limit: 1,
+          cursor: { id: context.messageID, direction: "previous" },
+        }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message, error })))
+        if (!prompt)
+          return yield* new Tool.Error({ message: "Cannot find the user message for this input card" })
+
+        return {
+          content: "An input card was shown. The user can supply the missing inputs in the card.",
+          output: null,
+          metadata: {
+            actionOutput: { outputs: {}, view: boundWidget.view },
+            actionInputCard: {
+              action: definition.name, provider: host.owner, promptID: prompt.id,
+              location: {
+                directory: host.location.directory,
+                ...(host.location.workspaceID !== undefined && { workspaceID: host.location.workspaceID }),
+              },
+              fields: inputCard.fields, event: { name: inputCard.event, component: submit.id },
+              revision: Hash.sha256(JSON.stringify(view)),
+            } satisfies ActionOutput.InputCard & Schema.JsonObject,
+          },
+        }
+      }
+      const values = prepared.values
       if (replay && input.bind && !replay.dispatch.bound)
         return yield* new Tool.Error({ message: "The original form's host bindings are unavailable." })
       const bind = !replay && (!followup || invoke) ? input.bind : undefined
@@ -465,7 +525,9 @@ const compile = Effect.fnUntraced(function* (
     name: definition.name,
     ...(discover && { available: discover }),
     description: input.collects
-      ? definition.description + "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form."
+      ? definition.description + (inputCard
+        ? "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in an input card."
+        : "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form.")
       : definition.description,
     options: {
       codemode: false,
@@ -476,7 +538,7 @@ const compile = Effect.fnUntraced(function* (
       actionInputs: Object.entries(definition.inputs).flatMap(([name, input]) => input.bind ? [] : [name]),
     },
     input: input.schema,
-    output: modelOutput,
+    output: inputCard ? Schema.Union([modelOutput, Schema.Null]) : modelOutput,
     execute,
   }
 })
@@ -511,13 +573,15 @@ function outputIssuePath(ast: SchemaAST.AST, segments: readonly PropertyKey[]) {
   return path
 }
 
-function resolveRenderer(catalog: Catalog, definition: Definition): Result.Result<{
+type WidgetReference = {
   widget: string | undefined
   output?: string
   type?: string
   bindings?: Readonly<Record<string, string>>
   collection?: Renderer["collection"]
-}, ActionOutput.Diagnostic> {
+}
+
+function resolveRenderer(catalog: Catalog, definition: Definition): Result.Result<WidgetReference, ActionOutput.Diagnostic> {
   const id = definition.renderer
   if (id === undefined) return Result.succeed({ widget: definition.widget })
 
@@ -554,9 +618,11 @@ type ResolvedView = {
 
 function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): ResolvedView {
   const reference = resolveRenderer(catalog, definition)
-  if (Result.isFailure(reference)) return { diagnostic: reference.failure }
+  return Result.isFailure(reference) ? { diagnostic: reference.failure } : resolveWidget(reference.success, resources, local)
+}
 
-  const { widget, output, type, bindings, collection } = reference.success
+function resolveWidget(reference: WidgetReference, resources: Resources, local: ResourceCatalog): ResolvedView {
+  const { widget, output, type, bindings, collection } = reference
   if (widget === undefined) return {}
   const renderer = type === undefined ? undefined : { widget, type, ...(output !== undefined && { output }) }
   const active = Array.from(resources)
