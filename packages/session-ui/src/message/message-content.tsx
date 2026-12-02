@@ -251,6 +251,7 @@ export function CurrentUserMessageDisplay(props: {
   sessionID: string
   message: SessionMessageUser
   text: string
+  copyText?: string
   agent: string
   model: SessionMessageAssistant["model"]
   actions?: SessionUserActions
@@ -301,7 +302,7 @@ export function CurrentUserMessageDisplay(props: {
   const inline = createMemo(() => !!props.inlineQuotes && comments().length > 0)
   // Inline quotes give a message without text a bubble of its own.
   const bubble = createMemo(() => !!props.text || inline())
-  const copyText = () => (props.voice ? props.text : props.message.text)
+  const copyText = () => props.copyText ?? (props.voice ? props.text : props.message.text)
 
   // Mobile shows the current agent and model in the composer and switch notices, so repeating them per message is noise.
   const mobile = createMediaQuery("(max-width: 767px)")

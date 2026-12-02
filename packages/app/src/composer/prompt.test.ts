@@ -6,6 +6,21 @@ import { buildPromptRequest } from "./request"
 import { contextItemKey, Prompt } from "./schema"
 
 describe("extractPromptFromMessage", () => {
+  test("restores a submitted card as an editable business message", () => {
+    const message = {
+      id: "msg_submit",
+      text: "Continue the original request using internal_tool. Inputs: {}",
+      metadata: { actionInteraction: {
+        kind: "submit", source: { sessionID: "ses_parent", messageID: "msg_card", callID: "tool_date" },
+        revision: "v1", attemptID: "attempt", label: "补填借展日期",
+        known: { reference: "EX-17" }, details: ["借展日期: 2026-12-18"],
+      } },
+    }
+
+    const draft = extractPromptFromMessage(message)
+    expect(draft).toMatchObject([{ type: "text", content: "补填借展日期 · EX-17 · 借展日期: 2026-12-18" }])
+  })
+
   test("restores a renamed session and preserves file offsets when resubmitted", () => {
     const id = "ses_0123456789abcdefghijklmnop"
     const text = `@session:${id} @a.ts`

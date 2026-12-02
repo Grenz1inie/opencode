@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
-import { assistantMessage, chooseUserMessageAction, directory, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, type EventPayload } from "../utils/timeline"
+import { assistantMessage, chooseUserMessageAction, directory, openUserMessageMenu, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, userText, type EventPayload } from "../utils/timeline"
 
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
@@ -495,4 +495,79 @@ test("offers only the business action on the loan date card", async ({ page }) =
   await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
   await page.goto(parent)
   await expect(card.getByRole("button", { name: "提交给模型" })).toBeEnabled()
+})
+
+test("copies and forks a historical date submission from its native message menu", async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const original = userMessage([userText("Show the loan fees")])
+  const source = assistantMessage()
+  const raw = 'Continue the original request below using the submitted inputs for loan_search.\n\nShow the loan fees\n\nInputs: {"reference":"EX-17","date":"2026-12-18"}'
+
+  const submission = {
+    ...userMessage([userText(raw)], { id: "msg_1002_submission", created: 1700000002000 }),
+    metadata: { actionInteraction: {
+      kind: "submit", source: { sessionID, messageID: source.id, callID: "prt_loan_date" },
+      revision: "revision", attemptID: "msg_1002_submission", label: "Loan date",
+      known: { reference: "EX-17" }, details: ["Date: 2026-12-18"],
+    } },
+  }
+
+  const later = userMessage([userText("Keep this later message in the parent")], {
+    id: "msg_1003_later", created: 1700000003000,
+  })
+
+  const history = [original, source, submission, later]
+  const writes: string[] = []
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+
+    // The session header reads its goal through a POST RPC on every navigation.
+    if (path === "/api/rpc/opencode.goal/get") return
+
+    if (request.method() !== "GET" && /^\/api\/(?:rpc\/|mcp\/|session\/[^/]+\/(?:fork|prompt|revert|inbox)(?:\/|$))/.test(path))
+      writes.push(request.method() + " " + path)
+  })
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    sessionMessages: history,
+    pageMessages: (id) => ({ items: id === sessionID ? history : [original, source] }),
+  })
+  const parent = page.url()
+  const row = page.locator("#message-" + submission.id)
+  const plain = page.locator("#message-" + later.id)
+  const editor = page.locator('[data-component="composer-editor"]')
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await chooseUserMessageAction(page, plain, "Copy message")
+  await expect.poll(clipboard).toBe(later.text)
+  await editor.fill("Unsent parent draft")
+  await expect(row).toContainText("2026-12-18")
+  await row.screenshot({ path: info.outputPath("date-message.png") })
+  const menu = await openUserMessageMenu(page, row)
+  await expect(menu.getByRole("menuitem", { name: "Fork from here" })).toBeEnabled()
+  await menu.screenshot({ path: info.outputPath("date-menu.png") })
+  await page.screenshot({ path: info.outputPath("date-menu-viewport.png"), fullPage: false })
+  await menu.getByRole("menuitem", { name: "Copy message" }).click()
+  await expect.poll(clipboard).toContain("EX-17")
+  const copied = await clipboard()
+  expect(copied).toContain("2026-12-18")
+  expect(copied).not.toMatch(/Continue the original request|Show the loan fees|Inputs:|loan_search/)
+  await expect(row).toContainText(copied)
+  await expect(row).not.toContainText("Continue the original request")
+
+  const fork = page.waitForRequest((request) =>
+    request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${sessionID}/fork`,
+  )
+
+  await chooseUserMessageAction(page, row, "Fork from here")
+  expect((await fork).postDataJSON()).toMatchObject({ before: submission.id })
+  await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
+  await expect(editor).toBeEditable()
+  await expect(editor).toHaveText(copied)
+  await editor.screenshot({ path: info.outputPath("date-fork-draft.png") })
+  await editor.fill("Edited child draft")
+  await page.goto(parent)
+  await expect(editor).toHaveText("Unsent parent draft")
+  await expect(row).toContainText("2026-12-18")
+  await expect(plain).toContainText(later.text)
+  expect(writes).toEqual([`POST /api/session/${sessionID}/fork`])
 })

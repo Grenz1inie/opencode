@@ -6,6 +6,7 @@ import { buildPromptRequest } from "./request"
 import { contextItemKey, type FileContextItem } from "./schema"
 import { createPathHelpers, decodeFilePath, stripFileProtocol, stripQueryAndHash } from "@/workspaces/files/path"
 import { Skill } from "@opencode/schema/skill"
+import { submissionText } from "@opencode/session-ui/message/submission"
 import { Session } from "@opencode/schema/session"
 import { sessionMentions } from "@opencode/util/session-mention"
 
@@ -78,7 +79,7 @@ export function extractPromptFromMessage(
   opts?: { directory?: string; attachmentName?: string; sessionTitle?: (id: string) => string | undefined },
 ): Prompt {
   const presentation = readPromptPresentation(message.metadata)
-  const text = presentation?.displayText ?? message.text
+  const text = submissionText(message.metadata) ?? presentation?.displayText ?? message.text
   const directory = opts?.directory
   const attachmentName = opts?.attachmentName ?? "attachment"
 
