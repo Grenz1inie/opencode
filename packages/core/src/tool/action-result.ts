@@ -11,6 +11,7 @@ import { z } from "zod"
 import { KV } from "../kv.js"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
+import type { SessionSchema } from "../session/schema.js"
 
 const prefix = "result_"
 const shortReference = /^result_[0-9a-f]{16}$/
@@ -79,18 +80,17 @@ export const Plugin = {
 
     yield* ctx.tool.transform((editor) => editor.add({
       name,
-      description: "Show one saved Action result as a card. If the result returned presentations, choose their resultIds based on their descriptions and call this tool once per chosen card, in display order. Pass only a resultId. For a text-only reply, omit this tool.",
+      description: "Show saved Action results as cards. Choose the requested result IDs from their descriptions and call this tool once with resultIds in display order. Use the array even for one card. For a text-only reply, omit this tool.",
       options: { codemode: false },
       available: (request) => Effect.succeed(businessRequest(request)),
-      input: z.strictObject({ resultId: z.string().min(1) }),
-      execute: Effect.fn("ActionResult.show")(function* ({ resultId }, context) {
-        if (!businessRequest(context) || !resultId.startsWith(prefix)) return yield* unavailable()
-        const sourceId = presentationReference.exec(resultId)?.[1] ?? resultId
-        const short = shortReference.test(sourceId)
-        const legacy = short
-          ? undefined
-          : Option.getOrUndefined(decodeLegacyID(Buffer.from(resultId.slice(prefix.length), "base64url").toString("utf8")))
-        if (!short && !legacy) return yield* unavailable()
+      input: z.strictObject({
+        resultIds: z.array(z.string().min(1)).min(1).optional(),
+        resultId: z.string().min(1).optional(),
+      }).refine((input) => (input.resultIds !== undefined) !== (input.resultId !== undefined), {
+        message: "Provide exactly one of resultIds and resultId.",
+      }),
+      execute: Effect.fn("ActionResult.show")(function* ({ resultId, resultIds }, context) {
+        if (!businessRequest(context)) return yield* unavailable()
 
         yield* permission.assertNotDenied({ action: name, resources: ["*"], save: [], ...Permission.invocation(context) })
           .pipe(Effect.mapError((error) => new Tool.Error({ message: error.message, error })))
@@ -101,6 +101,26 @@ export const Plugin = {
           session.location.workspaceID !== ctx.location.workspaceID
         ) return yield* unavailable()
 
+        if (resultId !== undefined) {
+          const selection = yield* select(session, resultId)
+          return { content: "Selected the saved result for display.", metadata: { actionResultSelection: selection } }
+        }
+
+        const selections = yield* Effect.forEach(new Set(resultIds), (id) => select(session, id))
+        return { content: "Selected the saved results for display.", metadata: { actionResultSelections: selections } }
+      }),
+    }))
+
+    function select(session: SessionSchema.Info, resultId: string) {
+      return Effect.gen(function* () {
+        if (!resultId.startsWith(prefix)) return yield* unavailable()
+        const sourceId = presentationReference.exec(resultId)?.[1] ?? resultId
+        const short = shortReference.test(sourceId)
+        const legacy = short
+          ? undefined
+          : Option.getOrUndefined(decodeLegacyID(Buffer.from(resultId.slice(prefix.length), "base64url").toString("utf8")))
+        if (!short && !legacy) return yield* unavailable()
+
         const indexed = short ? yield* sessions.actionResultSource(session.id, sourceId) : legacy
         const replay = !indexed && short
           ? Option.getOrUndefined(decodeReplay(yield* storage.get(replayKey(session.id, sourceId))))
@@ -108,7 +128,7 @@ export const Plugin = {
         const source = indexed ?? (replay && [replay.messageID, replay.callID] as const)
         if (!source) return yield* unavailable()
         const [messageID, callID] = source
-        const message = yield* sessions.message({ sessionID: context.sessionID, messageID, before: session.revert?.messageID })
+        const message = yield* sessions.message({ sessionID: session.id, messageID, before: session.revert?.messageID })
         if (short && referenceID({ sessionID: session.id, messageID, id: callID }) !== sourceId)
           return yield* unavailable()
         const metadata = resultMetadata(message, callID, replay)
@@ -148,8 +168,8 @@ export const Plugin = {
             )
           }
         }
-        return { content: "Selected the saved result for display.", metadata: { actionResultSelection: selection } }
-      }),
-    }))
+        return selection
+      })
+    }
   }),
 }
