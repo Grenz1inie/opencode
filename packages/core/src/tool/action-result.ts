@@ -128,6 +128,7 @@ export const Plugin = {
         const selection = {
           id: resultId,
           types: reference.types,
+          ...(candidate && { choice: true as const }),
           ...(renderer && { renderer }),
           ...(reference.automatic && { automatic: reference.automatic }),
           result: candidate ? { ...result, view: candidate.view } : result,
