@@ -57,6 +57,7 @@ describe("place", () => {
     const selected = storyTool("selected", "show_action_result", "completed", {}, {
       metadata: { actionResultSelection: { id: "case-result" } },
     })
+
     const batch = storyTool("batch", "show_action_result", "completed", {}, {
       metadata: { actionResultSelections: [{ id: "case-result" }, { id: "summary-result" }] },
     })

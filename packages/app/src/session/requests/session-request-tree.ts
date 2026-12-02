@@ -1,6 +1,6 @@
 import type { FormInfo, PermissionRequest, SessionInfo } from "@opencode/client/promise"
 import type { Data } from "@opencode/client/solid"
-import { actionResultSelection, isStoredActionResult } from "@opencode/session-ui/context"
+import { actionResultSelections, isStoredActionResult } from "@opencode/session-ui/context"
 import { Option, Schema } from "effect"
 
 const readActionFormTool = Schema.decodeUnknownOption(Schema.Struct({
@@ -44,9 +44,9 @@ export function actionFormAnchor(session: Pick<Data["session"], "get" | "message
       if (part.type !== "tool" || part.state.status !== "completed" || isStoredActionResult(part.state.metadata))
         return false
 
-      const origin = actionResultSelection(part.state.metadata)?.origin
-
-      return origin?.followup && origin.messageID === tool.messageID && origin.callID === tool.id
+      return actionResultSelections(part.state.metadata).some(({ origin }) =>
+        origin.followup && origin.messageID === tool.messageID && origin.callID === tool.id,
+      )
     })
 
     if (selected?.type === "tool") return { messageID: message.id, callID: selected.id }
