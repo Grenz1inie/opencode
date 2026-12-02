@@ -606,6 +606,8 @@ scoped.live("selects two registered cards from one stored result without running
       expect.objectContaining({ id: "loan-fees", attributes: { value: "480 CNY" } }),
       expect.objectContaining({ id: "loan-items", attributes: { value: "EX-17-CELADON" } }),
     ])
+    const textInput = yield* invoke("text-input", "show_action_result", JSON.stringify({ resultId: fees.resultId }))
+    expect(textInput.metadata?.actionResultSelection).toMatchObject({ result: { view: { id: "loan-fees" } } })
     const base = ActionResult.referenceID({ sessionID, messageID, id: "loan" })
     for (const resultId of [base, base + "_00000000", ActionResult.presentationID(base, "private")]) {
       const error = yield* invoke("invalid", "show_action_result", { resultId }).pipe(Effect.flip)
@@ -614,10 +616,12 @@ scoped.live("selects two registered cards from one stored result without running
     }
     const foreign = yield* invoke("foreign", "show_action_result", { resultId: fees.resultId }, foreignSession).pipe(Effect.flip)
     expect(foreign.message).toBe("This Action result is unavailable for display in this session.")
-    const override = yield* invoke("override", "show_action_result", {
-      resultId: fees.resultId, widget: "loan-items",
-    }).pipe(Effect.flip)
-    expect(override.message).toContain("widget")
+    const override = { resultId: fees.resultId, widget: "loan-items" }
+    for (const input of [override, JSON.stringify(override)]) {
+      const error = yield* invoke("override", "show_action_result", input).pipe(Effect.flip)
+      expect(error.message).toContain("widget")
+      expect(error.metadata).toBeUndefined()
+    }
     expect(calls).toBe(1)
   }),
 )
