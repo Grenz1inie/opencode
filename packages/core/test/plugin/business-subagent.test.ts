@@ -1,20 +1,28 @@
 import { expect } from "bun:test"
+import { ActionOutput } from "@opencode/action-ui"
 import { Agent } from "@opencode/core/agent"
+import { Bus } from "@opencode/core/bus"
 import { Config } from "@opencode/core/config"
 import { ConfigAgentPlugin } from "@opencode/core/config/plugin/agent"
 import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
 import { Flag } from "@opencode/core/flag"
+import { Form } from "@opencode/core/form"
 import { KV } from "@opencode/core/kv"
 import { Location } from "@opencode/core/location"
 import { Plugin } from "@opencode/core/plugin"
+import { ActionYaml } from "@opencode/core/plugin/action-yaml"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
+import { ActionResult } from "@opencode/core/tool/action-result"
 import { Document, Info } from "@opencode/schema/config"
-import { Session } from "@opencode/schema/session"
+import { Model } from "@opencode/schema/model"
+import { Provider } from "@opencode/schema/provider"
+import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { FSUtil } from "@opencode/util/fs-util"
 import { Global } from "@opencode/util/global"
-import { Context, Effect, Exit, Layer, Schema } from "effect"
+import { Context, Effect, Exit, Layer, Schema, Stream } from "effect"
 import { tempLocationLayer } from "../fixture/location"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer, PluginTestLayer } from "./fixture"
@@ -285,6 +293,159 @@ it.live("executes each host's Action copy after the publisher removes the origin
     const stale = yield* executeAction(b, "host-b", originalTool, { instrument: "CAL-83" }).pipe(Effect.flip)
     expect(stale.message).toContain(originalAction.name)
     expect(calls).toHaveLength(2)
+  }),
+)
+
+it.live("keeps the named input Widget and ordered result choices on the host's adopted Action", () =>
+  Effect.gen(function* () {
+    const { plugins, configPlugin, host } = yield* setup()
+    const sessions = yield* Session.Service
+    const tools = yield* Tool.Service
+    const forms = yield* Form.Service
+    const bus = yield* Bus.Service
+    const calls: Schema.JsonObject[] = []
+    const name = "loan_search"
+    const role = { ...specialist, actions: [name] }
+    const loaded = yield* Effect.promise(() => ActionYaml.load({
+      name,
+      description: "Look up a loan on the requested date.",
+      scope: "subagent",
+      target: { kind: "typescript", file: "lookup.ts", export: "lookup" },
+      inputs: {
+        reference: { type: "text", is_required: true },
+        date: { type: "date", is_required: true, is_user_input: true },
+      },
+      inputCard: { widget: "loanDate", fields: ["date"], bindings: { reference: "reference" }, event: "submitDate" },
+      outputs: {
+        loan: { type: { fee: "text", items: "text" }, is_displayable: true, filter_from_agent: true },
+        status: { type: "text" },
+        privateNote: { type: "text", filter_from_agent: true },
+      },
+      presentations: {
+        items: { description: "Available objects", output: "loan", widget: "loanItems", bindings: { value: "loan.items" } },
+        fees: { description: "Fee summary", output: "loan", widget: "loanFees", bindings: { value: "loan.fee" } },
+      },
+    }, host.location.directory, async () => ({
+      version: "1",
+      module: { lookup: (input: Schema.JsonObject) => {
+        calls.push(input)
+        return { loan: { fee: "USER-FEE", items: "USER-ITEMS" }, status: "MODEL-OK", privateNote: "PRIVATE-NOTE" }
+      } },
+    }), new Map()))
+    const catalog = ActionYaml.catalog([loaded])
+    const [definition] = catalog.actions
+    if (!definition) return yield* Effect.die("Expected the declarative loan Action")
+
+    const { inputCard: _inputCard, presentations: _presentations, ...current } = definition
+    const template = {
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    } as const
+    const body = [{ id: "root", component: "Text", text: { "@path": "/value" } }] as const
+    const loanPublisher = (version: "v1" | "v2") => ({
+      id: "loan-coexistence",
+      revision: version,
+      effect: Effect.fnUntraced(function* (context) {
+        yield* context.experimental.subagent.register({ ...role, version })
+        yield* context.experimental.action.register({
+          ...catalog,
+          actions: [version === "v1" ? definition : { ...current, description: "Current Action without the old views" }],
+          renderers: {
+            ...catalog.renderers,
+            loanDate: { type: definition.outputs.loan.type, output: "loan", widget: "loanFees" },
+          },
+          widgets: {
+            loanDate: {
+              ...template,
+              label: "Choose a loan date",
+              body: [
+                { id: "root", component: "Column", children: ["reference", "date", "send"] },
+                { id: "reference", component: "Text", text: { "@path": "/reference" } },
+                { id: "date", component: "DateTimeInput", label: "Loan date", value: { "@path": "/date" }, enableTime: false },
+                { id: "send", component: "Button", child: "send-label", action: { event: { name: "submitDate" } } },
+                { id: "send-label", component: "Text", text: "Submit date" },
+              ] as const,
+            },
+            loanItems: { ...template, label: "Available objects", body },
+            loanFees: { ...template, label: "Fee summary", body },
+          },
+        })
+      }),
+    }) satisfies Plugin.Generation
+    const selector = yield* PluginHost.make(plugins, ActionResult.Plugin.id)
+    yield* ActionResult.Plugin.effect(selector)
+    yield* plugins.activate([configPlugin, loanPublisher("v1")])
+    yield* plugins.awaitActivation
+    yield* plugins.activate([configPlugin, loanPublisher("v2")])
+    yield* plugins.awaitActivation
+
+    expect((yield* tools.list()).find((tool) => tool.name === name)?.description).toContain("Current Action")
+    const snapshot = yield* actionSnapshot("host-a", role)
+    expect(snapshot.definitions.find((tool) => tool.name === name)?.description).toContain(definition.description)
+
+    const agent = Agent.ID.make("host-a")
+    yield* host.session.create({ id: sessionID, agent })
+    const promptID = SessionMessage.ID.create()
+    yield* sessions.prompt({ sessionID, id: promptID, text: "Show fees for EX-17", resume: false })
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: promptID })
+    const event = { sessionID, assistantMessageID: messageID }
+    yield* bus.publish(SessionEvent.Step.Started, {
+      ...event, agent, model: { id: Model.ID.make("test"), providerID: Provider.ID.make("mock") }, started: 0,
+    })
+    const invoke = Effect.fnUntraced(function* (id: string, tool: string, input: Schema.JsonObject) {
+      yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id, name: tool })
+      yield* bus.publish(SessionEvent.Tool.Called, { ...event, id, input, executed: true })
+
+      const result = yield* snapshot.execute({ sessionID, messageID, agent, call: { type: "tool-call", id, name: tool, input } })
+      const content = result.content[0]
+      if (content?.type !== "text") return yield* Effect.die("Expected Action tool content")
+
+      yield* bus.publish(SessionEvent.Tool.Success, { ...event, id, content: [content], executed: true, metadata: result.metadata })
+      return { ...result, text: content.text }
+    })
+
+    const input = { reference: "EX-17" }
+    const opened = yield* Effect.raceFirst(
+      bus.subscribe(Form.Event.Created).pipe(
+        Stream.filter(({ data }) => data.form.sessionID === sessionID),
+        Stream.runHead,
+        Effect.as(undefined),
+      ),
+      invoke("date-card", name, input),
+    )
+    expect(opened?.output).toBeNull()
+    expect(opened?.metadata).toMatchObject({
+      actionInputCard: { action: name, promptID, fields: ["date"], event: { name: "submitDate", component: "send" } },
+      actionOutput: { view: { id: "loanDate", attributes: input } },
+    })
+    expect(yield* forms.list({ sessionID })).toEqual([])
+    expect(calls).toEqual([])
+
+    const query = { ...input, date: "2027-03-12" }
+    const stored = yield* invoke("loan-result", name, query)
+    expect(JSON.parse(stored.text)).toEqual({
+      outputs: { status: "MODEL-OK" },
+      presentations: [
+        { resultId: expect.any(String), description: "Available objects" },
+        { resultId: expect.any(String), description: "Fee summary" },
+      ],
+    })
+    expect(ActionOutput.automaticallyDisplayed(stored.metadata)).toBe(false)
+    const references = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+      presentations: Schema.Tuple([Schema.Struct({ resultId: Schema.String }), Schema.Struct({ resultId: Schema.String })]),
+    })))(stored.text)
+    const [items, fees] = references.presentations
+    const first = yield* invoke("select-fees", "show_action_result", { resultId: fees.resultId })
+    const second = yield* invoke("select-items", "show_action_result", { resultId: items.resultId })
+    const read = Schema.decodeUnknownSync(ActionOutput.Selection)
+
+    expect([first, second].map((result) => ActionOutput.selectedPresentation(read(result.metadata?.actionResultSelection))))
+      .toEqual([
+        expect.objectContaining({ outputs: { value: "USER-FEE" }, view: expect.objectContaining({ id: "loanFees" }) }),
+        expect.objectContaining({ outputs: { value: "USER-ITEMS" }, view: expect.objectContaining({ id: "loanItems" }) }),
+      ])
+    expect(calls).toEqual([query])
   }),
 )
 

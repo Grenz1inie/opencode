@@ -14,6 +14,7 @@ import { Session } from "../session.js"
 
 const prefix = "result_"
 const shortReference = /^result_[0-9a-f]{16}$/
+const presentationReference = /^(result_[0-9a-f]{16})_[0-9a-f]{8}$/
 const decodeLegacyID = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Tuple([SessionMessage.ID, Tool.CallID])))
 const decodeReference = Schema.decodeUnknownOption(ActionOutput.Reference)
 const decodePresentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
@@ -59,6 +60,8 @@ export const referenceID = ({
 }: Pick<Tool.Context, "sessionID" | "messageID"> & { readonly id: string }) =>
   prefix + Hash.sha256(JSON.stringify([sessionID, messageID, id])).slice(0, 16)
 
+export const presentationID = (id: string, name: string) => id + "_" + Hash.sha256(name).slice(0, 8)
+
 const name = "show_action_result"
 const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
 const unavailable = () => new Tool.Error({ message: "This Action result is unavailable for display in this session." })
@@ -76,13 +79,14 @@ export const Plugin = {
 
     yield* ctx.tool.transform((editor) => editor.add({
       name,
-      description: "Show one saved Action result as a card. Pass only its resultId. For a text-only reply, omit this tool.",
+      description: "Show one saved Action result as a card. If the result returned presentations, choose their resultIds based on their descriptions and call this tool once per chosen card, in display order. Pass only a resultId. For a text-only reply, omit this tool.",
       options: { codemode: false },
       available: (request) => Effect.succeed(businessRequest(request)),
       input: z.strictObject({ resultId: z.string().min(1) }),
       execute: Effect.fn("ActionResult.show")(function* ({ resultId }, context) {
         if (!businessRequest(context) || !resultId.startsWith(prefix)) return yield* unavailable()
-        const short = shortReference.test(resultId)
+        const sourceId = presentationReference.exec(resultId)?.[1] ?? resultId
+        const short = shortReference.test(sourceId)
         const legacy = short
           ? undefined
           : Option.getOrUndefined(decodeLegacyID(Buffer.from(resultId.slice(prefix.length), "base64url").toString("utf8")))
@@ -97,28 +101,37 @@ export const Plugin = {
           session.location.workspaceID !== ctx.location.workspaceID
         ) return yield* unavailable()
 
-        const indexed = short ? yield* sessions.actionResultSource(session.id, resultId) : legacy
+        const indexed = short ? yield* sessions.actionResultSource(session.id, sourceId) : legacy
         const replay = !indexed && short
-          ? Option.getOrUndefined(decodeReplay(yield* storage.get(replayKey(session.id, resultId))))
+          ? Option.getOrUndefined(decodeReplay(yield* storage.get(replayKey(session.id, sourceId))))
           : undefined
         const source = indexed ?? (replay && [replay.messageID, replay.callID] as const)
         if (!source) return yield* unavailable()
         const [messageID, callID] = source
         const message = yield* sessions.message({ sessionID: context.sessionID, messageID, before: session.revert?.messageID })
-        if (short && referenceID({ sessionID: session.id, messageID, id: callID }) !== resultId)
+        if (short && referenceID({ sessionID: session.id, messageID, id: callID }) !== sourceId)
           return yield* unavailable()
         const metadata = resultMetadata(message, callID, replay)
         const reference = Option.getOrUndefined(decodeReference(metadata?.actionResult))
         const result = Option.getOrUndefined(decodePresentation(metadata?.actionOutput))
-        if (!reference || reference.id !== resultId || !result) return yield* unavailable()
+        if (!reference || reference.id !== sourceId || !result) return yield* unavailable()
+        const candidate = reference.presentations && Object.hasOwn(reference.presentations, resultId)
+          ? reference.presentations[resultId]
+          : undefined
+        if (reference.presentations ? !candidate : resultId !== sourceId) return yield* unavailable()
         if (metadata?.actionDiagnostic) {
           const diagnostic = Option.getOrUndefined(decodeDiagnostic(metadata.actionDiagnostic))
           return yield* (diagnostic ? displayFailure(diagnostic, result.outputs) : unavailable())
         }
 
+        const renderer = candidate?.renderer ?? reference.renderer
         const selection = {
-          ...reference,
-          result,
+          id: resultId,
+          types: reference.types,
+          ...(candidate && { choice: true as const }),
+          ...(renderer && { renderer }),
+          ...(reference.automatic && { automatic: reference.automatic }),
+          result: candidate ? { ...result, view: candidate.view } : result,
           origin: { messageID, callID, followup: metadata?.actionFollowup === true },
         }
         const presentation = ActionOutput.selectedPresentation(selection)

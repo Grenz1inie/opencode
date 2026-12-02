@@ -13,6 +13,10 @@ const Declaration = Schema.Struct({
   invocation: Schema.optionalKey(Schema.Literals(["rule", "widget"])),
   widget: Schema.optionalKey(Schema.String),
   renderer: Schema.optionalKey(Schema.String),
+  presentations: Schema.optionalKey(Schema.Record(
+    Schema.NonEmptyString,
+    Schema.Struct({ renderer: Schema.NonEmptyString, description: Schema.NonEmptyString }),
+  )),
   inputCard: Schema.optionalKey(InputCard),
   availableWhen: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.String, message: Schema.String })),

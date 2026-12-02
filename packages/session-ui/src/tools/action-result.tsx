@@ -285,7 +285,7 @@ export function ActionResult(
   })
 
   return (
-    <Show when={props.frozenRevision || !source() || !data.actionHistory?.hasResult(source()!)}>
+    <Show when={props.frozenRevision || selection()?.choice || !source() || !data.actionHistory?.hasResult(source()!)}>
     <div data-component="action-result">
       <Switch>
         <Match when={status() === "streaming" || status() === "running"}>

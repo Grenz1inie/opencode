@@ -17,6 +17,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Plugin } from "@opencode/core/plugin"
 import { BusinessWidget } from "@opencode/core/plugin/business-widget"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { ToolInputRepairPlugin } from "@opencode/core/plugin/tool-input-repair"
 import { Permission } from "@opencode/core/permission"
 import { Session as CoreSession } from "@opencode/core/session"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
@@ -485,6 +486,143 @@ scoped.live("preserves the user fallback when selecting a saved Action with an i
     for (const marker of ["USER-RECEIPT", "MODEL-ONLY", "HIDDEN-OUTPUT", "RAW-COMPONENT", "invalid.example"]) {
       expect(JSON.stringify(selectorResults)).not.toContain(marker)
     }
+  }),
+)
+
+scoped.live("selects two registered cards from one stored result without running the Action again", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const host = yield* PluginHost.make(plugins, ActionResult.Plugin.id)
+    yield* ActionResult.Plugin.effect(host)
+    const bus = yield* Bus.Service
+    const tools = yield* Tool.Service
+    const agents = yield* Agent.Service
+    const { id: sessionID } = yield* host.session.create()
+    const { id: foreignSession } = yield* host.session.create()
+    const agent = Agent.defaultID
+    const subagent = { name: "museum.loan", version: "v1" }
+    const action = {
+      name: "lookup_loan",
+      description: "Look up an exhibition loan.",
+      target: "lookup",
+      scope: "subagent" as const,
+      inputs: {},
+      outputs: {
+        loan: { type: "loan", is_displayable: true, filter_from_agent: true },
+        status: { type: "text" },
+        privateNote: { type: "text", filter_from_agent: true },
+      },
+      presentations: {
+        items: { description: "Show available objects", renderer: "loan/items" },
+        fees: { description: "Show the fee summary", renderer: "loan/fees" },
+        private: { description: "Show the private note", renderer: "loan/private" },
+      },
+    }
+    const template = {
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+    } as const
+    const loan = { item: "EX-17-CELADON", fee: "480 CNY" }
+    let calls = 0
+    yield* plugins.activate([{
+      id: ToolInputRepairPlugin.Plugin.id,
+      revision: "1",
+      effect: ToolInputRepairPlugin.Plugin.effect,
+    }, {
+      id: "loan-presentations",
+      revision: "1",
+      effect: (context) => Effect.gen(function* () {
+        yield* context.experimental.subagent.register({
+          ...subagent, description: "Loan specialist", instructions: "Use the saved loan.", actions: [action.name],
+        })
+        yield* context.experimental.action.register({
+          actions: [action],
+          types: { text: Schema.String, loan: Schema.Struct({ item: Schema.String, fee: Schema.String }) },
+          widgets: {
+            "loan-items": { ...template, label: "Available objects" },
+            "loan-fees": { ...template, label: "Fees" },
+          },
+          renderers: {
+            "loan/items": { type: "loan", output: "loan", widget: "loan-items", bindings: { value: "loan.item" } },
+            "loan/fees": { type: "loan", output: "loan", widget: "loan-fees", bindings: { value: "loan.fee" } },
+            "loan/private": { type: "text", output: "privateNote", widget: "loan-items" },
+          },
+          targets: { lookup: () => Effect.sync(() => {
+            calls++
+            return { loan, status: "MODEL-STATUS", privateNote: "PRIVATE-NOTE" }
+          }) },
+        })
+      }),
+    }])
+    yield* agents.transform((editor) => {
+      editor.update(agent, (entry) => { entry.mode = "primary" })
+      editor.mountSubagents(agent, { [subagent.name]: subagent.version })
+    })
+    const snapshot = yield* tools.snapshot(undefined, {
+      actions: new Set([action.name]),
+      context: { sessionID, agent, subagent },
+    })
+    const messageID = SessionMessage.ID.create()
+    const event = { sessionID, assistantMessageID: messageID }
+    const model = { id: Model.ID.make("model"), providerID: Provider.ID.make("provider") }
+    yield* bus.publish(SessionEvent.Step.Started, { ...event, agent, model, started: 0 })
+    yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: "loan", name: action.name })
+    yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: "loan", input: {}, executed: true })
+    const invoke = (id: string, name: string, input: unknown, owner = sessionID) =>
+      snapshot.execute({ sessionID: owner, messageID, agent, call: { type: "tool-call", id, name, input } })
+    const stored = yield* invoke("loan", action.name, {})
+    const content = stored.content[0]
+    if (content?.type !== "text") return yield* Effect.die("Expected model-visible Action content")
+    const modelOutput = JSON.parse(content.text)
+    expect(modelOutput).toEqual({
+      outputs: { status: "MODEL-STATUS" },
+      presentations: [
+        { resultId: expect.any(String), description: "Show available objects" },
+        { resultId: expect.any(String), description: "Show the fee summary" },
+      ],
+    })
+    const [items, fees] = Schema.decodeUnknownSync(Schema.Tuple([
+      Schema.Struct({ resultId: Schema.String }),
+      Schema.Struct({ resultId: Schema.String }),
+    ]))(modelOutput.presentations)
+    expect(fees.resultId).not.toBe(items.resultId)
+    expect(ActionOutput.automaticallyDisplayed(stored.metadata)).toBe(false)
+    expect(stored.metadata?.actionOutput).toEqual({ outputs: { loan } })
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...event, id: "loan", metadata: stored.metadata, content: [content], executed: true,
+    })
+
+    const selected = []
+    for (const resultId of [fees.resultId, items.resultId]) {
+      const card = yield* invoke(resultId, "show_action_result", { resultId })
+      selected.push(ActionOutput.selectedPresentation(
+        Schema.decodeUnknownSync(ActionOutput.Selection)(card.metadata?.actionResultSelection),
+      )?.view)
+      expect(JSON.stringify(card.content)).not.toMatch(/EX-17-CELADON|480 CNY|PRIVATE-NOTE/)
+    }
+    expect(selected).toEqual([
+      expect.objectContaining({ id: "loan-fees", attributes: { value: "480 CNY" } }),
+      expect.objectContaining({ id: "loan-items", attributes: { value: "EX-17-CELADON" } }),
+    ])
+    const textInput = yield* invoke("text-input", "show_action_result", JSON.stringify({ resultId: fees.resultId }))
+    expect(textInput.metadata?.actionResultSelection).toMatchObject({ result: { view: { id: "loan-fees" } } })
+    const base = ActionResult.referenceID({ sessionID, messageID, id: "loan" })
+    for (const resultId of [base, base + "_00000000", ActionResult.presentationID(base, "private")]) {
+      const error = yield* invoke("invalid", "show_action_result", { resultId }).pipe(Effect.flip)
+      expect(error.message).toBe("This Action result is unavailable for display in this session.")
+      expect(error.metadata).toBeUndefined()
+    }
+    const foreign = yield* invoke("foreign", "show_action_result", { resultId: fees.resultId }, foreignSession).pipe(Effect.flip)
+    expect(foreign.message).toBe("This Action result is unavailable for display in this session.")
+    const override = { resultId: fees.resultId, widget: "loan-items" }
+    for (const input of [override, JSON.stringify(override)]) {
+      const error = yield* invoke("override", "show_action_result", input).pipe(Effect.flip)
+      expect(error.message).toContain("widget")
+      expect(error.metadata).toBeUndefined()
+    }
+    expect(calls).toBe(1)
   }),
 )
 
