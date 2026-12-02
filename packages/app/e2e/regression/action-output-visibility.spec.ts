@@ -3,7 +3,7 @@ import type { SessionMessageInfo } from "@opencode/client/promise"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
-import { assistantMessage, chooseUserMessageAction, directory, openUserMessageMenu, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, userText, type EventPayload } from "../utils/timeline"
+import { assistantMessage, chooseUserMessageAction, directory, inboxDelivered, inboxEnqueued, openUserMessageMenu, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, userText, type EventPayload } from "../utils/timeline"
 
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
@@ -466,7 +466,8 @@ for (const recorded of [false, true]) {
   })
 }
 
-test("reuses the loan date card for consecutive queries and restores the last submission", async ({ page }, info) => {
+test("reuses the loan date card for consecutive queries and restores the last submission", async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
   const template = Schema.decodeUnknownSync(Schema.JsonObject)(loanDate)
   const callID = "prt_loan_date"
 
@@ -493,7 +494,8 @@ test("reuses the loan date card for consecutive queries and restores the last su
 
     if (/^\/api\/(?:rpc\/|(?:experimental\/)?mcp\/|session\/[^/]+\/(?:generate|prompt)$)/.test(path)) business.push(path)
   })
-  await setupTimeline(page, {
+
+  const timeline = await setupTimeline(page, {
     flags: { action_ui: true },
     pageMessages: (id) => ({ items: id === sessionID ? history : [] }),
     onInputCardSubmit: async (input) => {
@@ -504,47 +506,49 @@ test("reuses the loan date card for consecutive queries and restores the last su
 
       if (dates.length === 1) await release.promise
       const created = 1700000002000 + dates.length * 1000
-      history.push({
-        ...userMessage([], { id: input.submissionID, created }),
+
+      const message = {
+        ...userMessage([userText("Continue the original request for loan_search.")], { id: input.submissionID, created }),
         metadata: { actionInteraction: {
           kind: "submit", source: input.card, revision: input.revision, attemptID: input.submissionID,
-          label: "Loan date", known: { reference: "EX-17" }, submitted: { date }, details: ["Date: " + date],
+          label: "Loan date", known: { reference: "EX-17" }, knownLabels: { reference: "申请编号" },
+          submitted: { date }, details: ["借展日期: " + date],
         } },
-      }, assistantMessage([{ id: "prt_result_" + dates.length, type: "text", text: "Loan fee query result for " + date }], {
+      }
+
+      history.push(message, assistantMessage([{ id: "prt_result_" + dates.length, type: "text", text: "Loan fee query result for " + date }], {
         id: "msg_result_" + dates.length, parentID: input.submissionID, created: created + 1,
       }))
+      await timeline.send([
+        inboxEnqueued({ sessionID, inboxID: message.id, item: {
+          type: "user", delivery: "steer", payload: { text: message.text, metadata: message.metadata },
+        } }),
+        inboxDelivered({ sessionID, inboxID: message.id }),
+      ])
 
       return { messageID: input.submissionID }
     },
   })
+
   const card = page.getByRole("region", { name: "Loan date" })
-  const submit = card.getByRole("button", { name: "提交给模型", exact: true })
+  const submit = card.getByRole("button", { name: "查询借展", exact: true })
   const date = card.locator('input[type="date"]')
   await expect(date).toHaveValue("")
   await expect(submit).toBeDisabled()
   await expect(card.getByRole("button")).toHaveCount(1)
 
-  const parent = page.url()
-  const message = page.locator('[data-timeline-row="UserMessage"]')
-
-  const request = page.waitForRequest((request) =>
-    request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${sessionID}/fork`,
-  )
-
-  await chooseUserMessageAction(page, message, "Fork from here")
-  expect((await request).postDataJSON()).toMatchObject({ before: userID })
-  await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
-  await page.goto(parent)
-  await expect(submit).toBeDisabled()
   expect(business).toEqual([])
   const first = "2026-12-18"
   const second = "2026-12-21"
+  const receipt = (id: string) => page.locator(`#message-${id} [data-slot="user-message-text"]`)
+  const expected = (date: string) => new RegExp(`^申请编号[:：]\\s*EX-17\\s*·\\s*借展日期[:：]\\s*${date}$`)
   await date.fill(first)
   await expect(submit).toBeEnabled()
   await submit.dblclick()
   await expect.poll(() => dates.slice()).toEqual([first])
   await expect(submit).toBeDisabled()
   release.resolve()
+  await expect(receipt(submissions[0]!)).toHaveText(expected(first))
   await date.fill(second)
   await expect(submit).toBeEnabled()
   await expect(card.getByRole("button")).toHaveCount(1)
@@ -558,12 +562,15 @@ test("reuses the loan date card for consecutive queries and restores the last su
   await expect(submit).toBeDisabled()
   expect(dates).toEqual([first, second])
   expect(new Set(submissions).size).toBe(2)
+  const both = receipt(submissions[0]!).or(receipt(submissions[1]!))
+  await expect(both).toHaveText([expected(first), expected(second)])
   await page.reload()
   await expect(date).toHaveValue(second)
   await expect(submit).toBeDisabled()
 
-  for (const [index, value] of dates.entries()) {
-    await expect(page.locator("#message-" + submissions[index])).toContainText(value)
+  await expect(both).toHaveText([expected(first), expected(second)])
+
+  for (const value of dates) {
     await expect(page.getByText("Loan fee query result for " + value, { exact: true })).toBeVisible()
   }
 
@@ -573,6 +580,23 @@ test("reuses the loan date card for consecutive queries and restores the last su
   await expect(submit).toBeEnabled()
   await date.fill(second)
   await expect(submit).toBeDisabled()
+  const parent = page.url()
+  const older = page.locator("#message-" + submissions[0])
+  const visible = await receipt(submissions[0]!).innerText()
+  await chooseUserMessageAction(page, older, "Copy message")
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(visible)
+
+  const fork = page.waitForRequest((request) =>
+    request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${sessionID}/fork`,
+  )
+
+  await chooseUserMessageAction(page, older, "Fork from here")
+  expect((await fork).postDataJSON()).toMatchObject({ before: submissions[0] })
+  await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
+  await expect(page.locator('[data-component="composer-editor"]')).toHaveText(visible)
+  await page.goto(parent)
+  await expect(date).toHaveValue(second)
+  await expect(both).toHaveText([expected(first), expected(second)])
   expect(business).toEqual(Array(2).fill("/api/rpc/opencode.action-input-card/submit"))
 })
 
@@ -595,7 +619,17 @@ test("copies and forks a historical date submission from its native message menu
     id: "msg_1003_later", created: 1700000003000,
   })
 
-  const history = [original, source, submission, later]
+  const booking = {
+    ...userMessage([userText("Continue the original request for partner_find_booking.")], { id: "msg_1004_booking", created: 1700000004000 }),
+    metadata: { actionInteraction: {
+      kind: "submit", source: { sessionID, messageID: source.id, callID: "prt_booking" },
+      revision: "booking", attemptID: "msg_1004_booking", label: "Booking lookup",
+      known: { reference: "PN-42" }, knownLabels: { reference: "预订号" },
+      submitted: { date: "2027-01-12" }, details: ["查询日期: 2027-01-12"],
+    } },
+  }
+
+  const history = [original, source, submission, later, booking]
   const writes: string[] = []
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname
@@ -618,8 +652,14 @@ test("copies and forks a historical date submission from its native message menu
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
   await chooseUserMessageAction(page, plain, "Copy message")
   await expect.poll(clipboard).toBe(later.text)
+  const partner = page.locator("#message-" + booking.id)
+  const partnerText = partner.locator('[data-slot="user-message-text"]')
+  await expect(partnerText).toHaveText(/^预订号[:：]\s*PN-42\s*·\s*查询日期[:：]\s*2027-01-12$/)
+  await chooseUserMessageAction(page, partner, "Copy message")
+  const shown = await partnerText.innerText()
+  await expect.poll(clipboard).toBe(shown)
   await editor.fill("Unsent parent draft")
-  await expect(row).toContainText("2026-12-18")
+  await expect(row.locator('[data-slot="user-message-text"]')).toHaveText("Loan date · EX-17 · Date: 2026-12-18")
   await row.screenshot({ path: info.outputPath("date-message.png") })
   const menu = await openUserMessageMenu(page, row)
   await expect(menu.getByRole("menuitem", { name: "Fork from here" })).toBeEnabled()
