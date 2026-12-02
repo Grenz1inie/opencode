@@ -255,3 +255,5 @@ presentations:
 `description` 告诉模型何时选这张卡。模型收到各候选的描述和 `resultId`，以及允许模型读取的 `status`。宿主读取 Widget 的 `value` 时使用用户可见的查询数据。为宿主授予 `show_action_result` 权限，并在业务子智能体说明中写明如何选择。例如，「用户只看费用时选费用。用户要先费用后清单时依次选择两条引用。已有查询结果时直接用它。」每次工具调用传入一个 `resultId`，聊天按调用顺序显示。用户可继续在同一会话使用已保存的结果。
 
 查询后应立即按业务返回顺序为每条记录出卡时，使用 `renderer.collection`。要由用户的本次需求决定卡片组合或顺序时，使用 `presentations`，并省略 `renderer`。两种声明各自可用于同一业务包里的不同 Action。
+
+![原生聊天先显示费用摘要，再显示可借清单](./screenshots/saved-result-fees-then-items.png)
