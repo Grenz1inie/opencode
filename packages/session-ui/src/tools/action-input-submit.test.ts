@@ -29,7 +29,7 @@ test("keeps a failed attempt available for retry and ignores completion after cl
   expect(transition(disposed, { type: "accepted", id })).toBe(disposed)
 })
 
-test("reopening an accepted card deliberately allows a new attempt", () => {
+test("changing the accepted value allows one new attempt directly", () => {
   const id = SessionMessage.ID.create()
   const first = { type: "start", attempt: { id, context: '{"date":"2027-03-12"}' } } as const
 
@@ -40,10 +40,7 @@ test("reopening an accepted card deliberately allows a new attempt", () => {
   const pending = transition({ type: "idle" }, first)
   const submitted = transition(pending, { type: "accepted", id })
 
-  expect(transition(pending, { type: "reopen" })).toBe(pending)
-  expect(transition(submitted, second)).toBe(submitted)
-
-  const reopened = transition(submitted, { type: "reopen" })
-
-  expect(transition(reopened, second)).toEqual({ type: "pending", attempt: second.attempt })
+  expect(transition(pending, second)).toBe(pending)
+  expect(transition(submitted, first)).toBe(submitted)
+  expect(transition(submitted, second)).toEqual({ type: "pending", attempt: second.attempt })
 })

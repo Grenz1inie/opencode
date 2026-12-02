@@ -279,7 +279,9 @@ it.live("accepts only the missing field on a card with a host-bound input", () =
 
     expect(message).toMatchObject({
       type: "user",
-      metadata: { actionInteraction: { known: { reference: "EX-17" }, details: ["date: 2027-03-12"] } },
+      metadata: { actionInteraction: {
+        known: { reference: "EX-17" }, submitted: { date: "2027-03-12" }, details: ["date: 2027-03-12"],
+      } },
     })
     expect(JSON.stringify(message)).not.toContain(boundDate)
     expect(JSON.stringify(message)).not.toContain("handover")
