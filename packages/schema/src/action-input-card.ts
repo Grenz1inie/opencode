@@ -28,7 +28,11 @@ export const Submit = Schema.Struct({
 })
 export type Submit = typeof Submit.Type
 
+export const Fork = Schema.Struct({ card: Card, revision: Submit.fields.revision })
+export type Fork = typeof Fork.Type
+
 const Submitted = Schema.Struct({ messageID: SessionMessage.ID })
+const Forked = Schema.Struct({ sessionID: SessionID })
 const error = Schema.toStandardSchemaV1(Schema.Null)
 
 export const Definition = Rpc.define({
@@ -38,6 +42,11 @@ export const Definition = Rpc.define({
       input: Schema.toStandardSchemaV1(Submit),
       output: Schema.toStandardSchemaV1(Submitted),
       errors: { Unavailable: error, InvalidAnswer: error, Conflict: error },
+    },
+    fork: {
+      input: Schema.toStandardSchemaV1(Fork),
+      output: Schema.toStandardSchemaV1(Forked),
+      errors: { Unavailable: error },
     },
   },
   events: {},

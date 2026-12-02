@@ -10,6 +10,7 @@ import { DatabaseBatch } from "../database/batch.js"
 import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
+import { ActionOutput } from "@opencode/action-ui"
 import { SessionCwdStore } from "./cwd-store.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
@@ -40,6 +41,7 @@ type MessageEvent = Exclude<
 
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 const encodeStoredUser = Schema.encodeSync(SessionStored.User)
+const readInputCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
 
 export class SessionAlreadyProjected extends Error {}
 
@@ -197,6 +199,27 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
 
   const forkedID = (seq: number) => SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_${seq}`)
+  const copyInputCard = Effect.fnUntraced(function* (part: SessionPartData) {
+    if (part.type !== "tool" || part.state.status !== "completed") return part
+    const card = Option.getOrUndefined(readInputCard(part.state.metadata?.actionInputCard))
+    if (!card) return part
+
+    const prompt = yield* db
+      .select({ seq: SessionMessageTable.seq })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.session_id, event.data.parentID), eq(SessionMessageTable.id, card.promptID)))
+      .get()
+      .pipe(Effect.orDie)
+    if (!prompt) return part
+
+    return {
+      ...part,
+      state: {
+        ...part.state,
+        metadata: { ...part.state.metadata, actionInputCard: { ...card, promptID: forkedID(prompt.seq) } },
+      },
+    }
+  })
   // The child stores the parent's inline media as blobs; the parent's rows are never rewritten.
   const media = yield* SessionBlob.ForkMedia
   let cursor = -1
@@ -232,6 +255,10 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
           time_updated: row.time_updated,
           // Split parents' envelopes carry no content, so only unsplit parents' inline media moves here.
           data: media ? yield* SessionBlob.externalizeRow(db, row.data) : row.data,
+        }
+        if (row.type === "assistant" && "content" in copy.data && copy.data.content) {
+          const content = yield* Effect.forEach(copy.data.content, copyInputCard)
+          return { ...copy, data: { ...copy.data, content } }
         }
         // A fork owns neither the original session's subagents nor its background jobs, and a summary
         // references the first message it kept, which the fork copied under a new ID.
@@ -286,7 +313,8 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       ).pipe(Effect.map((batches) => batches.flat()))
       const partValues: Array<typeof SessionPartTable.$inferInsert> = yield* Effect.forEach(storedParts, (part) =>
         Effect.gen(function* () {
-          const data = media ? SessionBlob.split(part.data) : undefined
+          const copied = yield* copyInputCard(part.data)
+          const data = media ? SessionBlob.split(copied) : undefined
           if (data?.moved) yield* SessionBlob.save(db, data.blobs)
           return {
             message_id: idMap.get(part.message_id)!,
@@ -296,7 +324,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
             call_id: part.call_id,
             time_created: part.time_created,
             time_updated: part.time_updated,
-            data: data?.data ?? part.data,
+            data: data?.data ?? copied,
           }
         }),
       )
@@ -319,7 +347,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
   const cut = event.data.boundary
   const prefix =
     cut.type === "before" && cut.beforeTool !== undefined
-      ? yield* copyForkPrefix(db, event, cut.beforeTool, forkedID(boundary.seq), media)
+      ? yield* copyForkPrefix(db, event, cut.beforeTool, forkedID(boundary.seq), media, copyInputCard)
       : false
   const lastSeq = prefix ? boundary.seq : copiedSeq
   if (lastSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, lastSeq)
@@ -333,6 +361,7 @@ const copyForkPrefix = Effect.fnUntraced(function* (
   callID: string,
   id: SessionMessage.ID,
   media: boolean,
+  copyInputCard: (part: SessionPartData) => Effect.Effect<SessionPartData>,
 ) {
   const row = yield* db
     .select()
@@ -365,7 +394,7 @@ const copyForkPrefix = Effect.fnUntraced(function* (
     agent: assistant.agent,
     model: assistant.model,
     metadata: assistant.metadata,
-    content: content.map((part) => SessionHistory.encodePart(part)),
+    content: yield* Effect.forEach(content, (part) => copyInputCard(SessionHistory.encodePart(part))),
     time: { created: row.time_created, completed: DateTime.toEpochMillis(call.time.created) },
   }
   const stored = media ? yield* SessionBlob.externalizeRow(db, data) : data

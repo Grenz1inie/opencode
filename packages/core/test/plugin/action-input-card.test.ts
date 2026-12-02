@@ -292,10 +292,11 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     expect(yield* sessions.inbox(parentID)).toEqual([])
 
     const parentHistory = yield* sessions.messages({ sessionID: parentID, order: "asc" })
-    const child = yield* sessions.fork({ sessionID: parentID, before: submit.submissionID })
+    const forked = yield* client.fork({ card: submit.card, revision: submit.revision })
+    const child = yield* sessions.get(forked.sessionID)
     const history = yield* sessions.messages({ sessionID: child.id, order: "asc" })
 
-    expect(child.fork?.sessionID).toBe(parentID)
+    expect(child.fork).toEqual({ sessionID: parentID, boundary: { type: "through", messageID: submit.card.messageID } })
     expect(history.map((message) => message.type)).toEqual(["user", "assistant"])
 
     const original = history[0]

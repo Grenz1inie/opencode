@@ -109,6 +109,7 @@ type CompactInput = Parameters<Session.Handle["compact"]>[0] & { sessionID: Sess
 type ForkInput = {
   sessionID: SessionSchema.ID
   before?: SessionMessage.ID
+  through?: SessionMessage.ID
   beforeTool?: string
 }
 
@@ -365,23 +366,24 @@ const layer = Layer.effect(
       }),
       fork: Effect.fn("Session.fork")(function* (input) {
         const parent = yield* result.get(input.sessionID)
+        const boundaryID = input.before ?? input.through
         const boundary = yield* db
           .select({ id: SessionMessageTable.id, type: SessionMessageTable.type })
           .from(SessionMessageTable)
           .where(
             and(
               eq(SessionMessageTable.session_id, input.sessionID),
-              input.before ? eq(SessionMessageTable.id, input.before) : undefined,
+              boundaryID ? eq(SessionMessageTable.id, boundaryID) : undefined,
             ),
           )
           .orderBy(desc(SessionMessageTable.seq))
           .limit(1)
           .get()
           .pipe(Effect.orDie)
-        if (!boundary && input.before)
+        if (!boundary && boundaryID)
           return yield* new MessageNotFoundError({
             sessionID: input.sessionID,
-            messageID: input.before,
+            messageID: boundaryID,
           })
         if (!boundary) return yield* new ForkEmptyError({ sessionID: input.sessionID })
         const sessionID = SessionSchema.ID.create()

@@ -35,27 +35,35 @@ export const Plugin: {
   effect: Effect.fn("ActionInputCardRuntime.Plugin")(function* (ctx: Context) {
     const sessions = yield* Session.Service
     const tools = yield* Tool.Service
+    const unavailableMessage = "This input card is unavailable in this session."
+    const findCard = Effect.fnUntraced(function* (card: ActionInputCard.Submit["card"]) {
+      const session = yield* sessions.get(card.sessionID).pipe(Effect.orElseSucceed(() => undefined))
+      if (!session || !sameLocation(session.location, ctx.location)) return
+
+      const message = yield* sessions.message({
+        sessionID: session.id, messageID: card.messageID, before: session.revert?.messageID,
+      })
+      if (message?.type !== "assistant") return
+      const part = message.content.find((part) => part.type === "tool" && part.id === card.callID)
+      if (part?.type !== "tool" || part.state.status !== "completed") return
+
+      const source = Option.getOrUndefined(readCard(part.state.metadata?.actionInputCard))
+      const view = Option.getOrUndefined(readView(part.state.metadata?.actionOutput))?.view
+      if (source && sameLocation(source.location, session.location) && view?.format === "a2ui")
+        return { session, message, part: { ...part, state: part.state }, source, view }
+    })
 
     yield* ctx.rpc
       .register(ActionInputCard.Definition, {
         submit: (input, call) =>
           Effect.gen(function* () {
-            const unavailable = () => call.error("Unavailable", "This input card is unavailable in this session.", null)
+            const unavailable = () => call.error("Unavailable", unavailableMessage, null)
             const invalidAnswer = (message: string) => call.error("InvalidAnswer", message, null)
-            const sessionID = input.card.sessionID
-            const session = yield* sessions.get(sessionID).pipe(Effect.mapError(unavailable))
-            if (!sameLocation(session.location, ctx.location)) return yield* Effect.fail(unavailable())
+            const resolved = yield* findCard(input.card)
+            if (!resolved) return yield* Effect.fail(unavailable())
 
-            const before = session.revert?.messageID
-            const message = yield* sessions.message({ sessionID, messageID: input.card.messageID, before })
-            if (message?.type !== "assistant") return yield* Effect.fail(unavailable())
-            const part = message.content.find((part) => part.type === "tool" && part.id === input.card.callID)
-            if (part?.type !== "tool" || part.state.status !== "completed") return yield* Effect.fail(unavailable())
-
-            const source = Option.getOrUndefined(readCard(part.state.metadata?.actionInputCard))
-            const view = Option.getOrUndefined(readView(part.state.metadata?.actionOutput))?.view
-            if (!source || !sameLocation(source.location, session.location) || view?.format !== "a2ui")
-              return yield* Effect.fail(unavailable())
+            const { session, message, part, source, view } = resolved
+            const sessionID = session.id
             if (source.revision !== input.revision)
               return yield* Effect.fail(
                 call.error("Unavailable", "This input card revision does not match its saved template.", null),
@@ -81,7 +89,7 @@ export const Plugin: {
               return yield* Effect.fail(unavailable())
             if (tool?.available && !(yield* tool.available(request))) return yield* Effect.fail(unavailable())
 
-            const original = yield* sessions.message({ sessionID, messageID: source.promptID, before })
+            const original = yield* sessions.message({ sessionID, messageID: source.promptID, before: session.revert?.messageID })
             if (original?.type !== "user") return yield* Effect.fail(unavailable())
             const submitted = input.action.context
             const missing = source.fields.find((field) => !Object.hasOwn(submitted, field))
@@ -127,6 +135,17 @@ export const Plugin: {
               )
 
             return { messageID: input.submissionID }
+          }),
+        fork: (input, call) =>
+          Effect.gen(function* () {
+            const unavailable = () => call.error("Unavailable", unavailableMessage, null)
+            const resolved = yield* findCard(input.card)
+            if (!resolved || !resolved.message.time.completed || resolved.source.revision !== input.revision)
+              return yield* Effect.fail(unavailable())
+
+            const child = yield* sessions.fork({ sessionID: resolved.session.id, through: resolved.message.id })
+              .pipe(Effect.mapError(unavailable))
+            return { sessionID: child.id }
           }),
       })
       .pipe(Effect.orDie)
