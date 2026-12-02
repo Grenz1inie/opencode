@@ -99,6 +99,7 @@ export const {
     actionFollowup?: ActionFollowupHost
     submitInputCard?: SubmitInputCard
     forkInputCard?: ForkInputCard
+    draftWidgetPrompt?: (sessionID: string, text: string) => void
     actionHistory?: {
       render: (messageID: string) => JSX.Element
       hasResult: (card: ActionFollowup.Card) => boolean
@@ -145,6 +146,9 @@ export const {
       },
       get forkInputCard() {
         return props.forkInputCard
+      },
+      get draftWidgetPrompt() {
+        return props.draftWidgetPrompt
       },
       get actionHistory() {
         return props.actionHistory

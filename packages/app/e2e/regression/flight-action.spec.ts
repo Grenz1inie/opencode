@@ -690,6 +690,7 @@ test("runs one declared A2UI offer action and shows an unconfirmed result", asyn
 
 test("fills an editable draft from a business A2UI button without sending", async ({ page }) => {
   const question = "Compare this offer with the other results"
+
   const view: JsonValue = {
     id: "draft-offer",
     label: "Saved offer",
@@ -712,7 +713,9 @@ test("fills an editable draft from a business A2UI button without sending", asyn
     messages: [userMessage(), assistantMessage([toolPart("prt_draft_offer", "find_offer", "completed", {}, {
       metadata: { actionOutput: { outputs: {}, view } },
     })])],
-    onPrompt: () => { sent++ },
+    onPrompt: () => {
+      sent++
+    },
   })
 
   const editor = page.locator('[data-component="composer-editor"]')

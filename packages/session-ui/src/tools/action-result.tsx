@@ -84,6 +84,14 @@ export function ActionResult(
     }
   })
 
+  const draftPrompt = createMemo(() => {
+    const sessionID = props.sessionID ?? data.sessionID
+    const insert = data.draftWidgetPrompt
+
+    if (sessionID && insert && props.status === "completed" && !props.readOnly)
+      return (text: string) => insert(sessionID, text)
+  })
+
   const legacy = createMemo(() =>
     props.tool === FlightAction.definition.name && !Object.hasOwn(props.metadata, "actionOutput")
       ? Option.getOrUndefined(legacyView(props.metadata.flightAction))
@@ -338,7 +346,13 @@ export function ActionResult(
                     {(id) => (
                       <Show when={batch().records.get(id)}>
                         {(record) => (
-                          <A2uiCard template={batch().template} attributes={record().attributes} recordID={id} followup={controls()} />
+                          <A2uiCard
+                            template={batch().template}
+                            attributes={record().attributes}
+                            recordID={id}
+                            followup={controls()}
+                            draftPrompt={draftPrompt()}
+                          />
                         )}
                       </Show>
                     )}
@@ -348,7 +362,13 @@ export function ActionResult(
             </Match>
             <Match when={widget()?.a2ui} keyed>
               {(a2ui) => (
-                <A2uiCard template={a2ui.template} attributes={a2ui.attributes} followup={controls()} inputCard={inputCard()} />
+                <A2uiCard
+                  template={a2ui.template}
+                  attributes={a2ui.attributes}
+                  followup={controls()}
+                  inputCard={inputCard()}
+                  draftPrompt={draftPrompt()}
+                />
               )}
             </Match>
             <Match when={widget()?.tree}>

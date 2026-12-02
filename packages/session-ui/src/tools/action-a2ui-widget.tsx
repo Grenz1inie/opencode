@@ -27,6 +27,10 @@ const readAgentFunction = Schema.decodeUnknownSync(Schema.Struct({
 
 const readInputAction = Schema.decodeUnknownOption(ActionInputCard.Action)
 
+const readDraftText = Schema.decodeUnknownOption(Schema.NonEmptyString)
+
+const draftEvent = "opencode.draftPrompt"
+
 const catalog = basicCatalog.derive<LitComponentApi>({
   catalogId: basicCatalog.id,
   components: ["Button", "Column", "DateTimeInput", "Row", "Text"],
@@ -38,6 +42,7 @@ export default function ActionA2uiWidget(props: {
   attributes: Schema.JsonObject
   recordID?: string
   followup?: A2uiFollowup
+  draftPrompt?: (text: string) => void
   inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & Pick<ActionOutput.InputCard, "event" | "fields"> & {
     submit: SubmitInputCard
     fork?: ForkInputCard
@@ -105,19 +110,28 @@ export default function ActionA2uiWidget(props: {
   const isSubmit = (name: string, component: string) =>
     props.inputCard?.event.name === name && props.inputCard.event.component === component
 
-  // Basic Catalog uses checks to disable its native button.
-  const checked = createMemo(() => buttons.map((button) => {
+  const isDraft = (name: string) =>
+    name === draftEvent && !props.followup?.operations.some((operation) => operation.id === name)
+
+  const enabled = (button: (typeof buttons)[number]) => {
     const action = button.action
 
-    const enabled = "event" in action
-      ? (isSubmit(action.event.name, button.id) ? submission.enabled() && !forking() : allowed(action.event.name))
-      : allowed(action.functionCall.args.operation, props.recordID)
+    if (!("event" in action)) return allowed(action.functionCall.args.operation, props.recordID)
 
-    return {
-      ...button,
-      "@checks": enabled ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
-    }
-  }))
+    const name = action.event.name
+
+    if (isSubmit(name, button.id)) return submission.enabled() && !forking()
+
+    if (isDraft(name)) return !!props.draftPrompt
+
+    return allowed(name)
+  }
+
+  // Basic Catalog uses checks to disable its native button.
+  const checked = createMemo(() => buttons.map((button) => ({
+    ...button,
+    "@checks": enabled(button) ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
+  })))
 
   const initial = checked()
 
@@ -147,6 +161,10 @@ export default function ActionA2uiWidget(props: {
   const actions = surface.onAction.subscribe((message) => {
     if (message.surfaceId !== surfaceId) return
     const { sourceComponentId, name } = message
+
+    if (!buttons.some(({ id, action }) => id === sourceComponentId && "event" in action && action.event.name === name))
+      return
+
     const input = props.inputCard
 
     if (input && isSubmit(name, sourceComponentId)) {
@@ -163,12 +181,15 @@ export default function ActionA2uiWidget(props: {
       return
     }
 
-    if (!allowed(name)) return
+    if (isDraft(name)) {
+      const text = Option.getOrUndefined(readDraftText(message.context?.text))
 
-    if (!buttons.some(({ id, action }) => id === sourceComponentId && "event" in action && action.event.name === name))
+      if (text?.trim()) props.draftPrompt?.(text)
+
       return
+    }
 
-    props.followup?.run(name)
+    if (allowed(name)) props.followup?.run(name)
   })
 
   onCleanup(() => actions.unsubscribe())
