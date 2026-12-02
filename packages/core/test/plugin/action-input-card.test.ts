@@ -73,6 +73,7 @@ const issuedCard = Effect.fnUntraced(function* () {
                 description: "Look up the requested schedule.",
                 inputs: {
                   reference: { type: "lightning__textType", is_required: true },
+                  internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
                   date: { type: "lightning__dateType", is_required: true, is_user_input: true },
                 },
                 inputCard: {
@@ -105,7 +106,7 @@ const issuedCard = Effect.fnUntraced(function* () {
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
   const callID = "schedule-date-card"
-  const input = { reference: "EX-17" }
+  const input = { reference: "EX-17", internal: "saved-private-value" }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
     ...event,
@@ -189,7 +190,7 @@ it.live("admits one user prompt from the old card across concurrent and delivere
       recorded,
       recorded,
     ])
-    expect(yield* sessions.inbox(sessionID)).toHaveLength(1)
+    expect(yield* sessions.inbox(sessionID)).toMatchObject([{ delivery: "steer" }])
     yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: submit.submissionID })
     expect(yield* client.submit(submit)).toEqual(recorded)
     expect(yield* sessions.inbox(sessionID)).toEqual([])
@@ -203,6 +204,7 @@ it.live("admits one user prompt from the old card across concurrent and delivere
     expect(message.text).toContain("Show fees")
     expect(message.text).toContain("2027-03-12")
     expect(message.text).not.toContain("EX-99")
+    expect(message.text).not.toContain("saved-private-value")
     expect(targetCalls).toEqual([])
   }),
 )
