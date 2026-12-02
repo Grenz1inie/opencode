@@ -493,7 +493,7 @@ export type AutomationTarget = { session: SessionID; subagent?: never } | { suba
 
 export type SessionForkBoundary =
   | { type: "before"; messageID: SessionMessageID; beforeTool?: string }
-  | { type: "through"; messageID: SessionMessageID }
+  | { type: "through"; messageID: SessionMessageID; throughTool?: string }
 
 export type SessionMessageAgentSelected = {
   id: SessionMessageID
@@ -4166,7 +4166,7 @@ export type ExperimentalSessionImportInput = {
       readonly sessionID: string
       readonly boundary:
         | { readonly type: "before"; readonly messageID: string; readonly beforeTool?: string }
-        | { readonly type: "through"; readonly messageID: string }
+        | { readonly type: "through"; readonly messageID: string; readonly throughTool?: string }
     }
     readonly projectID: string
     readonly agent?: string

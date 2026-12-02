@@ -305,7 +305,7 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     expect(yield* sessions.inbox(parentID)).toEqual([])
 
     const parentHistory = yield* sessions.messages({ sessionID: parentID, order: "asc" })
-    expect(parentHistory.find((message) => message.type === "assistant")?.content.map((part) => part.id)).toEqual([
+    expect(parentHistory.find((message) => message.type === "assistant")?.content.map((part) => part.type === "tool" ? part.id : part.type)).toEqual([
       submit.card.callID, laterResult,
     ])
 
@@ -313,7 +313,10 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     const child = yield* sessions.get(forked.sessionID)
     const history = yield* sessions.messages({ sessionID: child.id, order: "asc" })
 
-    expect(child.fork).toEqual({ sessionID: parentID, boundary: { type: "through", messageID: submit.card.messageID } })
+    expect(child.fork).toEqual({
+      sessionID: parentID,
+      boundary: { type: "through", messageID: submit.card.messageID, throughTool: submit.card.callID },
+    })
     expect(history.map((message) => message.type)).toEqual(["user", "assistant"])
 
     const original = history[0]
@@ -321,7 +324,7 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     if (original?.type !== "user" || card?.type !== "assistant")
       return yield* Effect.die("The fork did not copy the source prompt and card")
 
-    expect(card.content.map((part) => part.id)).toEqual([submit.card.callID])
+    expect(card.content.map((part) => part.type === "tool" ? part.id : part.type)).toEqual([submit.card.callID])
 
     const third = {
       ...second,

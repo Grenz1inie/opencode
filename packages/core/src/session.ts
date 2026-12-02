@@ -111,6 +111,7 @@ type ForkInput = {
   before?: SessionMessage.ID
   through?: SessionMessage.ID
   beforeTool?: string
+  throughTool?: string
 }
 
 export {
@@ -410,7 +411,13 @@ const layer = Layer.effect(
                   messageID: boundary.id,
                   beforeTool: boundary.type === "assistant" ? input.beforeTool : undefined,
                 }
-              : { type: "through", messageID: boundary.id },
+              : {
+                  type: "through",
+                  messageID: boundary.id,
+                  ...(boundary.type === "assistant" && input.throughTool !== undefined && {
+                    throughTool: input.throughTool,
+                  }),
+                },
             ...inherited,
           })
           .pipe(Effect.provideService(SessionBlob.ForkMedia, media))

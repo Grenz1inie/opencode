@@ -143,7 +143,9 @@ export const Plugin: {
             if (!resolved || !resolved.message.time.completed || resolved.source.revision !== input.revision)
               return yield* Effect.fail(unavailable())
 
-            const child = yield* sessions.fork({ sessionID: resolved.session.id, through: resolved.message.id })
+            const child = yield* sessions.fork({
+              sessionID: resolved.session.id, through: resolved.message.id, throughTool: input.card.callID,
+            })
               .pipe(Effect.mapError(unavailable))
             return { sessionID: child.id }
           }),

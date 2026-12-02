@@ -145,13 +145,15 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .pipe(Effect.orDie)
   if (!boundary)
     return yield* Effect.die(new Error(`Fork boundary message not found: ${event.data.boundary.messageID}`))
+  const cut = event.data.boundary
+  const tool = cut.type === "before" ? cut.beforeTool : cut.throughTool
   const copied = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
     .where(
       and(
         eq(SessionMessageTable.session_id, event.data.parentID),
-        event.data.boundary.type === "before"
+        cut.type === "before" || tool !== undefined
           ? lt(SessionMessageTable.seq, boundary.seq)
           : lte(SessionMessageTable.seq, boundary.seq),
       ),
@@ -344,11 +346,9 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 
     cursor = rows.at(-1)!.seq
   }
-  const cut = event.data.boundary
-  const prefix =
-    cut.type === "before" && cut.beforeTool !== undefined
-      ? yield* copyForkPrefix(db, event, cut.beforeTool, forkedID(boundary.seq), media, copyInputCard)
-      : false
+  const prefix = tool !== undefined
+    ? yield* copyForkPrefix(db, event, tool, cut.type, forkedID(boundary.seq), media, copyInputCard)
+    : false
   const lastSeq = prefix ? boundary.seq : copiedSeq
   if (lastSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, lastSeq)
   if (event.data.instructions)
@@ -359,6 +359,7 @@ const copyForkPrefix = Effect.fnUntraced(function* (
   db: DatabaseService,
   event: typeof SessionEvent.Forked.Type,
   callID: string,
+  cut: "before" | "through",
   id: SessionMessage.ID,
   media: boolean,
   copyInputCard: (part: SessionPartData) => Effect.Effect<SessionPartData>,
@@ -380,22 +381,23 @@ const copyForkPrefix = Effect.fnUntraced(function* (
   if (assistant.type !== "assistant") return false
   const index = assistant.content.findIndex((part) => part.type === "tool" && part.id === callID)
   const call = assistant.content[index]
-  if (call?.type !== "tool" || index === 0) return false
-  // Completion timestamps have millisecond precision. An earlier parallel call that settled in the
-  // same tick may already contain a result from after the cut; only copy provably settled results.
-  const content = assistant.content
-    .slice(0, index)
-    .filter(
-      (part) =>
+  if (call?.type !== "tool" || (cut === "through" && call.state.status !== "completed")) return false
+  // Before a running call, only copy results provably settled before it started.
+  const content = cut === "through"
+    ? assistant.content.slice(0, index + 1)
+    : assistant.content.slice(0, index).filter((part) =>
         part.type === "text" || (part.time?.completed && DateTime.isLessThan(part.time.completed, call.time.created)),
-    )
+      )
   if (!content.length) return false
   const data = {
     agent: assistant.agent,
     model: assistant.model,
     metadata: assistant.metadata,
     content: yield* Effect.forEach(content, (part) => copyInputCard(SessionHistory.encodePart(part))),
-    time: { created: row.time_created, completed: DateTime.toEpochMillis(call.time.created) },
+    time: {
+      created: row.time_created,
+      completed: DateTime.toEpochMillis(cut === "through" ? call.time.completed ?? call.time.created : call.time.created),
+    },
   }
   const stored = media ? yield* SessionBlob.externalizeRow(db, data) : data
   yield* db
