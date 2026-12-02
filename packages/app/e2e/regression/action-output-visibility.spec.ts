@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
-import { assistantMessage, directory, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, type EventPayload } from "../utils/timeline"
+import { assistantMessage, chooseUserMessageAction, directory, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, type EventPayload } from "../utils/timeline"
 
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
@@ -482,4 +482,15 @@ test("offers only the business action on the loan date card", async ({ page }) =
   const card = page.getByRole("region", { name: "Loan date" })
   await expect(card.getByRole("button", { name: "提交给模型" })).toBeEnabled()
   await expect(card.getByRole("button")).toHaveCount(1)
+
+  const parent = page.url()
+  const message = page.locator('[data-timeline-row="UserMessage"]')
+  const request = page.waitForRequest((request) =>
+    request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${sessionID}/fork`,
+  )
+  await chooseUserMessageAction(page, message, "Fork from here")
+  expect((await request).postDataJSON()).toMatchObject({ before: userID })
+  await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
+  await page.goto(parent)
+  await expect(card.getByRole("button", { name: "提交给模型" })).toBeEnabled()
 })

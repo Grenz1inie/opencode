@@ -80,7 +80,7 @@ export function ActionResult(
     const card = Option.getOrUndefined(readInputCardSource(source()))
 
     if (saved && card) {
-      return { card, revision: saved.revision, event: saved.event, fields: saved.fields, submit, fork: data.forkInputCard }
+      return { card, revision: saved.revision, event: saved.event, fields: saved.fields, submit }
     }
   })
 
