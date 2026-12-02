@@ -24,7 +24,7 @@ const it = testEffect(
   ),
 )
 
-const issuedCard = Effect.fnUntraced(function* () {
+const issuedCard = Effect.fnUntraced(function* (boundDate?: string) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
@@ -75,11 +75,12 @@ const issuedCard = Effect.fnUntraced(function* () {
                   reference: { type: "lightning__textType", is_required: true },
                   internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
                   date: { type: "lightning__dateType", is_required: true, is_user_input: true },
+                  ...(boundDate && { handover: { type: "lightning__dateType", is_required: true, is_user_input: true } }),
                 },
                 inputCard: {
                   widget: "date-card",
                   event: "submit",
-                  fields: ["date"],
+                  fields: boundDate ? ["date", "handover"] : ["date"],
                   bindings: { reference: "reference" },
                 },
                 outputs: { receipt: { type: "text" } },
@@ -106,7 +107,7 @@ const issuedCard = Effect.fnUntraced(function* () {
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
   const callID = "schedule-date-card"
-  const input = { reference: "EX-17", internal: "saved-private-value" }
+  const input = { reference: "EX-17", internal: "saved-private-value", ...(boundDate && { handover: boundDate }) }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
     ...event,
@@ -116,7 +117,10 @@ const issuedCard = Effect.fnUntraced(function* () {
   })
   yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: callID, name })
   yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: callID, input, executed: false })
-  const snapshot = yield* tools.snapshot()
+  const snapshot = yield* tools.snapshot(undefined, boundDate ? {
+    context: { sessionID, agent, subagent: { name: "loan.fixture", version: "v1", bindings: { handover: boundDate } } },
+    actions: new Set([name]),
+  } : undefined)
   const result = yield* Effect.raceFirst(
     bus.subscribe(Form.Event.Created).pipe(
       Stream.filter((entry) => entry.data.form.sessionID === sessionID),
@@ -134,7 +138,6 @@ const issuedCard = Effect.fnUntraced(function* () {
       actionInputCard: {
         action: name,
         promptID,
-        fields: ["date"],
         event: { name: "submit", component: "send" },
       },
       actionOutput: { view: { ...template, id: "date-card", attributes: { reference: "EX-17" } } },
@@ -169,11 +172,13 @@ const issuedCard = Effect.fnUntraced(function* () {
       context: { date: "2027-03-12" },
     },
   } satisfies ActionInputCard.Submit
-  return { bus, host, sessions, submit, targetCalls }
+  return { bus, host, sessions, submit, targetCalls, cardMetadata: result.metadata?.actionInputCard }
 })
 
 it.live("completes the tool with a registered input card instead of opening a form", () =>
-  issuedCard().pipe(Effect.asVoid),
+  issuedCard().pipe(Effect.tap(({ cardMetadata }) => Effect.sync(() => {
+    expect(cardMetadata?.fields).toEqual(["date"])
+  })), Effect.asVoid),
 )
 
 it.live("admits one user prompt from the old card across concurrent and delivered retries", () =>
@@ -229,5 +234,35 @@ it.live("rejects missing and invalid dates, extra source fields, and cards outsi
     expect(yield* sessions.inbox(submit.card.sessionID)).toEqual([])
     expect(yield* sessions.inbox(foreign.id)).toEqual([])
     expect(targetCalls).toEqual([])
+  }),
+)
+
+it.live("accepts only the missing field on a card with a host-bound input", () =>
+  Effect.gen(function* () {
+    const boundDate = "2027-03-19"
+    const { bus, host, sessions, submit, cardMetadata } = yield* issuedCard(boundDate)
+    const client = host.rpc(ActionInputCard.Definition)
+    const sessionID = submit.card.sessionID
+
+    expect(yield* client.submit(submit)).toEqual({ messageID: submit.submissionID })
+    expect(cardMetadata?.fields).toEqual(["date"])
+
+    const extra = { date: "2027-03-12", handover: "2027-03-22" }
+    expect(yield* client.submit({
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: extra },
+    }).pipe(Effect.flip)).toMatchObject({ type: "InvalidAnswer" })
+
+    expect(yield* sessions.inbox(sessionID)).toHaveLength(1)
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: submit.submissionID })
+    const message = yield* sessions.message({ sessionID, messageID: submit.submissionID })
+
+    expect(message).toMatchObject({
+      type: "user",
+      metadata: { actionInteraction: { known: { reference: "EX-17" }, details: ["date: 2027-03-12"] } },
+    })
+    expect(JSON.stringify(message)).not.toContain(boundDate)
+    expect(JSON.stringify(message)).not.toContain("handover")
   }),
 )
