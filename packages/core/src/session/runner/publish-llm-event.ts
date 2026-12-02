@@ -592,7 +592,10 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
       return yield* Effect.die(new Error(`Tool execution name changed for ${id}: ${tool.name} -> ${name}`))
     if (tool.settled) return yield* Effect.die(new Error(`Duplicate tool execution: ${id}`))
     tool.settled = true
-    if (result.action && ActionOutput.automaticallyDisplayed(result.metadata)) tool.automaticallyDisplayed = true
+    if (
+      (result.action && ActionOutput.automaticallyDisplayed(result.metadata)) ||
+      (name === "show_action_result" && Array.isArray(result.metadata?.actionResultSelections) && result.metadata.actionResultSelections.length > 0)
+    ) tool.automaticallyDisplayed = true
     LiveToolMetadata.clear(assistantMessageID, id)
     const content = result.content
     if (!isReadonlyArrayNonEmpty(content)) return yield* Effect.die(new Error(`Tool execution has no content: ${id}`))

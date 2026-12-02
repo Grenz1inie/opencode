@@ -169,6 +169,7 @@ export const dict = {
   "ui.common.file": "文件",
   "ui.common.back": "返回",
   "ui.common.cancel": "取消",
+  "ui.actionOutput.details": "结果详情",
   "ui.actionOutput.historyFailed": "办理失败",
   "ui.actionOutput.followupUnconfirmed": "结果待核实",
   "ui.common.confirm": "确认",

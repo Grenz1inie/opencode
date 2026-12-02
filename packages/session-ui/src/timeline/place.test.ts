@@ -58,11 +58,16 @@ describe("place", () => {
       metadata: { actionResultSelection: { id: "case-result" } },
     })
 
+    const batch = storyTool("batch", "show_action_result", "completed", {}, {
+      metadata: { actionResultSelections: [{ id: "case-result" }, { id: "summary-result" }] },
+    })
+
     const detail = custom({ tools: { placement: "grouped" } })
 
     for (const timeline of ["current", "next"] as const) {
       expect(placeContent(stored, detail, timeline).placement).toBe("hidden")
       expect(placeContent(selected, detail, timeline)).toMatchObject({ placement: "separate", group: "part" })
+      expect(placeContent(batch, detail, timeline)).toMatchObject({ placement: "separate", group: "part" })
     }
   })
 

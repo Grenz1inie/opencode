@@ -9,7 +9,7 @@ import { Option, Schema } from "effect"
 import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
 import { useData } from "../context"
 import type { AgentFunctionMessage, A2uiFollowup } from "./action-a2ui-widget"
-import { actionResultSelection } from "./action-result-state"
+import { actionResultSelections } from "./action-result-state"
 import { ActionWidget, renderActionWidget } from "./action-widget"
 import { createCardChange, type CardChangeHost } from "./card-change"
 import { FlightFailure, FlightWidget } from "./flight-widget"
@@ -49,15 +49,27 @@ type FollowupCard = {
 
 const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
 
-export function ActionResult(
-  props: Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID"> & { frozenRevision?: string; readOnly?: boolean },
-) {
+type ResultProps = Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID"> & {
+  frozenRevision?: string
+  readOnly?: boolean
+}
+
+export function ActionResult(props: ResultProps) {
+  const selections = createMemo(() => actionResultSelections(props.metadata))
+
+  return (
+    <For each={selections()} fallback={<ResultCard {...props} />}>
+      {(selection) => <ResultCard {...props} selection={selection} />}
+    </For>
+  )
+}
+
+function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection }) {
   const i18n = useI18n()
   const data = useData()
-  const selection = createMemo(() => actionResultSelection(props.metadata))
 
   const initial = createMemo(() => {
-    const selected = selection()
+    const selected = props.selection
 
     return selected
       ? ActionOutput.selectedPresentation(selected)
@@ -66,7 +78,7 @@ export function ActionResult(
 
   const source = createMemo(() => {
     const sessionID = props.sessionID ?? data.sessionID
-    const { messageID, callID } = selection()?.origin ?? props
+    const { messageID, callID } = props.selection?.origin ?? props
 
     if (sessionID && messageID && callID) return { sessionID, messageID, callID }
   })
@@ -110,7 +122,7 @@ export function ActionResult(
   const followupCard = createMemo<FollowupCard | undefined>(() => {
     const host = data.actionFollowup
     const card = source()
-    const follows = selection()?.origin.followup ?? (props.metadata.actionFollowup === true)
+    const follows = props.selection?.origin.followup ?? (props.metadata.actionFollowup === true)
 
     if (props.readOnly || !host || !card || !follows || (!props.frozenRevision && data.actionHistory?.hasResult(card))) return
 
@@ -208,7 +220,7 @@ export function ActionResult(
 
     if (updated) {
       const answer = Option.getOrUndefined(presentation(updated.output))
-      const selected = selection()
+      const selected = props.selection
 
       return answer && selected?.renderer && selected.renderer.widget === answer.view?.id
         ? ActionOutput.selectedPresentation({ ...selected, result: answer })
@@ -292,6 +304,20 @@ export function ActionResult(
 
   const output = createMemo(() => visible().length ? JSON.stringify(Object.fromEntries(visible()), null, 2) : undefined)
 
+  const details = createMemo(() => {
+    const selected = props.selection
+
+    if (!selected || !(widget()?.a2ui || widget()?.tree)) return output()
+
+    if (selected.choice) return
+    const rendered = selected.renderer?.output
+
+    if (!rendered) return output()
+    const extra = visible().filter(([name]) => name !== rendered)
+
+    return extra.length ? JSON.stringify(Object.fromEntries(extra), null, 2) : undefined
+  })
+
   const empty = createMemo(() => {
     const batch = collection()
 
@@ -314,7 +340,7 @@ export function ActionResult(
   })
 
   return (
-    <Show when={props.frozenRevision || selection()?.choice || !source() || !data.actionHistory?.hasResult(source()!)}>
+    <Show when={props.frozenRevision || props.selection?.choice || !source() || !data.actionHistory?.hasResult(source()!)}>
     <div data-component="action-result">
       <Switch>
         <Match when={status() === "streaming" || status() === "running"}>
@@ -395,7 +421,7 @@ export function ActionResult(
           <Show
             when={diagnostic()}
             fallback={
-              <Show when={output()}>
+              <Show when={details()}>
                 {(text) => (
                   <details>
                     <summary>{i18n.t("ui.actionOutput.details")}</summary>

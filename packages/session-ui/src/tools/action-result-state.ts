@@ -6,8 +6,18 @@ import type { ToolProps } from "./tool-renderer"
 
 const readSelection = Schema.decodeUnknownOption(ActionOutput.Selection)
 
+const readSelections = Schema.decodeUnknownOption(Schema.Array(ActionOutput.Selection))
+
 export function actionResultSelection(metadata: ToolProps["metadata"] | undefined) {
   return Option.getOrUndefined(readSelection(metadata?.actionResultSelection))
+}
+
+export function actionResultSelections(metadata: ToolProps["metadata"] | undefined) {
+  if (metadata?.actionResultSelections !== undefined)
+    return Option.getOrElse(readSelections(metadata.actionResultSelections), () => [])
+  const single = actionResultSelection(metadata)
+
+  return single ? [single] : []
 }
 
 export function isStoredActionResult(metadata: ToolProps["metadata"] | undefined) {
@@ -19,6 +29,7 @@ export function isActionResult(tool: string, metadata: ToolProps["metadata"]) {
     tool === CustomerReviews.name ||
     metadata.actionFollowup === true ||
     Object.hasOwn(metadata, "actionResultSelection") ||
+    Object.hasOwn(metadata, "actionResultSelections") ||
     Object.hasOwn(metadata, "actionOutput") ||
     Object.hasOwn(metadata, "actionDiagnostic")
 }
