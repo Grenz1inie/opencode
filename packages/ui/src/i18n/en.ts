@@ -155,7 +155,6 @@ const source = {
   "ui.actionOutput.interaction.unsupported": "Widget {{widget}} uses an unsupported action ({{action}}).",
   "ui.actionOutput.interaction.linkBlocked": "Widget {{widget}} cannot open the URL for {{action}}.",
   "ui.actionOutput.interaction.failed": "Widget {{widget}} could not complete {{action}}.",
-  "ui.actionOutput.inputRefill": "Fill again",
   "ui.actionOutput.followupUnavailable": "This operation is unavailable for the current Action result.",
   "ui.actionOutput.followupConflict": "This Action result has a newer revision.",
   "ui.actionOutput.followupCondition": "The current business state does not allow this operation.",

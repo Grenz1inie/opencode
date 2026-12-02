@@ -29,7 +29,7 @@ test("keeps a failed attempt available for retry and ignores completion after cl
   expect(transition(disposed, { type: "accepted", id })).toBe(disposed)
 })
 
-test("reopening an accepted card deliberately allows a new attempt", () => {
+test("changing the accepted value allows one new attempt directly", () => {
   const id = SessionMessage.ID.create()
   const first = { type: "start", attempt: { id, context: '{"date":"2027-03-12"}' } } as const
 
@@ -40,10 +40,20 @@ test("reopening an accepted card deliberately allows a new attempt", () => {
   const pending = transition({ type: "idle" }, first)
   const submitted = transition(pending, { type: "accepted", id })
 
-  expect(transition(pending, { type: "reopen" })).toBe(pending)
-  expect(transition(submitted, second)).toBe(submitted)
+  expect(transition(pending, second)).toBe(pending)
+  expect(transition(submitted, first)).toBe(submitted)
+  expect(transition(submitted, second)).toEqual({ type: "pending", attempt: second.attempt, accepted: first.attempt })
+})
 
-  const reopened = transition(submitted, { type: "reopen" })
-
-  expect(transition(reopened, second)).toEqual({ type: "pending", attempt: second.attempt })
+test("a durable receipt restores submitted state and survives a later failed attempt", () => {
+  const receipt = { id: SessionMessage.ID.create(), context: '["2027-03-12"]' }
+  const restored = transition({ type: "idle" }, { type: "restore", receipt })
+  expect(restored).toEqual({ type: "submitted", attempt: receipt })
+  const attempt = { id: SessionMessage.ID.create(), context: '["2027-03-13"]' }
+  const pending = transition(restored, { type: "start", attempt })
+  const failed = transition(pending, { type: "failed", id: attempt.id, message: "offline" })
+  expect(transition(failed, { type: "start", attempt: receipt })).toBe(failed)
+  const delivered = transition(pending, { type: "restore", receipt: attempt })
+  expect(transition(delivered, { type: "failed", id: attempt.id, message: "timeout" }))
+    .toEqual({ type: "submitted", attempt })
 })

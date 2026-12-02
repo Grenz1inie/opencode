@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test"
 import type { OpenCodeEvent, AutomationInfo, SessionMessageInfo } from "@opencode/client/promise"
 import { Permission } from "@opencode/schema/permission"
+import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { artifactKind, artifactMime } from "@opencode/util/artifact"
 import { Model } from "@opencode/schema/model"
 import { Worktree } from "@opencode/schema/worktree"
@@ -74,6 +75,7 @@ export interface MockServerConfig {
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
   flags?: Record<string, boolean>
   actionFollowup?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
+  onInputCardSubmit?: (input: ActionInputCard.Submit) => Promise<{ messageID: string }>
   actionFormHistory?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
   configEntries?: unknown[]
   directory: string
@@ -1301,6 +1303,14 @@ function mockHandlers(
         rpcCall: (ctx) => {
           if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get")
             return Effect.succeed({ output: null })
+
+          const submitInput = config.onInputCardSubmit
+
+          if (ctx.params.rpcID === ActionInputCard.Definition.id && ctx.params.method === "submit" && submitInput) {
+            const { input } = Schema.decodeUnknownSync(Schema.Struct({ input: ActionInputCard.Submit }))(ctx.payload)
+
+            return Effect.promise(async () => ({ output: await submitInput(input) }))
+          }
 
           const actionFormHistory = config.actionFormHistory
           if (ctx.params.rpcID === "opencode.action-form-history" && actionFormHistory)

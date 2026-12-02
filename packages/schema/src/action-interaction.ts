@@ -14,6 +14,7 @@ export const Info = Schema.Struct({
   card: ActionFollowup.Card.pipe(optional),
   form: Form.Info.pipe(optional),
   known: Schema.JsonObject.pipe(optional),
+  submitted: Schema.JsonObject.pipe(optional),
   answer: Form.Answer.pipe(optional),
   label: Schema.String.pipe(optional),
   details: Schema.Array(Schema.String).pipe(optional),

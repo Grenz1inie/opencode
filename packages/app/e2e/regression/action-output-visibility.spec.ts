@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test"
+import type { SessionMessageInfo } from "@opencode/client/promise"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
 import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
@@ -465,22 +466,62 @@ for (const recorded of [false, true]) {
   })
 }
 
-test("offers only the business action on the loan date card", async ({ page }) => {
+test("reuses the loan date card for consecutive queries and restores the last submission", async ({ page }, info) => {
   const template = Schema.decodeUnknownSync(Schema.JsonObject)(loanDate)
+  const callID = "prt_loan_date"
+
+  const tool = assistantMessage([toolPart(callID, "loan_search", "completed", {}, {
+    metadata: {
+      actionOutput: { outputs: {}, view: { ...template, id: "loanDate", label: "Loan date", attributes: { reference: "EX-17" } } },
+      actionInputCard: {
+        action: "loan_search", provider: "museum", location: { directory }, promptID: userID,
+        fields: ["date"], event: { name: "submitDate", component: "submit" }, revision: "revision",
+      },
+    },
+  })])
+
+  const history: SessionMessageInfo[] = [userMessage(), tool]
+  const submissions: string[] = []
+  const dates: string[] = []
+  const release = Promise.withResolvers<void>()
+  const business: string[] = []
+
+  page.on("request", (request) => {
+    const path = new URL(request.url()).pathname
+
+    if (request.method() !== "POST" || path === "/api/rpc/opencode.goal/get") return
+
+    if (/^\/api\/(?:rpc\/|(?:experimental\/)?mcp\/|session\/[^/]+\/(?:generate|prompt)$)/.test(path)) business.push(path)
+  })
   await setupTimeline(page, {
     flags: { action_ui: true },
-    messages: [userMessage(), assistantMessage([toolPart("prt_loan_date", "loan_search", "completed", {}, {
-      metadata: {
-        actionOutput: { outputs: {}, view: { ...template, id: "loanDate", label: "Loan date", attributes: { reference: "EX-17" } } },
-        actionInputCard: {
-          action: "loan_search", provider: "museum", location: { directory }, promptID: userID,
-          fields: ["date"], event: { name: "submitDate", component: "submit" }, revision: "revision",
-        },
-      },
-    })])],
+    pageMessages: (id) => ({ items: id === sessionID ? history : [] }),
+    onInputCardSubmit: async (input) => {
+      expect(input.card).toEqual({ sessionID, messageID: tool.id, callID })
+      const date = Schema.decodeUnknownSync(Schema.String)(input.action.context.date)
+      dates.push(date)
+      submissions.push(input.submissionID)
+
+      if (dates.length === 1) await release.promise
+      const created = 1700000002000 + dates.length * 1000
+      history.push({
+        ...userMessage([], { id: input.submissionID, created }),
+        metadata: { actionInteraction: {
+          kind: "submit", source: input.card, revision: input.revision, attemptID: input.submissionID,
+          label: "Loan date", known: { reference: "EX-17" }, submitted: { date }, details: ["Date: " + date],
+        } },
+      }, assistantMessage([{ id: "prt_result_" + dates.length, type: "text", text: "Loan fee query result for " + date }], {
+        id: "msg_result_" + dates.length, parentID: input.submissionID, created: created + 1,
+      }))
+
+      return { messageID: input.submissionID }
+    },
   })
   const card = page.getByRole("region", { name: "Loan date" })
-  await expect(card.getByRole("button", { name: "提交给模型" })).toBeEnabled()
+  const submit = card.getByRole("button", { name: "提交给模型", exact: true })
+  const date = card.locator('input[type="date"]')
+  await expect(date).toHaveValue("")
+  await expect(submit).toBeDisabled()
   await expect(card.getByRole("button")).toHaveCount(1)
 
   const parent = page.url()
@@ -494,7 +535,45 @@ test("offers only the business action on the loan date card", async ({ page }) =
   expect((await request).postDataJSON()).toMatchObject({ before: userID })
   await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))
   await page.goto(parent)
-  await expect(card.getByRole("button", { name: "提交给模型" })).toBeEnabled()
+  await expect(submit).toBeDisabled()
+  expect(business).toEqual([])
+  const first = "2026-12-18"
+  const second = "2026-12-21"
+  await date.fill(first)
+  await expect(submit).toBeEnabled()
+  await submit.dblclick()
+  await expect.poll(() => dates.slice()).toEqual([first])
+  await expect(submit).toBeDisabled()
+  release.resolve()
+  await date.fill(second)
+  await expect(submit).toBeEnabled()
+  await expect(card.getByRole("button")).toHaveCount(1)
+
+  const accepted = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/rpc/opencode.action-input-card/submit" && response.ok(),
+  )
+
+  await submit.click()
+  await accepted
+  await expect(submit).toBeDisabled()
+  expect(dates).toEqual([first, second])
+  expect(new Set(submissions).size).toBe(2)
+  await page.reload()
+  await expect(date).toHaveValue(second)
+  await expect(submit).toBeDisabled()
+
+  for (const [index, value] of dates.entries()) {
+    await expect(page.locator("#message-" + submissions[index])).toContainText(value)
+    await expect(page.getByText("Loan fee query result for " + value, { exact: true })).toBeVisible()
+  }
+
+  await card.scrollIntoViewIfNeeded()
+  await page.screenshot({ path: info.outputPath("reusable-loan-date.png") })
+  await date.fill("2026-12-22")
+  await expect(submit).toBeEnabled()
+  await date.fill(second)
+  await expect(submit).toBeDisabled()
+  expect(business).toEqual(Array(2).fill("/api/rpc/opencode.action-input-card/submit"))
 })
 
 test("copies and forks a historical date submission from its native message menu", async ({ page, context }, info) => {

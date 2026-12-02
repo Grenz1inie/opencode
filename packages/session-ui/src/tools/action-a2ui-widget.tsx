@@ -1,16 +1,15 @@
 import { A2uiSurface, type LitComponentApi } from "@a2ui/lit"
-import { MessageProcessor } from "@a2ui/web_core"
+import { DataContext, MessageProcessor } from "@a2ui/web_core"
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1"
 import type { ActionOutput } from "@opencode/action-ui"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
-import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Option, Schema } from "effect"
-import { createEffect, createMemo, createUniqueId, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show, untrack } from "solid-js"
 import type { WidgetFollowup } from "./action-widget"
 import { cardChangeTimeout } from "./card-change"
-import { createInputCardSubmission, type SubmitInputCard } from "./action-input-submit"
+import { bindInputFields, createInputCardSubmission, type SubmitInputCard } from "./action-input-submit"
 
 export type AgentFunctionMessage = Omit<ActionFollowup.FunctionRun, "card" | "revision">
 
@@ -44,6 +43,7 @@ export default function ActionA2uiWidget(props: {
   draftPrompt?: (text: string) => void
   inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & Pick<ActionOutput.InputCard, "event" | "fields"> & {
     submit: SubmitInputCard
+    saved?: { id: string; values: Schema.JsonObject }
   }
 }) {
   const i18n = useI18n()
@@ -85,6 +85,7 @@ export default function ActionA2uiWidget(props: {
   }
 
   const buttons = template.body.filter((component) => component.component === "Button")
+  const [draft, setDraft] = createSignal<Schema.JsonObject>({})
 
   const isSubmit = (name: string, component: string) =>
     props.inputCard?.event.name === name && props.inputCard.event.component === component
@@ -99,7 +100,7 @@ export default function ActionA2uiWidget(props: {
 
     const name = action.event.name
 
-    if (isSubmit(name, button.id)) return submission.enabled()
+    if (isSubmit(name, button.id) && props.inputCard) return submission.enabled(draft(), props.inputCard.fields)
 
     if (isDraft(name)) return !!props.draftPrompt
 
@@ -107,9 +108,9 @@ export default function ActionA2uiWidget(props: {
   }
 
   // Basic Catalog uses checks to disable its native button.
-  const checked = createMemo(() => buttons.map((button) => ({
+  const checked = createMemo(() => buttons.map((button) => enabled(button) ? button : ({
     ...button,
-    "@checks": enabled(button) ? [] : [{ condition: { "@call": "not", args: { value: true } } }],
+    "@checks": [...(button["@checks"] ?? []), { condition: { "@call": "not", args: { value: true } } }],
   })))
 
   const initial = checked()
@@ -137,6 +138,25 @@ export default function ActionA2uiWidget(props: {
 
   if (!surface) throw new Error("A2UI did not create a Surface")
 
+  const bindings = new DataContext(surface, "/")
+  // A local acknowledgement can precede its timeline update. Consume each saved row once.
+  let historyID: string | undefined
+  createEffect(() => {
+    const input = props.inputCard
+    const button = buttons.find((item) => item.id === input?.event.component)
+
+    if (!input || !button || !("event" in button.action)) return
+    const context = button.action.event.context
+    const saved = input.saved
+
+    const values = saved && saved.id !== historyID && submission.restore(saved.id, saved.values, input.fields, untrack(draft))
+      ? saved.values : undefined
+
+    historyID = saved?.id
+    onCleanup(bindInputFields(bindings, input.fields, context, values,
+      (name, value) => setDraft((current) => ({ ...current, [name]: value ?? null }))))
+  })
+
   const actions = surface.onAction.subscribe((message) => {
     if (message.surfaceId !== surfaceId) return
     const { sourceComponentId, name } = message
@@ -148,13 +168,13 @@ export default function ActionA2uiWidget(props: {
 
     if (input && isSubmit(name, sourceComponentId)) {
       const context = Object.fromEntries(
-        Object.entries(message.context ?? {}).filter(([name, value]) => value !== undefined && input.fields.includes(name)),
+        input.fields.flatMap((name) => message.context?.[name] === undefined ? [] : [[name, message.context[name]]]),
       )
 
       const action = Option.getOrUndefined(readInputAction({ ...message, context }))
 
       if (action) {
-        submission.send({ card: input.card, revision: input.revision, version: template.version, action }, input.submit)
+        submission.send({ card: input.card, revision: input.revision, version: template.version, action }, input.submit, input.fields)
       }
 
       return
@@ -192,11 +212,6 @@ export default function ActionA2uiWidget(props: {
       class="min-w-0 rounded-md border border-border-weak-base p-3 [--a2ui-text-color-text:var(--text-base)] [--a2ui-line-height-body:var(--line-height-base)]"
     >
       {element}
-      <Show when={props.inputCard && submission.submitted()}>
-        <Button type="button" size="small" variant="neutral" class="mt-2" onClick={submission.reopen}>
-          {i18n.t("ui.actionOutput.inputRefill")}
-        </Button>
-      </Show>
       <Show when={submission.error()}>
         {(error) => <p role="alert" class="mt-2 text-13-regular">{error()}</p>}
       </Show>

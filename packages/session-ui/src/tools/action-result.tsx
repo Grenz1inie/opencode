@@ -80,7 +80,10 @@ export function ActionResult(
     const card = Option.getOrUndefined(readInputCardSource(source()))
 
     if (saved && card) {
-      return { card, revision: saved.revision, event: saved.event, fields: saved.fields, submit }
+      return {
+        card, revision: saved.revision, event: saved.event, fields: saved.fields, submit,
+        saved: data.actionHistory?.latestInput?.(card, saved.revision, saved.fields),
+      }
     }
   })
 

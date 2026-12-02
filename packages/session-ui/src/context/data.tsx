@@ -6,6 +6,7 @@ import type {
   ShellOutputOutput,
 } from "@opencode/client/promise"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import type { Schema } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import { createMemo, Show, type JSX } from "solid-js"
@@ -99,6 +100,7 @@ export const {
     actionHistory?: {
       render: (messageID: string) => JSX.Element
       hasResult: (card: ActionFollowup.Card) => boolean
+      latestInput?: (card: ActionFollowup.Card, revision: string, fields: readonly string[]) => { id: string; values: Schema.JsonObject } | undefined
     }
     renderActionForm?: (card: ActionFollowup.Card) => JSX.Element
     widgetActions?: WidgetActionHost
