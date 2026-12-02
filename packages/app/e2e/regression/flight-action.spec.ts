@@ -688,6 +688,50 @@ test("runs one declared A2UI offer action and shows an unconfirmed result", asyn
 })
 
 
+test("fills an editable draft from a business A2UI button without sending", async ({ page }) => {
+  const question = "Compare this offer with the other results"
+  const view: JsonValue = {
+    id: "draft-offer",
+    label: "Saved offer",
+    format: "a2ui",
+    version: "1.0",
+    catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+    attributes: { question },
+    body: [
+      { id: "root", component: "Row", children: ["compare"] },
+      { id: "compare", component: "Button", child: "label", action: {
+        event: { name: "opencode.draftPrompt", context: { text: { "@path": "/question" } } },
+      } },
+      { id: "label", component: "Text", text: "Ask about this offer" },
+    ],
+  }
+
+  let sent = 0
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    messages: [userMessage(), assistantMessage([toolPart("prt_draft_offer", "find_offer", "completed", {}, {
+      metadata: { actionOutput: { outputs: {}, view } },
+    })])],
+    onPrompt: () => { sent++ },
+  })
+
+  const editor = page.locator('[data-component="composer-editor"]')
+  const users = page.locator('[data-timeline-row="UserMessage"]')
+  const ask = page.getByRole("region", { name: "Saved offer" }).getByRole("button", { name: "Ask about this offer" })
+  await expect(editor).toBeEditable()
+  await expect(users).toHaveCount(1)
+  await expect(ask).toBeEnabled()
+  await ask.click()
+  await expect(editor).toHaveText(question)
+
+  await editor.fill("Compare the two lowest fares")
+  await expect(editor).toHaveText("Compare the two lowest fares")
+  await editor.fill("")
+  await expect(editor).toBeEmpty()
+  await expect(users).toHaveCount(1)
+  expect(sent).toBe(0)
+})
+
 test("uses server-bound A2UI attributes and reports a receipt without them", async ({ page }) => {
   const incomplete = a2uiReceipt("UNBOUND")
   const { attributes: _, ...view } = incomplete.view
