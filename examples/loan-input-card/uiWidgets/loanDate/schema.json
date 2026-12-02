@@ -1,0 +1,14 @@
+{
+  "title": "补填借展日期",
+  "type": "object",
+  "properties": {
+    "attributes": {
+      "lightning:type": "lightning__objectType",
+      "required": ["reference"],
+      "properties": {
+        "reference": { "lightning:type": "lightning__textType" },
+        "date": { "lightning:type": "lightning__textType" }
+      }
+    }
+  }
+}

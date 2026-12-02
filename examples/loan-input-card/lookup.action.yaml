@@ -1,0 +1,19 @@
+name: loan_search
+description: 按申请编号查询指定日期可借的藏品。保留用户提供的申请编号，未提供的日期留给卡片填写。
+scope: subagent
+target: { kind: mcp, server: museum, tool: search }
+inputs:
+  reference: { type: text, title: 申请编号, is_required: true, is_user_input: true }
+  date: { type: date, title: 借展日期, is_required: true, is_user_input: true }
+inputCard:
+  widget: loanDate
+  fields: [date]
+  bindings: { reference: reference }
+  event: submitDate
+outputs:
+  listing:
+    type: { records: [{ objectId: text, title: text, detail: text, fee: integer }] }
+    is_displayable: true
+    filter_from_agent: true
+  comparison:
+    type: [{ title: text, fee: integer }]
