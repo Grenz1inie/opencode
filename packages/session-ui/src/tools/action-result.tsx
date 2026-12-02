@@ -79,7 +79,7 @@ export function ActionResult(
     const saved = Option.getOrUndefined(readInputCard(props.metadata.actionInputCard))
     const card = Option.getOrUndefined(readInputCardSource(source()))
 
-    if (saved && card) return { card, revision: saved.revision, event: saved.event, submit }
+    if (saved && card) return { card, revision: saved.revision, event: saved.event, fields: saved.fields, submit }
   })
 
   const legacy = createMemo(() =>

@@ -47,10 +47,9 @@ type Entry = {
   readonly collection?: Collector
 }
 export type Ask = (input: Form.CreateInput, known?: Schema.JsonObject) => ReturnType<Form.Interface["ask"]>
-type Prepared = {
-  readonly kind: "ready" | "card"
-  readonly values: Schema.JsonObject
-}
+type Prepared =
+  | { readonly kind: "ready"; readonly values: Schema.JsonObject }
+  | { readonly kind: "card"; readonly values: Schema.JsonObject; readonly fields: readonly [string, ...string[]] }
 type Compiled = {
   readonly schema:
     | Schema.Codec<Schema.JsonObject, Schema.JsonObject>
@@ -361,9 +360,14 @@ export function compile(
       pending.push({ name, codec, collection, ...(partial && { draft: partial }) })
     }
     const knownValues = Object.fromEntries(known)
-    if (!pending.length) return { kind: "ready", values: knownValues } as const
+    const firstPending = pending[0]
+    if (!firstPending) return { kind: "ready", values: knownValues } as const
     if (cardFields && pending.every(({ name }) => cardFields.has(name))) {
-      return { kind: "card", values: knownValues } as const
+      return {
+        kind: "card",
+        values: knownValues,
+        fields: [firstPending.name, ...pending.slice(1).map(({ name }) => name)],
+      } as const
     }
 
     const drafts: Schema.JsonObject = Object.fromEntries(

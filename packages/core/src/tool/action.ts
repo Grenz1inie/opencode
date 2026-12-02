@@ -381,7 +381,7 @@ const compile = Effect.fnUntraced(function* (
                 directory: host.location.directory,
                 ...(host.location.workspaceID !== undefined && { workspaceID: host.location.workspaceID }),
               },
-              fields: inputCard.fields, event: { name: inputCard.event, component: submit.id },
+              fields: prepared.fields, event: { name: inputCard.event, component: submit.id },
               ...(subagent && { subagent: { name: subagent.name, version: subagent.version } }),
               ...(boundFields.length > 0 && { boundFields }),
               revision: Hash.sha256(JSON.stringify(view)),

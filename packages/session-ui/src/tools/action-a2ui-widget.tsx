@@ -36,8 +36,7 @@ export default function ActionA2uiWidget(props: {
   attributes: Schema.JsonObject
   recordID?: string
   followup?: A2uiFollowup
-  inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & {
-    event: ActionOutput.InputCard["event"]
+  inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & Pick<ActionOutput.InputCard, "event" | "fields"> & {
     submit: SubmitInputCard
   }
 }) {
@@ -129,7 +128,10 @@ export default function ActionA2uiWidget(props: {
     const input = props.inputCard
 
     if (input && isSubmit(name, sourceComponentId)) {
-      const context = Object.fromEntries(Object.entries(message.context ?? {}).filter(([, value]) => value !== undefined))
+      const context = Object.fromEntries(
+        Object.entries(message.context ?? {}).filter(([name, value]) => value !== undefined && input.fields.includes(name)),
+      )
+
       const action = Option.getOrUndefined(readInputAction({ ...message, context }))
 
       if (action) {
