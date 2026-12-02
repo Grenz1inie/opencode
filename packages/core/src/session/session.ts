@@ -188,7 +188,12 @@ export const make = Effect.fn("Session.make")(function* () {
           }).pipe(
             Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({ sessionID, messageID })),
           )
-          if (input.resume !== false) yield* execution.wake(sessionID)
+          // Retry a pending card admission's wake. Delivered card submissions already have a visible receipt.
+          if (
+            input.resume !== false &&
+            (interaction?.kind !== "submit" || (yield* SessionInbox.find(database.db, messageID)) !== undefined)
+          )
+            yield* execution.wake(sessionID)
           // Checkpoint an accepted handoff before observing cancellation. Prompt preparation above stays interruptible.
           if (onAccepted) yield* onAccepted
           return admitted
