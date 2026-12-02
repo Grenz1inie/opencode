@@ -1,5 +1,6 @@
 export * as SessionPrompt from "./prompt.js"
 
+import type { ActionInteraction } from "@opencode/schema/action-interaction"
 import { Base64, FileAttachment } from "@opencode/schema/prompt"
 import { PromptInput } from "@opencode/schema/prompt-input"
 import { SessionInbox } from "@opencode/schema/session-inbox"
@@ -35,6 +36,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
   session: Session.Info
   messageID: SessionMessage.ID
   input: Input
+  interaction?: ActionInteraction.Info
 }) {
   const fs = yield* FSUtil.Service
   yield* Plugin.awaitActivation
@@ -51,6 +53,9 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
     metadata: structuredClone(request.input.metadata),
     delivery: request.input.delivery ?? "steer",
   })
+  const metadata = event.metadata && Object.hasOwn(event.metadata, "actionInteraction")
+    ? Object.fromEntries(Object.entries(event.metadata).filter(([key]) => key !== "actionInteraction"))
+    : event.metadata
   const input = event.prompt
   const files = input.files
     ? yield* Effect.forEach(input.files, materializeAttachment, { concurrency: 8 })
@@ -86,9 +91,7 @@ export const prepare = Effect.fn("SessionPrompt.prepare")(function* (request: {
       files,
       skills: selected?.length ? selected : undefined,
       // Only a server-recorded business event may attribute a form response to the user.
-      metadata: event.metadata && Object.hasOwn(event.metadata, "actionInteraction")
-        ? Object.fromEntries(Object.entries(event.metadata).filter(([key]) => key !== "actionInteraction"))
-        : event.metadata,
+      metadata: request.interaction ? { ...metadata, actionInteraction: request.interaction } : metadata,
     }),
     delivery: event.delivery,
   } satisfies SessionInbox.Item

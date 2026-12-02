@@ -8,6 +8,7 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
+import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -18,14 +19,16 @@ import { testEffect } from "../lib/effect"
 import { makePluginTestLayer } from "./fixture"
 
 const it = testEffect(
-  makePluginTestLayer(undefined, undefined, [
-    SessionExecution.node.replace(Layer.mock(SessionExecution.Service, { wake: () => Effect.void })),
-  ]).pipe(Layer.provide(Layer.succeed(Flag.Overrides, "action_ui"))),
+  makePluginTestLayer(undefined, undefined, [SessionExecution.node.replace(SessionExecution.noopLayer)]).pipe(
+    Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")),
+  ),
 )
 
 const issuedCard = Effect.fnUntraced(function* () {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
+  const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
+  yield* ActionInputCardRuntime.Plugin.effect(runtime)
   const sessions = yield* Session.Service
   const forms = yield* Form.Service
   const tools = yield* Tool.Service
@@ -208,7 +211,8 @@ it.live("rejects missing and invalid dates, extra source fields, and cards outsi
   Effect.gen(function* () {
     const { host, sessions, submit, targetCalls } = yield* issuedCard()
     const client = host.rpc(ActionInputCard.Definition)
-    for (const context of [{}, { date: "2027-02-30" }, { date: "2027-03-12", reference: "EX-99" }]) {
+    const invalidAnswers: Schema.JsonObject[] = [{}, { date: "2027-02-30" }, { date: "2027-03-12", reference: "EX-99" }]
+    for (const context of invalidAnswers) {
       const result = yield* client.submit({ ...submit, action: { ...submit.action, context } }).pipe(Effect.flip)
       expect(result).toMatchObject({ type: "InvalidAnswer" })
     }

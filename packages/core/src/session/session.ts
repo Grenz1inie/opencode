@@ -1,6 +1,7 @@
 export * as Session from "./session.js"
 
 import { DateTime, Effect, Fiber, Scope } from "effect"
+import type { ActionInteraction } from "@opencode/schema/action-interaction"
 import type { Agent } from "@opencode/schema/agent"
 import type { Model } from "@opencode/schema/model"
 import type { Permission } from "@opencode/schema/permission"
@@ -155,7 +156,7 @@ export const make = Effect.fn("Session.make")(function* () {
     Effect.uninterruptible,
   )
   const prompt = Effect.fn("Session.prompt")(
-    (sessionID: SessionSchema.ID, input: PromptRequest, onAccepted?: Effect.Effect<void>) =>
+    (sessionID: SessionSchema.ID, input: PromptRequest, onAccepted?: Effect.Effect<void>, interaction?: ActionInteraction.Info) =>
       Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
           const session = yield* get(sessionID)
@@ -171,7 +172,7 @@ export const make = Effect.fn("Session.make")(function* () {
             // Preparation, the staged revert commit and admission share one acquisition of the session's location
             // services, so projections see its config whoever called prompt.
             return yield* Effect.gen(function* () {
-              const item = yield* restore(SessionPrompt.prepare({ session, messageID, input }))
+              const item = yield* restore(SessionPrompt.prepare({ session, messageID, input, interaction }))
               // Commit a staged revert only after preparation succeeds, before admitting new work.
               if (session.revert) yield* SessionRevert.commit(bus, session)
               return yield* admission.admit({
