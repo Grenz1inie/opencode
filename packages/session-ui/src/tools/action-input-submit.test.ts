@@ -32,9 +32,11 @@ test("keeps a failed attempt available for retry and ignores completion after cl
 test("reopening an accepted card deliberately allows a new attempt", () => {
   const id = SessionMessage.ID.create()
   const first = { type: "start", attempt: { id, context: '{"date":"2027-03-12"}' } } as const
+
   const second = {
     type: "start", attempt: { id: SessionMessage.ID.create(), context: '{"date":"2027-03-13"}' },
   } as const
+
   const pending = transition({ type: "idle" }, first)
   const submitted = transition(pending, { type: "accepted", id })
 

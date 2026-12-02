@@ -18,12 +18,15 @@ type Event =
   | { type: "start"; attempt: Attempt }
   | { type: "accepted"; id: SessionMessage.ID }
   | { type: "failed"; id: SessionMessage.ID; message: string }
+  | { type: "reopen" }
   | { type: "dispose" }
 
 export function transition(state: State, event: Event): State {
   if (state.type === "disposed") return state
 
   if (event.type === "dispose") return { type: "disposed" }
+
+  if (event.type === "reopen") return state.type === "submitted" ? { type: "idle" } : state
 
   if (event.type === "start") {
     if (state.type === "pending" || state.type === "submitted") return state
@@ -74,6 +77,9 @@ export function createInputCardSubmission(fallback: () => string) {
 
   return {
     send,
+    reopen: () => dispatch({ type: "reopen" }),
+    submitted: () => state().type === "submitted",
+    pending: () => state().type === "pending",
     enabled: () => state().type === "idle" || state().type === "failed",
     error: () => {
       const current = state()

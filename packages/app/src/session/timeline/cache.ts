@@ -142,6 +142,9 @@ export function createTimelineCache(
                 get submitInputCard() {
                   return active() ? data.submitInputCard : undefined
                 },
+                get forkInputCard() {
+                  return active() ? data.forkInputCard : undefined
+                },
                 get renderActionForm() {
                   return renderActionForm()
                 },

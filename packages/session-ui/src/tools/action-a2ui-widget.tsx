@@ -4,9 +4,11 @@ import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1"
 import type { ActionOutput } from "@opencode/action-ui"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Option, Schema } from "effect"
-import { createEffect, createMemo, createUniqueId, onCleanup, Show } from "solid-js"
+import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, Show } from "solid-js"
+import type { ForkInputCard } from "../context/data"
 import type { WidgetFollowup } from "./action-widget"
 import { cardChangeTimeout } from "./card-change"
 import { createInputCardSubmission, type SubmitInputCard } from "./action-input-submit"
@@ -38,12 +40,32 @@ export default function ActionA2uiWidget(props: {
   followup?: A2uiFollowup
   inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & Pick<ActionOutput.InputCard, "event" | "fields"> & {
     submit: SubmitInputCard
+    fork?: ForkInputCard
   }
 }) {
   const i18n = useI18n()
   const template = props.template
   const surfaceId = createUniqueId()
   const submission = createInputCardSubmission(() => i18n.t("ui.actionOutput.followupUnavailable"))
+  const [forking, setForking] = createSignal(false)
+  const [forkFailed, setForkFailed] = createSignal(false)
+  let forkController: AbortController | undefined
+
+  onCleanup(() => forkController?.abort())
+
+  const requestFork = () => {
+    const input = props.inputCard
+
+    if (!input?.fork || forking() || submission.pending()) return
+
+    forkController = new AbortController()
+    const signal = AbortSignal.any([forkController.signal, AbortSignal.timeout(cardChangeTimeout)])
+    setForkFailed(false)
+    setForking(true)
+    void input.fork({ card: input.card, revision: input.revision }, signal)
+      .catch(() => setForkFailed(true))
+      .finally(() => setForking(false))
+  }
 
   const processor = new MessageProcessor([catalog], undefined, {
     defaultTimeoutMs: cardChangeTimeout,
@@ -88,7 +110,7 @@ export default function ActionA2uiWidget(props: {
     const action = button.action
 
     const enabled = "event" in action
-      ? (isSubmit(action.event.name, button.id) ? submission.enabled() : allowed(action.event.name))
+      ? (isSubmit(action.event.name, button.id) ? submission.enabled() && !forking() : allowed(action.event.name))
       : allowed(action.functionCall.args.operation, props.recordID)
 
     return {
@@ -170,7 +192,21 @@ export default function ActionA2uiWidget(props: {
       class="min-w-0 rounded-md border border-border-weak-base p-3 [--a2ui-text-color-text:var(--text-base)] [--a2ui-line-height-body:var(--line-height-base)]"
     >
       {element}
-      <Show when={submission.error()}>
+      <Show when={props.inputCard && (props.inputCard.fork || submission.submitted())}>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <Show when={submission.submitted()}>
+            <Button type="button" size="small" variant="neutral" disabled={forking()} onClick={submission.reopen}>
+              {i18n.t("ui.actionOutput.inputRefill")}
+            </Button>
+          </Show>
+          <Show when={props.inputCard?.fork}>
+            <Button type="button" size="small" variant="ghost" disabled={forking() || submission.pending()} onClick={requestFork}>
+              {i18n.t("ui.actionOutput.inputFork")}
+            </Button>
+          </Show>
+        </div>
+      </Show>
+      <Show when={submission.error() ?? (forkFailed() ? i18n.t("ui.actionOutput.inputForkFailed") : undefined)}>
         {(error) => <p role="alert" class="mt-2 text-13-regular">{error()}</p>}
       </Show>
     </section>
