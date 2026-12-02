@@ -227,3 +227,31 @@ components: { "demo/note": { renderer: "text", attributes: { text: { required: t
 让模型用两次查询生成 R1 和 R2。提示「只用一句话告诉我结果」，两个目标都执行，但无卡片。提示「只展示第二条的结果卡」，模型调用 `show_action_result({resultId})`，只传 R2 返回的 ID。客户端读该结果的类型与 Renderer 声明，选到绑定的 Widget。展示和刷新不会再次执行目标。
 
 [验收记录](./acceptance.md)有本次真实模型返回的两个 ID、Widget 与字段。复跑时使用当前会话实际返回的 ID。新会话会产生新 ID。
+
+### 为同一个结果声明可选卡片
+
+在业务包中发布 `loanItems` 和 `loanFees` 两个 Widget，让它们各声明一个文本属性 `value`。下面是借展查询 `*.action.yaml` 的输出和展示部分。查询一次返回一个 `loan` 对象，由两种卡片读取同一个输出类型的不同字段。
+
+```yaml
+outputs:
+  loan:
+    type: { names: text, fees: text }
+    is_displayable: true
+    filter_from_agent: true
+  status: { type: text }
+presentations:
+  items:
+    description: 展示可借藏品清单
+    output: loan
+    widget: loanItems
+    bindings: { value: loan.names }
+  fees:
+    description: 展示借展费用摘要
+    output: loan
+    widget: loanFees
+    bindings: { value: loan.fees }
+```
+
+`description` 告诉模型何时选这张卡。模型收到各候选的描述和 `resultId`，以及允许模型读取的 `status`。宿主读取 Widget 的 `value` 时使用用户可见的查询数据。为宿主授予 `show_action_result` 权限，并在业务子智能体说明中写明如何选择。例如，「用户只看费用时选费用。用户要先费用后清单时依次选择两条引用。已有查询结果时直接用它。」每次工具调用传入一个 `resultId`，聊天按调用顺序显示。用户可继续在同一会话使用已保存的结果。
+
+查询后应立即按业务返回顺序为每条记录出卡时，使用 `renderer.collection`。要由用户的本次需求决定卡片组合或顺序时，使用 `presentations`，并省略 `renderer`。两种声明各自可用于同一业务包里的不同 Action。
