@@ -6,6 +6,7 @@ import {
   type TurnDiffInput,
 } from "@opencode/session-ui/context"
 import { ActionFollowup } from "@opencode/schema/action-followup"
+import { ActionInputCard } from "@opencode/schema/action-input-card"
 import type { OpenCodeEvent } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
@@ -357,6 +358,9 @@ function SessionUIContent(props: SessionUIProviderProps) {
       toolFile={toolFile}
       turnDiff={turnDiff()}
       actionFollowup={actionFollowup}
+      submitInputCard={(input, signal) =>
+        serverSDK.api.rpc(ActionInputCard.Definition).submit(input, { location: cardLocation(input.card), signal })
+      }
       actionHistory={actionHistory}
       renderActionForm={(card) => (
         <Show when={data.session.form.list(card.sessionID)?.find((request) => {

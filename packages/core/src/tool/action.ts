@@ -28,6 +28,7 @@ import { captureAction, restoreAction, type ActionCopy, type ActionPublication }
 import { ActionFollowupRuntime } from "./action-followup.js"
 import { ActionResult } from "./action-result.js"
 import { ActionInput } from "./action-input.js"
+import { ActionInputCardRuntime } from "./action-input-card.js"
 import { McpTool } from "./mcp.js"
 import { runMcpTarget } from "./mcp-action.js"
 import { normalizedName } from "./runtime.js"
@@ -367,6 +368,8 @@ const compile = Effect.fnUntraced(function* (
         if (!prompt)
           return yield* new Tool.Error({ message: "Cannot find the user message for this input card" })
 
+        const subagent = context.subagent
+        const boundFields = Object.keys(subagent?.bindings ?? {})
         return {
           content: "An input card was shown. The user can supply the missing inputs in the card.",
           output: null,
@@ -378,7 +381,9 @@ const compile = Effect.fnUntraced(function* (
                 directory: host.location.directory,
                 ...(host.location.workspaceID !== undefined && { workspaceID: host.location.workspaceID }),
               },
-              fields: inputCard.fields, event: { name: inputCard.event, component: submit.id },
+              fields: prepared.fields, event: { name: inputCard.event, component: submit.id },
+              ...(subagent && { subagent: { name: subagent.name, version: subagent.version } }),
+              ...(boundFields.length > 0 && { boundFields }),
               revision: Hash.sha256(JSON.stringify(view)),
             } satisfies ActionOutput.InputCard & Schema.JsonObject,
           },
@@ -546,6 +551,15 @@ const compile = Effect.fnUntraced(function* (
     })
 
   if (registration) ActionFollowupRuntime.attach(execute, registration)
+  if (inputCard && input.normalizeSubmission) {
+    ActionInputCardRuntime.attach(execute, {
+      owner: host.owner,
+      widget: inputCard.widget,
+      event: inputCard.event,
+      fields: Object.fromEntries(inputCard.fields.map((field) => [field, definition.inputs[field]?.title ?? field])),
+      normalize: input.normalizeSubmission,
+    })
+  }
 
   return {
     name: definition.name,

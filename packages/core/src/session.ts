@@ -3,6 +3,7 @@ export * from "./session/schema.js"
 
 import { DateTime, Effect, Layer, Context, Option, Stream } from "effect"
 import { LLMClient } from "@opencode/ai/effect"
+import type { ActionInteraction } from "@opencode/schema/action-interaction"
 import { ListAnchor, ListCursor, ListFilter } from "@opencode/schema/session"
 import { and, desc, eq } from "drizzle-orm"
 import { Project } from "./project.js"
@@ -229,6 +230,8 @@ export interface Interface {
     input: Parameters<Session.Handle["prompt"]>[0] & { sessionID: SessionSchema.ID },
     /** A bounded durability step after successful admission and wake, in the same interruption mask. */
     onAccepted?: Effect.Effect<void>,
+    /** Server-validated origin of a user action admitted through the normal inbox. */
+    interaction?: ActionInteraction.Info,
   ) => ReturnType<Session.Handle["prompt"]>
   /** Generates text from current Session context without admitting input or mutating history. Its usage counts toward the Session's totals. */
   readonly generate: (
@@ -522,7 +525,7 @@ const layer = Layer.effect(
               Bus.isSynced(item) || isDurableSessionEvent(item),
           ),
         ),
-      prompt: (input, onAccepted) => sessions.forSession(input.sessionID).prompt(input, onAccepted),
+      prompt: (input, onAccepted, interaction) => sessions.forSession(input.sessionID).prompt(input, onAccepted, interaction),
       generate: Effect.fn("Session.generate")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const { sessionID: _, ...rest } = input

@@ -47,10 +47,9 @@ type Entry = {
   readonly collection?: Collector
 }
 export type Ask = (input: Form.CreateInput, known?: Schema.JsonObject) => ReturnType<Form.Interface["ask"]>
-type Prepared = {
-  readonly kind: "ready" | "card"
-  readonly values: Schema.JsonObject
-}
+type Prepared =
+  | { readonly kind: "ready"; readonly values: Schema.JsonObject }
+  | { readonly kind: "card"; readonly values: Schema.JsonObject; readonly fields: readonly [string, ...string[]] }
 type Compiled = {
   readonly schema:
     | Schema.Codec<Schema.JsonObject, Schema.JsonObject>
@@ -64,6 +63,7 @@ type Compiled = {
   ) => Effect.Effect<Prepared, Tool.Error>
   readonly validate: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly encode: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
+  readonly normalizeSubmission?: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
   readonly bind?: (context: ActionContext) => Effect.Effect<Schema.JsonObject, Tool.Error>
 }
 
@@ -360,9 +360,14 @@ export function compile(
       pending.push({ name, codec, collection, ...(partial && { draft: partial }) })
     }
     const knownValues = Object.fromEntries(known)
-    if (!pending.length) return { kind: "ready", values: knownValues } as const
+    const firstPending = pending[0]
+    if (!firstPending) return { kind: "ready", values: knownValues } as const
     if (cardFields && pending.every(({ name }) => cardFields.has(name))) {
-      return { kind: "card", values: knownValues } as const
+      return {
+        kind: "card",
+        values: knownValues,
+        fields: [firstPending.name, ...pending.slice(1).map(({ name }) => name)],
+      } as const
     }
 
     const drafts: Schema.JsonObject = Object.fromEntries(
@@ -411,7 +416,29 @@ export function compile(
     if (state.status === "cancelled") return yield* Effect.die(new Form.CancelledError({ action: definition.name }))
     return { kind: "ready", values: yield* Deferred.await(accepted) } as const
   })
-  return Result.succeed({ schema, collects: true, prepare, validate, encode, ...(bind && { bind }) })
+  const transferable = definition.inputCard && Schema.Struct(
+    Object.fromEntries(entries.map(({ name, codec }) => [name, Schema.optionalKey(codec)])),
+  )
+  const normalizeSubmission = transferable && Effect.fnUntraced(function* (values: Schema.JsonObject) {
+    const invalid = controls.find(({ field, path }) =>
+      path[0] !== undefined && Object.hasOwn(values, path[0]) && !acceptsChoice(field, read(values, path)),
+    )
+    if (invalid) return yield* diagnostic(invalid.path)
+    const decoded = yield* Schema.decodeUnknownEffect(transferable)(values).pipe(
+      Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? [])),
+    )
+    const encoded = yield* Schema.encodeEffect(transferable)(decoded).pipe(
+      Effect.mapError((error) => diagnostic(paths(error.issue)[0] ?? [])),
+    )
+    return Object.fromEntries(Object.entries(encoded).flatMap(([key, value]) =>
+      value === undefined ? [] : [[key, value] as const],
+    ))
+  })
+  return Result.succeed({
+    schema, collects: true, prepare, validate, encode,
+    ...(bind && { bind }),
+    ...(normalizeSubmission && { normalizeSubmission }),
+  })
 }
 
 const editableDraft = Effect.fnUntraced(function* (
