@@ -1304,7 +1304,6 @@ function mockHandlers(
           if (ctx.params.rpcID === "opencode.goal" && ctx.params.method === "get")
             return Effect.succeed({ output: null })
 
-          const actionFormHistory = config.actionFormHistory
           const submitInput = config.onInputCardSubmit
 
           if (ctx.params.rpcID === ActionInputCard.Definition.id && ctx.params.method === "submit" && submitInput) {
@@ -1313,6 +1312,7 @@ function mockHandlers(
             return Effect.promise(async () => ({ output: await submitInput(input) }))
           }
 
+          const actionFormHistory = config.actionFormHistory
           if (ctx.params.rpcID === "opencode.action-form-history" && actionFormHistory)
             return Effect.promise(async () => ({ output: await actionFormHistory(ctx.params.method, readRpcPayload(ctx.payload)) }))
 
