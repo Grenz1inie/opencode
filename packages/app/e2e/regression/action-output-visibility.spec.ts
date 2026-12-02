@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 import { ActionOutput, CustomerReviews, FlightAction } from "@opencode/flight-action"
-import { assistantMessage, partUpdated, setupTimeline, toolPart, userMessage, type EventPayload } from "../utils/timeline"
+import { assistantMessage, partUpdated, sessionID, setupTimeline, toolPart, userMessage, type EventPayload } from "../utils/timeline"
 
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
@@ -401,3 +401,61 @@ test("keeps an extension Action's empty result, rendered fallback, and execution
   await page.reload()
   await assertResults()
 })
+
+for (const recorded of [false, true]) {
+  test(recorded ? "restores a selected presentation after its source is recorded in history" : "limits selected presentation details to the Widget bindings", async ({ page }) => {
+    const source = { sessionID, messageID: "msg_saved_loan", callID: "prt_saved_loan" }
+    const widget = "sample/loan-fees"
+    const type = "sample-loan"
+    const fee = "1700 CNY"
+    const items = "UNSELECTED-ITEMS"
+    const outputs = { loan: { fee, items } }
+    const resultId = "result_fee"
+    const history = {
+      type: "system" as const, id: "msg_loan_history", text: "", time: { created: 1700000001100 },
+      metadata: {
+        actionInteraction: {
+          kind: "result", source, card: source, revision: source.callID, attemptID: source.callID,
+          status: "completed", label: "Saved loan", output: { outputs },
+        },
+      },
+    }
+    await setupTimeline(page, {
+      flags: { action_ui: true },
+      sessionMessages: [
+        userMessage(),
+        assistantMessage([toolPart(source.callID, "loan_search", "completed", {}, {
+          metadata: { actionResult: { id: "result_loan", types: { loan: type } }, actionOutput: { outputs } },
+        })], { id: source.messageID }),
+        ...(recorded ? [history] : []),
+        userMessage(undefined, { id: "msg_choose_loan_fee", created: 1700000001200 }),
+        assistantMessage([toolPart("prt_loan_fee", "show_action_result", "completed", { resultId }, {
+          metadata: { actionResultSelection: {
+            id: resultId,
+            choice: true,
+            types: { loan: type },
+            renderer: { type, widget, output: "loan" },
+            origin: { messageID: source.messageID, callID: source.callID, followup: false },
+            result: { outputs, view: {
+              id: widget, label: "Loan fees", format: "a2ui", version: "1.0",
+              catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+              body: [{ id: "root", component: "Text", text: { "@path": "/total" } }],
+              attributes: { total: fee },
+            } },
+          } },
+        })], { id: "msg_shown_loan_fee", created: 1700000001300 }),
+      ],
+    })
+    const card = page.getByRole("region", { name: "Loan fees", exact: true })
+    const details = page.locator('[data-timeline-part-id="prt_loan_fee"]')
+    if (recorded) await expect(page.getByRole("region", { name: "Saved loan", exact: true })).toBeVisible()
+    await expect(card).toHaveText(fee)
+    await details.getByText("Output details", { exact: true }).click()
+    await expect(details.locator("pre")).toHaveText(JSON.stringify({ total: fee }, null, 2))
+
+    if (recorded) {
+      await page.reload()
+      await expect(card).toHaveText(fee)
+    }
+  })
+}
