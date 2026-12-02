@@ -1,0 +1,6 @@
+title = Text("可借清单")
+reference = Text($/reference, "caption")
+date = Text($/date, "caption")
+query = Row([reference, date], "spaceBetween", "center")
+value = Text($/value)
+root = Column([title, query, value], align="stretch")
