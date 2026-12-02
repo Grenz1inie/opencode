@@ -361,6 +361,11 @@ function SessionUIContent(props: SessionUIProviderProps) {
       submitInputCard={(input, signal) =>
         serverSDK.api.rpc(ActionInputCard.Definition).submit(input, { location: cardLocation(input.card), signal })
       }
+      forkInputCard={async (input, signal) => {
+        const child = await serverSDK.api.rpc(ActionInputCard.Definition).fork(input, { location: cardLocation(input.card), signal })
+
+        if (!signal.aborted) openReferencedSession(child.sessionID)
+      }}
       actionHistory={actionHistory}
       renderActionForm={(card) => (
         <Show when={data.session.form.list(card.sessionID)?.find((request) => {

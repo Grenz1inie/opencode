@@ -13,6 +13,8 @@ import {
 import { DataContext, useData } from "@opencode/session-ui/context"
 import { MarkdownContext, useMarkdown } from "@opencode/session-ui/context/markdown"
 import { createScopedCache } from "@/runtime/server/scoped-cache"
+import { useComposerState } from "@/composer/persistence"
+import { createComposerEditorActions } from "@/composer/editor/actions"
 import { useWorkspaceLocation, WorkspaceLocationContext } from "@/workspaces/location"
 import { createTimelineCacheEntryState, transitionTimelineCacheEntry } from "./cache-machine"
 import type { TimelineSessionSource } from "./controller"
@@ -29,6 +31,13 @@ export function createTimelineCache(
   const location = useWorkspaceLocation()
   const data = useData()
   const markdown = useMarkdown()
+  const composer = useComposerState()
+
+  const draftWidgetPrompt = (sessionID: string, text: string) => {
+    if (session.identity.sessionID() === sessionID && composer.ready()) {
+      createComposerEditorActions(composer.capture().store).addText(text.replace(/\r\n?/g, "\n"))
+    }
+  }
 
   // The key and directory of each session's view. A session moved to another directory gets a new key; its old view
   // goes first, so the old view saves its scroll and disclosures before the new one reads them.
@@ -141,6 +150,12 @@ export function createTimelineCache(
                 },
                 get submitInputCard() {
                   return active() ? data.submitInputCard : undefined
+                },
+                get forkInputCard() {
+                  return active() ? data.forkInputCard : undefined
+                },
+                get draftWidgetPrompt() {
+                  return active() && !session.data.parentID() && composer.ready() ? draftWidgetPrompt : undefined
                 },
                 get renderActionForm() {
                   return renderActionForm()

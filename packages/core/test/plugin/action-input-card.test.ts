@@ -11,6 +11,7 @@ import { Tool } from "@opencode/core/tool"
 import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { Model } from "@opencode/schema/model"
+import { Money } from "@opencode/schema/money"
 import { Provider } from "@opencode/schema/provider"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -24,7 +25,7 @@ const it = testEffect(
   ),
 )
 
-const issuedCard = Effect.fnUntraced(function* (boundDate?: string) {
+const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?: string) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
@@ -154,9 +155,27 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string) {
     content: [{ type: "text", text: "Input card shown" }],
     metadata: result.metadata,
   })
-  expect(yield* sessions.message({ sessionID, messageID })).toMatchObject({
-    type: "assistant",
-    content: [{ id: callID, state: { status: "completed", metadata: result.metadata } }],
+  if (laterResult) {
+    yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: laterResult, name: "other_result" })
+    yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: laterResult, input: {}, executed: false })
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...event,
+      id: laterResult,
+      executed: false,
+      content: [{ type: "text", text: "Only the parent keeps this later sibling result." }],
+    })
+  }
+
+  yield* bus.publish(SessionEvent.Step.Ended, {
+    ...event,
+    finish: "tool-calls",
+    cost: Money.USD.zero,
+    tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+  })
+  const message = yield* sessions.message({ sessionID, messageID })
+  expect(message?.type === "assistant" && message.content[0]).toMatchObject({
+    id: callID,
+    state: { status: "completed", metadata: result.metadata },
   })
 
   const submit = {
@@ -264,5 +283,65 @@ it.live("accepts only the missing field on a card with a host-bound input", () =
     })
     expect(JSON.stringify(message)).not.toContain(boundDate)
     expect(JSON.stringify(message)).not.toContain("handover")
+  }),
+)
+
+it.live("keeps deliberate submissions separate and lets a fork submit its copied card", () =>
+  Effect.gen(function* () {
+    const laterResult = "later-result"
+    const { bus, host, sessions, submit } = yield* issuedCard(undefined, laterResult)
+    const client = host.rpc(ActionInputCard.Definition)
+    const parentID = submit.card.sessionID
+    const second = {
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-13" } },
+    }
+    for (const input of [submit, second]) {
+      expect(yield* client.submit(input)).toEqual({ messageID: input.submissionID })
+      yield* bus.publish(SessionEvent.InboxDelivered, { sessionID: parentID, inboxID: input.submissionID })
+    }
+    expect(yield* client.submit(second)).toEqual({ messageID: second.submissionID })
+    expect(yield* sessions.inbox(parentID)).toEqual([])
+
+    const parentHistory = yield* sessions.messages({ sessionID: parentID, order: "asc" })
+    expect(parentHistory.find((message) => message.type === "assistant")?.content.map((part) => part.type === "tool" ? part.id : part.type)).toEqual([
+      submit.card.callID, laterResult,
+    ])
+
+    const forked = yield* client.fork({ card: submit.card, revision: submit.revision })
+    const child = yield* sessions.get(forked.sessionID)
+    const history = yield* sessions.messages({ sessionID: child.id, order: "asc" })
+
+    expect(child.fork).toEqual({
+      sessionID: parentID,
+      boundary: { type: "through", messageID: submit.card.messageID, throughTool: submit.card.callID },
+    })
+    expect(history.map((message) => message.type)).toEqual(["user", "assistant"])
+
+    const original = history[0]
+    const card = history[1]
+    if (original?.type !== "user" || card?.type !== "assistant")
+      return yield* Effect.die("The fork did not copy the source prompt and card")
+
+    expect(card.content.map((part) => part.type === "tool" ? part.id : part.type)).toEqual([submit.card.callID])
+
+    const third = {
+      ...second,
+      card: { ...submit.card, sessionID: child.id, messageID: card.id },
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-14" } },
+    }
+    expect(yield* client.submit(third)).toEqual({ messageID: third.submissionID })
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID: child.id, inboxID: third.submissionID })
+
+    expect(card.content.find((part) => part.type === "tool")?.state).toMatchObject({
+      metadata: { actionInputCard: { promptID: original.id, revision: submit.revision } },
+    })
+    expect(yield* sessions.message({ sessionID: child.id, messageID: third.submissionID })).toMatchObject({
+      type: "user",
+      metadata: { actionInteraction: { source: third.card, known: { reference: "EX-17" }, details: ["date: 2027-03-14"] } },
+    })
+    expect(yield* sessions.messages({ sessionID: parentID, order: "asc" })).toEqual(parentHistory)
   }),
 )

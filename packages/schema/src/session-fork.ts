@@ -10,6 +10,10 @@ export const Boundary = Schema.Union([
     messageID: SessionMessage.ID,
     beforeTool: Schema.String.pipe(optional),
   }),
-  Schema.Struct({ type: Schema.Literal("through"), messageID: SessionMessage.ID }),
+  Schema.Struct({
+    type: Schema.Literal("through"),
+    messageID: SessionMessage.ID,
+    throughTool: Schema.String.pipe(optional),
+  }),
 ]).annotate({ identifier: "Session.ForkBoundary" })
 export type Boundary = typeof Boundary.Type

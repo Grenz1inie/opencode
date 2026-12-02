@@ -6,12 +6,15 @@ import type {
   ShellOutputOutput,
 } from "@opencode/client/promise"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import type { ActionInputCard } from "@opencode/schema/action-input-card"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import { createMemo, Show, type JSX } from "solid-js"
 import type { WidgetActionHost } from "../tools/widget-action-host"
 import type { CardChangeHost } from "../tools/card-change"
 import type { SubmitInputCard } from "../tools/action-input-submit"
+
+export type ForkInputCard = (input: ActionInputCard.Fork, signal: AbortSignal) => Promise<void>
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
 
@@ -95,6 +98,8 @@ export const {
     turnDiff?: TurnDiffSource
     actionFollowup?: ActionFollowupHost
     submitInputCard?: SubmitInputCard
+    forkInputCard?: ForkInputCard
+    draftWidgetPrompt?: (sessionID: string, text: string) => void
     actionHistory?: {
       render: (messageID: string) => JSX.Element
       hasResult: (card: ActionFollowup.Card) => boolean
@@ -138,6 +143,12 @@ export const {
       },
       get submitInputCard() {
         return props.submitInputCard
+      },
+      get forkInputCard() {
+        return props.forkInputCard
+      },
+      get draftWidgetPrompt() {
+        return props.draftWidgetPrompt
       },
       get actionHistory() {
         return props.actionHistory

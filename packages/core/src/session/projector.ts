@@ -10,6 +10,7 @@ import { DatabaseBatch } from "../database/batch.js"
 import { Bus } from "../bus.js"
 import { makeGlobalNode } from "@opencode/util/effect/app-node"
 import { Model } from "@opencode/schema/model"
+import { ActionOutput } from "@opencode/action-ui"
 import { SessionCwdStore } from "./cwd-store.js"
 import { SessionEvent } from "./event.js"
 import { SessionMessage } from "./message.js"
@@ -40,6 +41,7 @@ type MessageEvent = Exclude<
 
 const encodeMessage = Schema.encodeSync(SessionMessage.Info)
 const encodeStoredUser = Schema.encodeSync(SessionStored.User)
+const readInputCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
 
 export class SessionAlreadyProjected extends Error {}
 
@@ -143,13 +145,15 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     .pipe(Effect.orDie)
   if (!boundary)
     return yield* Effect.die(new Error(`Fork boundary message not found: ${event.data.boundary.messageID}`))
+  const cut = event.data.boundary
+  const tool = cut.type === "before" ? cut.beforeTool : cut.throughTool
   const copied = yield* db
     .select({ seq: SessionMessageTable.seq })
     .from(SessionMessageTable)
     .where(
       and(
         eq(SessionMessageTable.session_id, event.data.parentID),
-        event.data.boundary.type === "before"
+        cut.type === "before" || tool !== undefined
           ? lt(SessionMessageTable.seq, boundary.seq)
           : lte(SessionMessageTable.seq, boundary.seq),
       ),
@@ -197,6 +201,27 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
     yield* InstructionEntry.initialize(db, event.data.sessionID, event.data.instructionEntries, event.created)
 
   const forkedID = (seq: number) => SessionMessage.ID.make(`${SessionMessage.ID.fromEvent(event.id)}_${seq}`)
+  const copyInputCard = Effect.fnUntraced(function* (part: SessionPartData) {
+    if (part.type !== "tool" || part.state.status !== "completed") return part
+    const card = Option.getOrUndefined(readInputCard(part.state.metadata?.actionInputCard))
+    if (!card) return part
+
+    const prompt = yield* db
+      .select({ seq: SessionMessageTable.seq })
+      .from(SessionMessageTable)
+      .where(and(eq(SessionMessageTable.session_id, event.data.parentID), eq(SessionMessageTable.id, card.promptID)))
+      .get()
+      .pipe(Effect.orDie)
+    if (!prompt) return part
+
+    return {
+      ...part,
+      state: {
+        ...part.state,
+        metadata: { ...part.state.metadata, actionInputCard: { ...card, promptID: forkedID(prompt.seq) } },
+      },
+    }
+  })
   // The child stores the parent's inline media as blobs; the parent's rows are never rewritten.
   const media = yield* SessionBlob.ForkMedia
   let cursor = -1
@@ -232,6 +257,10 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
           time_updated: row.time_updated,
           // Split parents' envelopes carry no content, so only unsplit parents' inline media moves here.
           data: media ? yield* SessionBlob.externalizeRow(db, row.data) : row.data,
+        }
+        if (row.type === "assistant" && "content" in copy.data && copy.data.content) {
+          const content = yield* Effect.forEach(copy.data.content, copyInputCard)
+          return { ...copy, data: { ...copy.data, content } }
         }
         // A fork owns neither the original session's subagents nor its background jobs, and a summary
         // references the first message it kept, which the fork copied under a new ID.
@@ -286,7 +315,8 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
       ).pipe(Effect.map((batches) => batches.flat()))
       const partValues: Array<typeof SessionPartTable.$inferInsert> = yield* Effect.forEach(storedParts, (part) =>
         Effect.gen(function* () {
-          const data = media ? SessionBlob.split(part.data) : undefined
+          const copied = yield* copyInputCard(part.data)
+          const data = media ? SessionBlob.split(copied) : undefined
           if (data?.moved) yield* SessionBlob.save(db, data.blobs)
           return {
             message_id: idMap.get(part.message_id)!,
@@ -296,7 +326,7 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
             call_id: part.call_id,
             time_created: part.time_created,
             time_updated: part.time_updated,
-            data: data?.data ?? part.data,
+            data: data?.data ?? copied,
           }
         }),
       )
@@ -316,11 +346,9 @@ const projectFork = Effect.fn("SessionProjector.projectFork")(function* (
 
     cursor = rows.at(-1)!.seq
   }
-  const cut = event.data.boundary
-  const prefix =
-    cut.type === "before" && cut.beforeTool !== undefined
-      ? yield* copyForkPrefix(db, event, cut.beforeTool, forkedID(boundary.seq), media)
-      : false
+  const prefix = tool !== undefined
+    ? yield* copyForkPrefix(db, event, tool, cut.type, forkedID(boundary.seq), media, copyInputCard)
+    : false
   const lastSeq = prefix ? boundary.seq : copiedSeq
   if (lastSeq !== undefined) yield* Bus.reserveSequence(db, event.data.sessionID, lastSeq)
   if (event.data.instructions)
@@ -331,8 +359,10 @@ const copyForkPrefix = Effect.fnUntraced(function* (
   db: DatabaseService,
   event: typeof SessionEvent.Forked.Type,
   callID: string,
+  cut: "before" | "through",
   id: SessionMessage.ID,
   media: boolean,
+  copyInputCard: (part: SessionPartData) => Effect.Effect<SessionPartData>,
 ) {
   const row = yield* db
     .select()
@@ -351,22 +381,23 @@ const copyForkPrefix = Effect.fnUntraced(function* (
   if (assistant.type !== "assistant") return false
   const index = assistant.content.findIndex((part) => part.type === "tool" && part.id === callID)
   const call = assistant.content[index]
-  if (call?.type !== "tool" || index === 0) return false
-  // Completion timestamps have millisecond precision. An earlier parallel call that settled in the
-  // same tick may already contain a result from after the cut; only copy provably settled results.
-  const content = assistant.content
-    .slice(0, index)
-    .filter(
-      (part) =>
+  if (call?.type !== "tool" || (cut === "through" && call.state.status !== "completed")) return false
+  // Before a running call, only copy results provably settled before it started.
+  const content = cut === "through"
+    ? assistant.content.slice(0, index + 1)
+    : assistant.content.slice(0, index).filter((part) =>
         part.type === "text" || (part.time?.completed && DateTime.isLessThan(part.time.completed, call.time.created)),
-    )
+      )
   if (!content.length) return false
   const data = {
     agent: assistant.agent,
     model: assistant.model,
     metadata: assistant.metadata,
-    content: content.map((part) => SessionHistory.encodePart(part)),
-    time: { created: row.time_created, completed: DateTime.toEpochMillis(call.time.created) },
+    content: yield* Effect.forEach(content, (part) => copyInputCard(SessionHistory.encodePart(part))),
+    time: {
+      created: row.time_created,
+      completed: DateTime.toEpochMillis(cut === "through" ? call.time.completed ?? call.time.created : call.time.created),
+    },
   }
   const stored = media ? yield* SessionBlob.externalizeRow(db, data) : data
   yield* db
