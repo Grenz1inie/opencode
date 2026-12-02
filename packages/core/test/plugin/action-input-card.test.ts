@@ -127,12 +127,24 @@ it.live("completes the tool with a registered input card instead of opening a fo
           promptID,
           fields: ["date"],
           event: { name: "submit", component: "send" },
-          revision: expect.any(String),
         },
         actionOutput: { view: { ...template, id: "date-card", attributes: { reference: "EX-17" } } },
       },
     })
     expect(yield* forms.list({ sessionID })).toEqual([])
     expect(targetCalls).toEqual([])
+    if (result.kind !== "tool-completed") return
+    expect(result.metadata?.actionInputCard?.revision).toMatch(/^[0-9a-f]{64}$/)
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...event,
+      id: callID,
+      executed: false,
+      content: [{ type: "text", text: "Input card shown" }],
+      metadata: result.metadata,
+    })
+    expect(yield* sessions.message({ sessionID, messageID })).toMatchObject({
+      type: "assistant",
+      content: [{ id: callID, state: { status: "completed", metadata: result.metadata } }],
+    })
   }),
 )

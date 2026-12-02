@@ -27,9 +27,19 @@ export function compileWidget(source: string, contract: string) {
     catalogId: surface.catalogId,
     body: surface.components,
   })
+  const fields = checked.success.properties.attributes
   for (const component of widget.body) {
+    if (component.component === "DateTimeInput") {
+      validateBinding(component.value["@path"], fields, `${component.id}.value`)
+      continue
+    }
+    if (component.component === "Button" && "event" in component.action) {
+      for (const [name, value] of Object.entries(component.action.event.context ?? {})) {
+        if (value && typeof value === "object" && "@path" in value && typeof value["@path"] === "string")
+          validateBinding(value["@path"], fields, `${component.id}.action.event.context.${name}`)
+      }
+    }
     if (component.component !== "Text" || typeof component.text === "string") continue
-    const fields = checked.success.properties.attributes
     if ("@path" in component.text) {
       validateBinding(component.text["@path"], fields, `${component.id}.text`)
       continue

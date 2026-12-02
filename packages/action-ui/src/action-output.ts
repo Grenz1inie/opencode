@@ -1,6 +1,8 @@
 export * as ActionOutput from "./action-output.js"
 
 import { Schema } from "effect"
+import { Location } from "@opencode/schema/location"
+import { SessionMessage } from "@opencode/schema/session-message"
 import { WidgetResource } from "@opencode/schema/widget-resource"
 
 type Policy = { readonly is_displayable?: boolean; readonly filter_from_agent?: boolean }
@@ -42,6 +44,17 @@ export const Presentation = Schema.Struct({
   view: Schema.optionalKey(View),
 })
 export type Presentation = typeof Presentation.Type
+
+export const InputCard = Schema.Struct({
+  action: Schema.NonEmptyString,
+  provider: Schema.NonEmptyString,
+  location: Location.Ref,
+  promptID: SessionMessage.ID,
+  fields: Schema.NonEmptyArray(Schema.NonEmptyString),
+  event: Schema.Struct({ name: Schema.NonEmptyString, component: Schema.NonEmptyString }),
+  revision: Schema.NonEmptyString,
+})
+export type InputCard = typeof InputCard.Type
 
 export const RendererReference = Schema.Struct({
   type: Schema.NonEmptyString,
