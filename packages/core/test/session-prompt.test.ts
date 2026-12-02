@@ -1027,6 +1027,36 @@ describe("Session.prompt", () => {
     }),
   )
 
+  it.effect("wakes a pending card submission but keeps delivered retries idle", () =>
+    Effect.gen(function* () {
+      yield* setup
+      const session = yield* Session.Service
+      const bus = yield* Bus.Service
+      const { db } = yield* Database.Service
+      const input = { sessionID, id: messageID, text: "Submit the saved card" }
+      const interaction = {
+        kind: "submit",
+        source: { sessionID, messageID: SessionMessage.ID.create(), callID: "original-card" },
+        revision: "input-template",
+        attemptID: messageID,
+      } as const
+      yield* session.prompt({ ...input, resume: false }, undefined, interaction)
+      wakeCalls.length = 0
+
+      yield* session.prompt(input, undefined, interaction)
+
+      expect(wakeCalls).toEqual([sessionID])
+      yield* SessionInbox.promote(db, bus, sessionID, "steer")
+      wakeCalls.length = 0
+
+      const retry = yield* session.prompt(input, undefined, interaction)
+
+      expect(retry.id).toBe(messageID)
+      expect(wakeCalls).toEqual([])
+      expect(yield* session.messages({ sessionID })).toHaveLength(1)
+    }),
+  )
+
   it.effect("keeps the first admission when one ID is reused with a different prompt", () =>
     Effect.gen(function* () {
       yield* setup
