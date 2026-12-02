@@ -25,7 +25,7 @@ const it = testEffect(
   ),
 )
 
-const issuedCard = Effect.fnUntraced(function* (boundDate?: string) {
+const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?: string) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
@@ -155,15 +155,27 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string) {
     content: [{ type: "text", text: "Input card shown" }],
     metadata: result.metadata,
   })
+  if (laterResult) {
+    yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: laterResult, name: "other_result" })
+    yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: laterResult, input: {}, executed: false })
+    yield* bus.publish(SessionEvent.Tool.Success, {
+      ...event,
+      id: laterResult,
+      executed: false,
+      content: [{ type: "text", text: "Only the parent keeps this later sibling result." }],
+    })
+  }
+
   yield* bus.publish(SessionEvent.Step.Ended, {
     ...event,
     finish: "tool-calls",
     cost: Money.USD.zero,
     tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
   })
-  expect(yield* sessions.message({ sessionID, messageID })).toMatchObject({
-    type: "assistant",
-    content: [{ id: callID, state: { status: "completed", metadata: result.metadata } }],
+  const message = yield* sessions.message({ sessionID, messageID })
+  expect(message?.type === "assistant" && message.content[0]).toMatchObject({
+    id: callID,
+    state: { status: "completed", metadata: result.metadata },
   })
 
   const submit = {
@@ -276,7 +288,8 @@ it.live("accepts only the missing field on a card with a host-bound input", () =
 
 it.live("keeps deliberate submissions separate and lets a fork submit its copied card", () =>
   Effect.gen(function* () {
-    const { bus, host, sessions, submit } = yield* issuedCard()
+    const laterResult = "later-result"
+    const { bus, host, sessions, submit } = yield* issuedCard(undefined, laterResult)
     const client = host.rpc(ActionInputCard.Definition)
     const parentID = submit.card.sessionID
     const second = {
@@ -292,6 +305,10 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     expect(yield* sessions.inbox(parentID)).toEqual([])
 
     const parentHistory = yield* sessions.messages({ sessionID: parentID, order: "asc" })
+    expect(parentHistory.find((message) => message.type === "assistant")?.content.map((part) => part.id)).toEqual([
+      submit.card.callID, laterResult,
+    ])
+
     const forked = yield* client.fork({ card: submit.card, revision: submit.revision })
     const child = yield* sessions.get(forked.sessionID)
     const history = yield* sessions.messages({ sessionID: child.id, order: "asc" })
@@ -303,6 +320,8 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     const card = history[1]
     if (original?.type !== "user" || card?.type !== "assistant")
       return yield* Effect.die("The fork did not copy the source prompt and card")
+
+    expect(card.content.map((part) => part.id)).toEqual([submit.card.callID])
 
     const third = {
       ...second,
