@@ -29,6 +29,35 @@ bun run express-authoring/serve.ts ../loan-input-card/uiWidgets/loanDate ../loan
 
 提交完成后，可以在原卡点击「重新填写」，改日期再按「提交给模型」。聊天会保留各次提交的日期和对应结果。
 
-也可以点「从这张卡分叉」。新会话包含原卡和它之前的聊天，可以在那里提交另一个日期。
-
 ![原生聊天中从同一张 EX-17 旧卡提交两个日期并保留各自的查询结果](native-date-history.png)
+
+## 在 #117 验收项目启用模拟查询
+
+[museum-mcp.ts](museum-mcp.ts) 实现 `museum.search`。费用和清单沿用 #117 验收项目的输出契约。该项目的 `loanFees` 和 `loanItems` 分别读取 `loan.fees` 和 `loan.names`。本目录的 `lookup.action.yaml` 用于前面的日期卡示例，声明的是另一组输出 `listing` 和 `comparison`。复验两张结果卡时，保留 #117 项目已经注册的 Action、子智能体和结果模板。
+
+在仓库根目录用 Bun 1.4.4 安装示例依赖，验证 stdio 接口，再输出本机的 MCP 配置：
+
+```powershell
+Push-Location examples/loan-input-card
+bun install --frozen-lockfile --ignore-scripts
+bun test ./museum-mcp.test.ts
+$museum = @{
+  type = 'local'
+  protocol = 'legacy'
+  command = @((Get-Command bun).Source, '--no-env-file', 'run', (Resolve-Path museum-mcp.ts).Path)
+  environment = @{ LOAN_MCP_CALL_LOG = (Join-Path ([IO.Path]::GetTempPath()) ("museum-" + [guid]::NewGuid() + ".jsonl")) }
+}
+$museum | ConvertTo-Json -Depth 4
+Pop-Location
+```
+
+在 #117 聊天项目的 `opencode.json` 中，将 `mcp.servers.museum` 替换为输出的 JSON 对象。启动读取该配置的新服务进程，在 Web App 中打开该项目并选择 `loan-host`。第一次查询后，用 `Get-Content $museum.environment.LOAN_MCP_CALL_LOG` 查看每次工具调用的名称、实际参数和状态。
+
+## 验收日期和原生消息分叉
+
+1. 在父会话发送「我想查询借展申请 EX-17。请先显示费用摘要，再显示可借清单。」出现日期卡后，再发一条普通消息「记一下 EX-99，无需查询」。这条消息可用作分叉位置。
+2. 回到日期卡提交 `2026-12-11`。核对费用「1700 元」和清单「鎏金铜镜 / 青瓷执壶 / 竹刻笔筒」，以及日志中的 `{"tool":"search","args":{"reference":"EX-17","date":"2026-12-11"},"status":"ok"}`。
+3. 打开 EX-99 那条用户消息的原生消息菜单，选择分叉。新会话继承所选消息**之前**的历史，因此包含 EX-17 日期卡。所选消息进入新会话输入框，可清空草稿。仅打开分叉时，日志行数应保持不变。
+4. 在子会话的 EX-17 日期卡提交 `2027-03-12`。核对两张结果卡，并确认日志只新增一次该日期的 EX-17 查询。切回父会话，核对原提交和结果仍在，并发送一条普通消息确认可以继续聊天。
+
+模拟接口接受四位正年份的真实日历日期，包括 `2028-02-29`。stdio 测试直接传入 `2027-02-29`、`2026-04-31` 和未知编号 `EX-99`，核对错误结果及日志中的原始参数。

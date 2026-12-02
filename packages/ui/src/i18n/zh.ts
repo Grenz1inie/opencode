@@ -171,8 +171,6 @@ export const dict = {
   "ui.common.cancel": "取消",
   "ui.actionOutput.historyFailed": "办理失败",
   "ui.actionOutput.inputRefill": "重新填写",
-  "ui.actionOutput.inputFork": "从这张卡分叉",
-  "ui.actionOutput.inputForkFailed": "无法从这张卡分叉。",
   "ui.actionOutput.followupUnconfirmed": "结果待核实",
   "ui.common.confirm": "确认",
   "ui.common.dismiss": "忽略",

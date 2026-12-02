@@ -79,7 +79,6 @@ export function createInputCardSubmission(fallback: () => string) {
     send,
     reopen: () => dispatch({ type: "reopen" }),
     submitted: () => state().type === "submitted",
-    pending: () => state().type === "pending",
     enabled: () => state().type === "idle" || state().type === "failed",
     error: () => {
       const current = state()
