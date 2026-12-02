@@ -1,6 +1,6 @@
 reference = Text(formatString("借展申请 ${/reference}"))
 instructions = Text("请选择借展日期。你可以先继续聊天，稍后回来填写。")
 date = DateTimeInput($/date, enableDate=true, enableTime=false, label="借展日期")
-submitLabel = Text("提交给模型")
+submitLabel = Text("查询借展")
 submit = Button(submitLabel, "primary", Event("submitDate", {date: $/date}))
 root = Column([reference, instructions, date, submit], align="stretch")

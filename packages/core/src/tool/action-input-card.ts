@@ -12,7 +12,8 @@ type Registration = {
   readonly owner: string
   readonly widget: string
   readonly event: string
-  readonly fields: Readonly<Record<string, string>>
+  readonly fields: Readonly<Record<string, string | undefined>>
+  readonly knownLabels: Readonly<Record<string, string>>
   readonly normalize: (input: Schema.JsonObject) => Effect.Effect<Schema.JsonObject, Tool.Error>
 }
 
@@ -94,7 +95,7 @@ export const Plugin: {
             const submitted = input.action.context
             const missing = source.fields.find((field) => !Object.hasOwn(submitted, field))
             if (missing !== undefined)
-              return yield* Effect.fail(invalidAnswer(`Enter a value for ${registration.fields[missing]}.`))
+              return yield* Effect.fail(invalidAnswer(`Enter a value for ${registration.fields[missing] ?? missing}.`))
             if (Object.keys(submitted).some((field) => !source.fields.includes(field)))
               return yield* Effect.fail(invalidAnswer("The submission includes a field this card does not accept."))
 
@@ -108,7 +109,9 @@ export const Plugin: {
               .pipe(Effect.mapError((error) => invalidAnswer(error.message)))
             const details = source.fields.map((field) => {
               const value = values[field]
-              return `${registration.fields[field]}: ${typeof value === "string" ? value : JSON.stringify(value)}`
+              const text = typeof value === "string" ? value : JSON.stringify(value)
+
+              return registration.fields[field] ? `${registration.fields[field]}: ${text}` : text
             })
 
             const text = [
@@ -124,6 +127,7 @@ export const Plugin: {
                 attemptID: input.submissionID,
                 label: view.label,
                 known: view.attributes,
+                knownLabels: registration.knownLabels,
                 submitted: Object.fromEntries(source.fields.map((field) => [field, values[field]!])),
                 details,
               })

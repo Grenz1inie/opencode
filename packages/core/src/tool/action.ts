@@ -556,7 +556,10 @@ const compile = Effect.fnUntraced(function* (
       owner: host.owner,
       widget: inputCard.widget,
       event: inputCard.event,
-      fields: Object.fromEntries(inputCard.fields.map((field) => [field, definition.inputs[field]?.title ?? field])),
+      fields: Object.fromEntries(inputCard.fields.map((field) => [field, definition.inputs[field]?.title])),
+      knownLabels: Object.fromEntries(Object.entries(inputCard.bindings ?? {}).map(([attribute, path]) =>
+        [attribute, definition.inputs[path.split(".")[0]!]?.title ?? ""],
+      )),
       normalize: input.normalizeSubmission,
     })
   }

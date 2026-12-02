@@ -3057,6 +3057,7 @@ export type ActionInteractionInfo = {
   card?: { sessionID: string; messageID: string; callID: string }
   form?: FormInfo1
   known?: { [x: string]: JsonValue }
+  knownLabels?: { [x: string]: string }
   submitted?: { [x: string]: JsonValue }
   answer?: FormAnswer1
   label?: string
