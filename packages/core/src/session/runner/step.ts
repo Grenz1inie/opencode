@@ -8,7 +8,8 @@ import {
   type ToolCall,
 } from "@opencode/ai/effect"
 import type { Agent } from "@opencode/schema/agent"
-import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Stream } from "effect"
+import { ActionOutput } from "@opencode/action-ui"
+import { Cause, Clock, Data, Deferred, Effect, Exit, Fiber, Option, Schema, Stream } from "effect"
 import { SessionError } from "@opencode/schema/session-error"
 import type { KV } from "../../kv.js"
 import { Bus } from "../../bus.js"
@@ -72,6 +73,7 @@ interface Input {
 const TOOLS_INTERRUPTED = { type: "aborted", message: "Tool execution interrupted" } as const
 const STEP_INTERRUPTED = { type: "aborted", message: "Step interrupted" } as const
 const RESULT_MISSING = { type: "tool.result-missing", message: "Provider did not return a tool result" } as const
+const isInputCard = Schema.is(ActionOutput.InputCard)
 
 /** Captures Location-scoped dependencies without introducing another service or execution loop. */
 export const make = Effect.gen(function* () {
@@ -106,6 +108,7 @@ export const make = Effect.gen(function* () {
       started,
     })
     let endsTurn = false
+    let inputCardPublished = false
     const actionResults = input.advanceBusiness
       ? new Map<string, SessionBusinessRouting.Step["actions"][number]>()
       : undefined
@@ -165,6 +168,8 @@ export const make = Effect.gen(function* () {
                   if (event.name === input.endsTurnTool) endsTurn = true
                   const publish = publisher.toolExecution(event.id, event.name, outcome)
                   const name = outcome.action
+                  if (name && isInputCard(outcome.metadata?.actionInputCard))
+                    return publish.pipe(Effect.tap(() => Effect.sync(() => { inputCardPublished = true })))
                   if (!name || !actionResults) return publish
                   return publish.pipe(Effect.tap(() => Effect.sync(() => {
                     actionResults.set(event.id, { name, call: event.id, output: outcome.output })
@@ -344,6 +349,7 @@ export const make = Effect.gen(function* () {
         if (tools.interrupted && tools.failure) return yield* Effect.failCause(tools.failure)
         if (tools.interrupted && Exit.isFailure(joined)) return yield* Effect.failCause(joined.cause)
         if (record.failure) return yield* new StepFailedError({ error: record.failure })
+        if (inputCardPublished) return Outcome.Completed({ needsContinuation: false })
         const needsContinuation =
           !endsTurn && input.prepared.request.toolChoice?.type !== "none" && record.needsContinuation
         if (input.advanceBusiness && actionResults) {

@@ -61,6 +61,15 @@ export interface Renderer {
   }
 }
 
+/** A named A2UI Widget that collects missing Action input in the chat history. */
+export const InputCard = Schema.Struct({
+  widget: Schema.NonEmptyString,
+  event: Schema.NonEmptyString,
+  fields: Schema.NonEmptyArray(Schema.NonEmptyString),
+  bindings: Schema.optionalKey(Schema.Record(Schema.String, Schema.NonEmptyString)),
+})
+export type InputCard = typeof InputCard.Type
+
 export interface Definition {
   readonly name: string
   readonly description: string
@@ -74,6 +83,8 @@ export interface Definition {
   readonly renderer?: string
   /** Named choices for the model. Each points to a registered renderer and describes when to use it. */
   readonly presentations?: Readonly<Record<string, { readonly renderer: string; readonly description: string }>>
+  /** Opens a saved input card instead of waiting when the Widget covers the missing fields. */
+  readonly inputCard?: InputCard
   /** A session metadata condition preserved when a host adopts this Action. */
   readonly availableWhen?: ConfigAgent.SubagentRoute["when"]
   /** Reads current state during model discovery and again before execution. */

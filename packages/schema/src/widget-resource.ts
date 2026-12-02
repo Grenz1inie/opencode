@@ -52,6 +52,13 @@ export const Hxl = Schema.Struct({
   body: Node,
 }).annotate({ identifier: "WidgetResource.Hxl" })
 
+const A2uiPath = Schema.Struct({ "@path": Schema.NonEmptyString })
+const A2uiText = Schema.Union([
+  Schema.String,
+  A2uiPath,
+  Schema.Struct({ "@call": Schema.Literal("formatString"), args: Schema.Struct({ value: Schema.String }) }),
+])
+
 const A2uiComponent = Schema.Union([
   Schema.Struct({
     id: Schema.NonEmptyString,
@@ -66,19 +73,29 @@ const A2uiComponent = Schema.Union([
     child: Schema.NonEmptyString,
     variant: optional(Schema.Literals(["default", "primary", "borderless"])),
     action: Schema.Union([
-      Schema.Struct({ event: Schema.Struct({ name: Schema.NonEmptyString }) }),
+      Schema.Struct({
+        event: Schema.Struct({
+          name: Schema.NonEmptyString,
+          context: Schema.optionalKey(Schema.JsonObject),
+          userMessage: Schema.optionalKey(A2uiText),
+        }),
+      }),
       Schema.Struct({ functionCall: ActionFollowup.FunctionCall }),
     ]),
   }),
   Schema.Struct({
     id: Schema.NonEmptyString,
     component: Schema.Literal("Text"),
-    text: Schema.Union([
-      Schema.String,
-      Schema.Struct({ "@path": Schema.NonEmptyString }),
-      Schema.Struct({ "@call": Schema.Literal("formatString"), args: Schema.Struct({ value: Schema.String }) }),
-    ]),
+    text: A2uiText,
     variant: optional(Schema.Literals(["body", "caption"])),
+  }),
+  Schema.Struct({
+    id: Schema.NonEmptyString,
+    component: Schema.Literal("DateTimeInput"),
+    label: A2uiText,
+    value: A2uiPath,
+    enableDate: Schema.optionalKey(Schema.Boolean),
+    enableTime: Schema.optionalKey(Schema.Boolean),
   }),
 ])
 
