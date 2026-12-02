@@ -6,7 +6,7 @@ import { Effect, JsonSchema, Option, Predicate, Schema } from "effect"
 import { toolExpression } from "@opencode/codemode"
 import { isRecord } from "@opencode/util/record"
 import { CodeModeTool } from "../codemode/tool.js"
-import { definition, normalizeContent } from "../tool/runtime.js"
+import { definition, effectiveName, normalizeContent } from "../tool/runtime.js"
 
 // Repairs apply only when the input schema unambiguously supports them:
 // - Stringified root or nested object: '{"limit":"20"}' -> { limit: 20 }
@@ -51,6 +51,8 @@ export const Plugin = define({
             aliased ?? tools.find((tool) => tool.id === event.tool || CodeModeTool.qualifiedName(tool) === event.tool)
           const tool = event.info ?? target
           if (!tool) return
+          // Keep extra arguments for the saved result selector's strict validation.
+          if (effectiveName(tool) === "show_action_result") return
           const called = event.tool
           if (aliased) event.tool = aliased.id
           const schema = definition(tool, event.codemode).inputSchema

@@ -17,6 +17,7 @@ import { AbsolutePath } from "@opencode/core/schema"
 import { Plugin } from "@opencode/core/plugin"
 import { BusinessWidget } from "@opencode/core/plugin/business-widget"
 import { PluginHost } from "@opencode/core/plugin/host"
+import { ToolInputRepairPlugin } from "@opencode/core/plugin/tool-input-repair"
 import { Permission } from "@opencode/core/permission"
 import { Session as CoreSession } from "@opencode/core/session"
 import { toLLMMessages } from "@opencode/core/session/runner/to-llm-message"
@@ -526,6 +527,10 @@ scoped.live("selects two registered cards from one stored result without running
     const loan = { item: "EX-17-CELADON", fee: "480 CNY" }
     let calls = 0
     yield* plugins.activate([{
+      id: ToolInputRepairPlugin.Plugin.id,
+      revision: "1",
+      effect: ToolInputRepairPlugin.Plugin.effect,
+    }, {
       id: "loan-presentations",
       revision: "1",
       effect: (context) => Effect.gen(function* () {
@@ -602,8 +607,8 @@ scoped.live("selects two registered cards from one stored result without running
       expect.objectContaining({ id: "loan-items", attributes: { value: "EX-17-CELADON" } }),
     ])
     const base = ActionResult.referenceID({ sessionID, messageID, id: "loan" })
-    for (const input of [{ resultId: base }, { resultId: base + "_private" }]) {
-      const error = yield* invoke("invalid", "show_action_result", input).pipe(Effect.flip)
+    for (const resultId of [base, base + "_00000000", ActionResult.presentationID(base, "private")]) {
+      const error = yield* invoke("invalid", "show_action_result", { resultId }).pipe(Effect.flip)
       expect(error.message).toBe("This Action result is unavailable for display in this session.")
       expect(error.metadata).toBeUndefined()
     }
