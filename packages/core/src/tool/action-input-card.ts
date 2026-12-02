@@ -124,6 +124,7 @@ export const Plugin: {
                 attemptID: input.submissionID,
                 label: view.label,
                 known: view.attributes,
+                submitted: Object.fromEntries(source.fields.map((field) => [field, values[field]!])),
                 details,
               })
               .pipe(

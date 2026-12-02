@@ -70,6 +70,7 @@ const A2uiComponent = Schema.Union([
   Schema.Struct({
     id: Schema.NonEmptyString,
     component: Schema.Literal("Button"),
+    "@checks": Schema.optionalKey(Schema.Array(Schema.JsonObject)),
     child: Schema.NonEmptyString,
     variant: optional(Schema.Literals(["default", "primary", "borderless"])),
     action: Schema.Union([

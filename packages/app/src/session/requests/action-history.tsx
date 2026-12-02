@@ -12,22 +12,20 @@ import { useLanguage } from "@/runtime/i18n/language"
 import { useServerSDK } from "@/runtime/server/client"
 import { useData } from "@/runtime/server/current"
 import { showToast } from "@/shell/notifications/toast"
-import { transitionReplayEditor, type ReplayEditor } from "./action-history-machine"
+import { latestInput, transitionReplayEditor, type HistoryEntryData, type ReplayEditor } from "./action-history-machine"
 import { SessionElicitationDock, SubmittedElicitationFields } from "./session-elicitation-dock"
 
 const read = Schema.decodeUnknownOption(ActionInteraction.Info)
-
-type Entry = { id: string; info: ActionInteraction.Info }
 
 const sameCard = (a: ActionFollowup.Card, b: ActionFollowup.Card) =>
   a.sessionID === b.sessionID && a.messageID === b.messageID && a.callID === b.callID
 
 function actionEntries(messages: SessionMessageInfo[]) {
-  return messages.flatMap((message): Entry[] => {
+  return messages.flatMap((message): HistoryEntryData[] => {
     const raw = message.metadata?.actionInteraction
     if (!raw || (message.type !== "user" && message.type !== "system")) return []
     const info = Option.getOrUndefined(read(raw))
-    return info ? [{ id: message.id, info }] : []
+    return info ? [{ id: message.id, info, ...(message.type === "user" && { text: message.text }) }] : []
   })
 }
 
@@ -39,6 +37,7 @@ export function actionHistoryHost(viewingSessionID: () => string | undefined, me
   )
   return {
     hasForm: (id: string) => forms().has(id),
+    latestInput: (card: ActionFollowup.Card, revision: string, fields: readonly string[]) => latestInput(entries(), card, revision, fields),
     hasResult: (card: ActionFollowup.Card) =>
       entries().some(({ info }) => info.kind === "result" && sameCard(info.card ?? info.source, card)),
     render: (id: string) => (
@@ -49,7 +48,7 @@ export function actionHistoryHost(viewingSessionID: () => string | undefined, me
   }
 }
 
-function HistoryEntry(props: { sessionID?: string; entry: Entry; entries: Entry[]; navigate: (sessionID: string) => void }) {
+function HistoryEntry(props: { sessionID?: string; entry: HistoryEntryData; entries: HistoryEntryData[]; navigate: (sessionID: string) => void }) {
   const language = useLanguage()
   const sdk = useServerSDK()
   const data = useData()

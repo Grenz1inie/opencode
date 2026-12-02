@@ -27,7 +27,7 @@ bun run express-authoring/serve.ts ../loan-input-card/uiWidgets/loanDate ../loan
 
 ![在讨论 EX-99 后回到 EX-17 日期卡提交，时间线保留所选日期和查询回复](native-date-submission.png)
 
-提交完成后，可以在原卡点击「重新填写」，改日期再按「提交给模型」。聊天会保留各次提交的日期和对应结果。
+提交完成后，在原卡改日期，再按「提交给模型」。刷新会话后，原卡显示最近一次提交的日期。日期为空、与最近一次提交相同或正在提交时，按钮禁用。聊天保留各次提交的日期和对应结果。
 
 ![原生聊天中从同一张 EX-17 旧卡提交两个日期并保留各自的查询结果](native-date-history.png)
 

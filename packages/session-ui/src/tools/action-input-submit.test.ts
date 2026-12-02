@@ -42,5 +42,18 @@ test("changing the accepted value allows one new attempt directly", () => {
 
   expect(transition(pending, second)).toBe(pending)
   expect(transition(submitted, first)).toBe(submitted)
-  expect(transition(submitted, second)).toEqual({ type: "pending", attempt: second.attempt })
+  expect(transition(submitted, second)).toEqual({ type: "pending", attempt: second.attempt, accepted: first.attempt })
+})
+
+test("a durable receipt restores submitted state and survives a later failed attempt", () => {
+  const receipt = { id: SessionMessage.ID.create(), context: '["2027-03-12"]' }
+  const restored = transition({ type: "idle" }, { type: "restore", receipt })
+  expect(restored).toEqual({ type: "submitted", attempt: receipt })
+  const attempt = { id: SessionMessage.ID.create(), context: '["2027-03-13"]' }
+  const pending = transition(restored, { type: "start", attempt })
+  const failed = transition(pending, { type: "failed", id: attempt.id, message: "offline" })
+  expect(transition(failed, { type: "start", attempt: receipt })).toBe(failed)
+  const delivered = transition(pending, { type: "restore", receipt: attempt })
+  expect(transition(delivered, { type: "failed", id: attempt.id, message: "timeout" }))
+    .toEqual({ type: "submitted", attempt })
 })
