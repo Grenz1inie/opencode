@@ -162,6 +162,8 @@ const compile = Effect.fnUntraced(function* (
   const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms))
   if (definition.invocation === "widget" && !confirmation)
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
+  if (definition.presentations && (definition.renderer !== undefined || definition.widget !== undefined))
+    return yield* new Tool.Error({ message: `Action "${definition.name}" cannot combine presentations with a default renderer or Widget` })
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -403,6 +405,30 @@ const compile = Effect.fnUntraced(function* (
           Effect.catchDefect(() => Effect.die(invalidOutputs("outputs"))),
         )
         const projections = ActionOutput.project(definition.outputs, value)
+        if (definition.presentations) {
+          const id = ActionResult.referenceID(context)
+          const choices = Object.entries(definition.presentations).flatMap(([name, { description, renderer }]) => {
+            const bound = bindView(resolveView(catalog, definition, host.resources, resources, renderer), projections.user)
+            if (!bound.view || !bound.renderer || bound.collection) return []
+            const resultId = ActionResult.presentationID(id, name)
+            return [{ resultId, description, view: bound.view, renderer: bound.renderer }]
+          })
+          return {
+            content: JSON.stringify({
+              outputs: projections.model,
+              presentations: choices.map(({ resultId, description }) => ({ resultId, description })),
+            }),
+            output: projections.model,
+            metadata: {
+              ...ActionOutput.result(projections).metadata,
+              actionResult: {
+                id,
+                types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
+                presentations: Object.fromEntries(choices.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
+              },
+            },
+          }
+        }
         const boundView = bindView(presentation, projections.user)
         const result = ActionOutput.result(projections, boundView.view, boundView.diagnostic)
         const automatic = presentation.collection !== undefined
@@ -511,14 +537,13 @@ function outputIssuePath(ast: SchemaAST.AST, segments: readonly PropertyKey[]) {
   return path
 }
 
-function resolveRenderer(catalog: Catalog, definition: Definition): Result.Result<{
+function resolveRenderer(catalog: Catalog, definition: Definition, id: string | undefined): Result.Result<{
   widget: string | undefined
   output?: string
   type?: string
   bindings?: Readonly<Record<string, string>>
   collection?: Renderer["collection"]
 }, ActionOutput.Diagnostic> {
-  const id = definition.renderer
   if (id === undefined) return Result.succeed({ widget: definition.widget })
 
   const path = `renderers.${id}`
@@ -552,8 +577,8 @@ type ResolvedView = {
   contract?: { package: string; validate: (attributes: Schema.JsonObject) => readonly PropertyKey[] | undefined }
 }
 
-function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog): ResolvedView {
-  const reference = resolveRenderer(catalog, definition)
+function resolveView(catalog: Catalog, definition: Definition, resources: Resources, local: ResourceCatalog, rendererID = definition.renderer): ResolvedView {
+  const reference = resolveRenderer(catalog, definition, rendererID)
   if (Result.isFailure(reference)) return { diagnostic: reference.failure }
 
   const { widget, output, type, bindings, collection } = reference.success

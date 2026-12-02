@@ -586,7 +586,7 @@ scoped.live("selects two registered cards from one stored result without running
     expect(ActionOutput.automaticallyDisplayed(stored.metadata)).toBe(false)
     expect(stored.metadata?.actionOutput).toEqual({ outputs: { loan } })
     yield* bus.publish(SessionEvent.Tool.Success, {
-      ...event, id: "loan", metadata: stored.metadata, content: stored.content, executed: true,
+      ...event, id: "loan", metadata: stored.metadata, content: [content], executed: true,
     })
 
     const selected = []

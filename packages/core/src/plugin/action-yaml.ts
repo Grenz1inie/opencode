@@ -33,10 +33,13 @@ const OutputFields: Schema.Codec<OutputFields> = Schema.Record(
 const OutputList: Schema.Codec<OutputList> = Schema.Tuple([Schema.suspend(() => OutputType)])
 const OutputType: Schema.Codec<OutputType> = Schema.Union([ScalarType, OutputList, OutputFields])
 const isOutputList = Schema.is(OutputList)
-const RendererDeclaration = Schema.Struct({
+const rendererFields = {
   output: Schema.NonEmptyString,
   widget: Schema.NonEmptyString,
   bindings: Schema.Record(Schema.NonEmptyString, Schema.NonEmptyString),
+}
+const RendererDeclaration = Schema.Struct({
+  ...rendererFields,
   collection: Schema.optionalKey(Schema.Struct({
     path: Schema.NonEmptyString,
     key: Schema.NonEmptyString,
@@ -86,6 +89,10 @@ const Declaration = Schema.Struct({
   available: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.NonEmptyString, message: Schema.NonEmptyString })),
   renderer: Schema.optionalKey(RendererDeclaration),
+  presentations: Schema.optionalKey(Schema.Record(
+    Schema.NonEmptyString,
+    Schema.Struct({ ...rendererFields, description: Schema.NonEmptyString }),
+  )),
   inputs: Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({
@@ -103,7 +110,9 @@ const Declaration = Schema.Struct({
       filter_from_agent: Schema.optionalKey(Schema.Boolean),
     }),
   ),
-})
+}).check(Schema.makeFilter((action) => {
+  if (action.renderer && action.presentations) return "Set either renderer or presentations."
+}))
 
 const decodeDeclaration = Schema.decodeUnknownResult(Declaration, { onExcessProperty: "error" })
 const actionName = Schema.decodeUnknownOption(Schema.Struct({ name: Declaration.fields.name }))
@@ -156,9 +165,9 @@ function resolveOutputs(declared: typeof Declaration.Type, namedTypes: ReadonlyM
       return [output, { ...field, type: id }]
     }),
   )
-  if (!declared.renderer && defaults.length > 1)
+  if (!declared.renderer && !declared.presentations && defaults.length > 1)
     throw new Error(`Action "${declared.name}" has multiple default Widgets at outputs. Set renderer.output.`)
-  const fallback = declared.renderer ? undefined : defaults[0]
+  const fallback = declared.renderer || declared.presentations ? undefined : defaults[0]
   return {
     declaration: { ...declared, outputs, renderer: declared.renderer ?? fallback?.renderer },
     outputTypes,
@@ -202,7 +211,7 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
   const renderers: Record<string, Renderer> = {}
   const entries = declarations.map(
     ({
-      declaration: { target: reference, inputs, outputs, available, renderer, ...definition },
+      declaration: { target: reference, inputs, outputs, available, renderer, presentations, ...definition },
       outputTypes,
       originalRendererId,
       target,
@@ -216,6 +225,14 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
         const type = Object.hasOwn(outputs, renderer.output) ? outputs[renderer.output].type : ""
         renderers[rendererID] = { ...renderer, type }
       }
+      const choices = presentations && Object.fromEntries(
+        Object.entries(presentations).map(([name, { description, ...choice }]) => {
+          const id = `inline:${definition.name}:${Hash.sha256(JSON.stringify([name, choice]))}`
+          const type = Object.hasOwn(outputs, choice.output) ? outputs[choice.output].type : ""
+          renderers[id] = { ...choice, type }
+          return [name, { description, renderer: id }]
+        }),
+      )
       return {
         target,
         action: {
@@ -226,6 +243,7 @@ export function catalog(declarations: readonly Loaded[]): Catalog {
           outputs,
           ...(available && { availableWhen: available }),
           ...(rendererID && { renderer: rendererID }),
+          ...(choices && { presentations: choices }),
         },
       }
     },

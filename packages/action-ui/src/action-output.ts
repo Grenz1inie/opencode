@@ -50,11 +50,19 @@ export const RendererReference = Schema.Struct({
 })
 export type RendererReference = typeof RendererReference.Type
 
-export const Reference = Schema.Struct({
+const referenceFields = {
   id: Schema.NonEmptyString,
   types: Schema.Record(Schema.String, Schema.NonEmptyString),
   renderer: Schema.optionalKey(RendererReference),
   automatic: Schema.optionalKey(Schema.Literal(true)),
+}
+
+export const Reference = Schema.Struct({
+  ...referenceFields,
+  presentations: Schema.optionalKey(Schema.Record(
+    Schema.NonEmptyString,
+    Schema.Struct({ renderer: RendererReference, view: View }),
+  )),
 })
 
 const isAutomatic = Schema.is(Schema.Struct({ automatic: Schema.Literal(true) }))
@@ -64,7 +72,7 @@ export function automaticallyDisplayed(metadata: Readonly<Record<string, unknown
 }
 
 export const Selection = Schema.Struct({
-  ...Reference.fields,
+  ...referenceFields,
   result: Presentation,
   origin: Schema.Struct({
     messageID: Schema.NonEmptyString,
