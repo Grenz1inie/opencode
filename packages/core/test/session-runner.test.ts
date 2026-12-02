@@ -1891,7 +1891,6 @@ describe("SessionRunnerLLM", () => {
     const copied = ids[4]!
     const mistyped = copied.slice(0, -1) + (copied.endsWith("a") ? "b" : "a")
     const selector = s.requests[1]?.tools.filter((tool) => tool.type === "tool").find(({ name }) => name === "show_action_result")
-    expect(Object.keys(selector?.inputSchema.properties ?? {})).toEqual(["resultId"])
 
     yield* s.llm.push(
       route,
@@ -1970,6 +1969,44 @@ describe("SessionRunnerLLM", () => {
     }
     expect(JSON.stringify(foreign)).not.toContain(diagnostic.path)
     expect(ids).toHaveLength(6)
+
+    for (const resultIds of [[copied], [copied, ids[0]!]]) {
+      const before = s.requests.length
+      yield* s.llm.push(route, TestLLM.toolCall("show-batch", "show_action_result", { resultIds }))
+      yield* s.runPrompt("Display the saved records in that order")
+
+      expect(s.requests.length - before).toBe(2) // Route and select, for either batch size.
+      expect(requireAssistant(yield* s.messages).content).toMatchObject([
+        Expected.completedTool({ id: "show-batch" }, {
+          metadata: { actionResultSelections: resultIds.map((id) => ({ id })) },
+        }),
+      ])
+    }
+
+    expect(selector?.inputSchema).toMatchObject({
+      type: "object", properties: { resultIds: { type: "array", items: { type: "string" } }, resultId: { type: "string" } },
+    })
+    expect(ids).toHaveLength(6)
+    const before = s.requests.length
+    yield* s.llm.push(
+      route,
+      TestLLM.toolCall("invalid-batch", "show_action_result", { resultIds: [copied, ids[1]!] }),
+      TestLLM.toolCalls(
+        LLMEvent.toolCall({ id: "mixed-batch", name: "show_action_result", input: { resultIds: [copied] } }),
+        LLMEvent.toolCall({ id: "mixed-read", name: "read_result", input: { displayable: true } }),
+      ),
+      TestLLM.text("The extra record was read.", "mixed-done"),
+    )
+    yield* s.runPrompt("Show the saved records and read another record")
+    expect(s.requests.length - before).toBe(4)
+    const calls = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    expect(calls.find((part) => part.type === "tool" && part.id === "invalid-batch")).toMatchObject({
+      state: { status: "error", error: { message: "This Action result is unavailable for display in this session." } },
+    })
+    expect(calls.find((part) => part.type === "tool" && part.id === "mixed-batch")).toMatchObject({
+      state: { status: "completed", metadata: { actionResultSelections: [{ id: copied }] } },
+    })
+    expect(JSON.stringify(s.requests.slice(before))).not.toContain("USER-RESULT")
   })
 
   scenario("executes a tool renamed by a session context hook", function* (s) {

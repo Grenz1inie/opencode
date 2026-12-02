@@ -608,14 +608,43 @@ scoped.live("selects two registered cards from one stored result without running
     ])
     const textInput = yield* invoke("text-input", "show_action_result", JSON.stringify({ resultId: fees.resultId }))
     expect(textInput.metadata?.actionResultSelection).toMatchObject({ result: { view: { id: "loan-fees" } } })
+    expect(textInput.metadata?.actionResultSelections).toBeUndefined()
+    const fee = fees.resultId
+    const item = items.resultId
+
+    for (const [resultIds, expected] of [
+      [[fee, item], [fee, item]], [[item, fee], [item, fee]], [[fee], [fee]], [[item, fee, item], [item, fee]],
+    ] as const) {
+      const batch = yield* invoke("batch", "show_action_result", { resultIds })
+      const selections = Schema.decodeUnknownSync(Schema.Array(ActionOutput.Selection))(batch.metadata?.actionResultSelections)
+
+      expect(selections.map((selection) => selection.id)).toEqual([...expected])
+      expect(selections.map((selection) => ActionOutput.selectedPresentation(selection)?.view?.id))
+        .toEqual(expected.map((id) => id === fee ? "loan-fees" : "loan-items"))
+      expect(batch.metadata?.actionResultSelection).toBeUndefined()
+      expect(JSON.stringify(batch.content)).not.toMatch(/result_|EX-17-CELADON|480 CNY|PRIVATE-NOTE/)
+    }
+
     const base = ActionResult.referenceID({ sessionID, messageID, id: "loan" })
     for (const resultId of [base, base + "_00000000", ActionResult.presentationID(base, "private")]) {
       const error = yield* invoke("invalid", "show_action_result", { resultId }).pipe(Effect.flip)
       expect(error.message).toBe("This Action result is unavailable for display in this session.")
       expect(error.metadata).toBeUndefined()
+      const batch = yield* invoke("invalid-batch", "show_action_result", { resultIds: [fee, resultId] }).pipe(Effect.flip)
+      expect(batch.message).toBe(error.message)
+      expect(batch.metadata).toBeUndefined()
     }
     const foreign = yield* invoke("foreign", "show_action_result", { resultId: fees.resultId }, foreignSession).pipe(Effect.flip)
     expect(foreign.message).toBe("This Action result is unavailable for display in this session.")
+    const foreignBatch = yield* invoke("foreign-batch", "show_action_result", { resultIds: [fee, item] }, foreignSession).pipe(Effect.flip)
+    expect(foreignBatch.message).toBe(foreign.message)
+    expect(foreignBatch.metadata).toBeUndefined()
+
+    for (const input of [{}, { resultIds: [] }, { resultId: fee, resultIds: [item] }]) {
+      const invalid = yield* invoke("invalid-input", "show_action_result", input).pipe(Effect.flip)
+      expect(invalid.metadata).toBeUndefined()
+    }
+
     const override = { resultId: fees.resultId, widget: "loan-items" }
     for (const input of [override, JSON.stringify(override)]) {
       const error = yield* invoke("override", "show_action_result", input).pipe(Effect.flip)

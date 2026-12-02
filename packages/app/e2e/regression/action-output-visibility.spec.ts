@@ -70,7 +70,7 @@ test("limits Action details, invalid Widget fallback, and replay to the user pro
   await expect(healthy.getByRole("region", { name: "Flight results" })).toContainText("BOTH_4A")
   await healthy.getByText("Output details", { exact: true }).click()
   await expect(healthy.locator("pre")).toBeVisible()
-  await expect(healthy.locator("pre")).toContainText("USER_4B")
+  await expect(healthy.locator("pre")).toHaveText(JSON.stringify({ results, notice: values.notice }, null, 2))
   await expect(fallback).toContainText(FlightAction.widget + " · $.outputs.results")
   await expect(fallback.locator("pre")).toContainText("USER_4B")
   const rejected = page.locator('[data-timeline-part-id="prt_rejected_output"]')
@@ -287,68 +287,89 @@ test("renders saved automatic A2UI records in order and restores them on reload"
   await expect(cards).toHaveText(ordered)
 })
 
-test("keeps the data of two selected A2UI results independent", async ({ page }) => {
-  const selected = (key: string, label: string, caption: string) => {
-    const output = { caption }
-    const resultId = `result_${key}`
-    const widget = `sample/${key}`
-    const type = `sample.type.${key}`
+function savedCard(key: string, caption: string, extra: Record<string, string> = {}) {
+  const widget = `sample/${key}`
 
-    return toolPart(`prt_show_${key}`, "show_action_result", "completed", { resultId }, {
-      metadata: {
-        actionResultSelection: {
-          id: resultId,
-          types: { summary: type },
-          renderer: { type, widget, output: "summary" },
-          origin: { messageID: "msg_source", callID: `prt_source_${key}`, followup: false },
-          result: {
-            outputs: { summary: output },
-            view: {
-              id: widget,
-              label,
-              format: "a2ui",
-              version: "1.0",
-              catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
-              attributes: output,
-              body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
-            },
-          },
-        },
+  return {
+    id: `result_${key}`,
+    types: { summary: "sample.summary" },
+    renderer: { type: "sample.summary", widget, output: "summary" },
+    origin: { messageID: "msg_source", callID: "prt_source", followup: false },
+    result: {
+      outputs: { summary: { caption }, ...extra },
+      view: {
+        id: widget,
+        label: `Sample ${key}`,
+        format: "a2ui",
+        version: "1.0",
+        catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+        attributes: { caption },
+        body: [{ id: "root", component: "Text", text: { "@path": "/caption" } }],
       },
-    })
+    },
   }
+}
+
+for (const order of [["overview", "status"], ["status", "overview"], ["status"]] as const) {
+  test(`renders the selected A2UI batch in order ${order.join(" then ")}`, async ({ page }, info) => {
+    const captions = { overview: "OVERVIEW-22", status: "STATUS-77" }
+    const chosen = order.map((key) => ({ ...savedCard(key, captions[key]), choice: true }))
+    const expected = order.map((key) => captions[key])
+
+    await setupTimeline(page, {
+      flags: { action_ui: true },
+      locale: "zh",
+      messages: [userMessage(), assistantMessage([toolPart("prt_show_batch", "show_action_result", "completed", {
+        resultIds: chosen.map((selection) => selection.id),
+      }, { metadata: { actionResultSelections: chosen } })])],
+    })
+
+    const part = page.locator('[data-timeline-part-id="prt_show_batch"]')
+    const cards = part.getByRole("region", { name: /^Sample / })
+    await expect(cards).toHaveText(expected)
+    await expect(part.locator("details, pre")).toHaveCount(0)
+    await expect(part).not.toContainText("Output details")
+    await part.screenshot({ path: info.outputPath("selected-cards.png") })
+
+    if (order[0] !== "overview") return
+    const overview = part.getByRole("region", { name: "Sample overview", exact: true })
+
+    await overview.locator("a2ui-surface").evaluate((element) => {
+      // SAFETY: The A2UI element rendered the caption above and exposes its initialized DataModel.
+      const surface = (element as HTMLElement & {
+        surface: { dataModel: { set(path: string, value: string): void } }
+      }).surface
+
+      surface.dataModel.set("/caption", "OVERVIEW-23")
+    })
+    await expect(cards).toHaveText(["OVERVIEW-23", "STATUS-77"])
+    await page.reload()
+    await expect(cards).toHaveText(expected)
+  })
+}
+
+test("keeps only additional public outputs in legacy selected card details", async ({ page }) => {
+  const extra = { notice: "PUBLIC-NOTICE" }
+  const only = savedCard("overview", "OVERVIEW-22")
+  const more = savedCard("status", "STATUS-77", extra)
 
   await setupTimeline(page, {
     flags: { action_ui: true },
-    messages: [
-      userMessage(),
-      assistantMessage([
-        selected("overview", "Sample overview", "OVERVIEW-22"),
-        selected("status", "Sample status", "STATUS-77"),
-      ]),
-    ],
+    messages: [userMessage(), assistantMessage([only, more].map((selection) =>
+      toolPart("prt_" + selection.id, "show_action_result", "completed", { resultId: selection.id }, {
+        output: "MODEL-ONLY",
+        metadata: { actionResultSelection: selection },
+      }),
+    ))],
   })
-
-  const overview = page.getByRole("region", { name: "Sample overview", exact: true })
-  const status = page.getByRole("region", { name: "Sample status", exact: true })
-  await expect(overview.getByText("OVERVIEW-22", { exact: true })).toBeVisible()
-  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
-
-  await overview.locator("a2ui-surface").evaluate((element) => {
-    // SAFETY: The A2UI element rendered the caption above and exposes its initialized DataModel.
-    const surface = (element as HTMLElement & {
-      surface: { dataModel: { set(path: string, value: string): void } }
-    }).surface
-
-    surface.dataModel.set("/caption", "OVERVIEW-23")
-  })
-  await expect(overview.getByText("OVERVIEW-23", { exact: true })).toBeVisible()
-  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
-  await expect(status.getByText("OVERVIEW-23", { exact: true })).toHaveCount(0)
-
-  await page.reload()
-  await expect(overview.getByText("OVERVIEW-22", { exact: true })).toBeVisible()
-  await expect(status.getByText("STATUS-77", { exact: true })).toBeVisible()
+  const overview = page.locator('[data-timeline-part-id="prt_result_overview"]')
+  const status = page.locator('[data-timeline-part-id="prt_result_status"]')
+  await expect(overview.getByRole("region", { name: "Sample overview" })).toHaveText("OVERVIEW-22")
+  await expect(status.getByRole("region", { name: "Sample status" })).toHaveText("STATUS-77")
+  await status.getByText("Output details", { exact: true }).click()
+  await expect(status.locator("pre")).toBeVisible()
+  await expect(status.locator("pre")).toHaveText(JSON.stringify(extra, null, 2))
+  await expect(overview.locator("details, pre")).toHaveCount(0)
 })
 
 test("keeps an extension Action's empty result, rendered fallback, and execution failure distinct on replay", async ({
@@ -384,6 +405,13 @@ test("keeps an extension Action's empty result, rendered fallback, and execution
         error: hidden,
         metadata: { actionDiagnostic: { stage: "actionResult", path: "target" } },
       }),
+      toolPart("prt_archive_selection", "show_action_result", "error", { resultIds: ["result_archive"] }, {
+        error: hidden,
+        metadata: {
+          actionDiagnostic: { stage: "renderer", path: "renderers.archive/missing" },
+          actionOutput: { outputs: { notice: "PUBLIC-ARCHIVE" } },
+        },
+      }),
     ])],
   })
 
@@ -397,6 +425,10 @@ test("keeps an extension Action's empty result, rendered fallback, and execution
     await expect(part("renderer").locator("pre")).toHaveText(JSON.stringify({ entries: ["ARCHIVE_RENDERER"] }, null, 2))
     await expect(part("failure").getByRole("alert")).toHaveText("The Action reported a failure (target).")
     await expect(part("failure").locator("pre")).toHaveCount(0)
+    await expect(part("selection").getByRole("alert"))
+      .toHaveText("The Action renderer could not be loaded (renderers.archive/missing).")
+    await expect(part("selection").locator("pre")).toBeVisible()
+    await expect(part("selection").locator("pre")).toHaveText(JSON.stringify({ notice: "PUBLIC-ARCHIVE" }, null, 2))
     await expect(page.getByText(hidden, { exact: false })).toHaveCount(0)
   }
 
@@ -406,7 +438,7 @@ test("keeps an extension Action's empty result, rendered fallback, and execution
 })
 
 for (const recorded of [false, true]) {
-  test(recorded ? "restores a selected presentation after its source is recorded in history" : "limits selected presentation details to the Widget bindings", async ({ page }) => {
+  test(recorded ? "restores a selected presentation after its source is recorded in history" : "shows a selected presentation without duplicate output details", async ({ page }) => {
     const source = { sessionID, messageID: "msg_saved_loan", callID: "prt_saved_loan" }
     const widget = "sample/loan-fees"
     const type = "sample-loan"
@@ -456,8 +488,8 @@ for (const recorded of [false, true]) {
 
     if (recorded) await expect(page.getByRole("region", { name: "Saved loan", exact: true })).toBeVisible()
     await expect(card).toHaveText(fee)
-    await details.getByText("Output details", { exact: true }).click()
-    await expect(details.locator("pre")).toHaveText(JSON.stringify({ total: fee }, null, 2))
+    await expect(details.locator("details, pre")).toHaveCount(0)
+    await expect(details).not.toContainText(items)
 
     if (recorded) {
       await page.reload()
