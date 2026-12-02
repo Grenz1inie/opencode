@@ -485,9 +485,11 @@ test("offers only the business action on the loan date card", async ({ page }) =
 
   const parent = page.url()
   const message = page.locator('[data-timeline-row="UserMessage"]')
+
   const request = page.waitForRequest((request) =>
     request.method() === "POST" && new URL(request.url()).pathname === `/api/session/${sessionID}/fork`,
   )
+
   await chooseUserMessageAction(page, message, "Fork from here")
   expect((await request).postDataJSON()).toMatchObject({ before: userID })
   await expect(page).toHaveURL(new RegExp(`${sessionID}_fork$`))

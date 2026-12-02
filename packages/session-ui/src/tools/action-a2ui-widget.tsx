@@ -50,6 +50,7 @@ export default function ActionA2uiWidget(props: {
   const template = props.template
   const surfaceId = createUniqueId()
   const submission = createInputCardSubmission(() => i18n.t("ui.actionOutput.followupUnavailable"))
+
   const processor = new MessageProcessor([catalog], undefined, {
     defaultTimeoutMs: cardChangeTimeout,
     async outboundListener(message) {
