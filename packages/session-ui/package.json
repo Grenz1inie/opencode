@@ -11,6 +11,7 @@
     "./action-widget": "./src/tools/action-widget.tsx",
     "./document": "./src/document.ts",
     "./message": "./src/message/current-message.tsx",
+    "./message/submission": "./src/message/submission.ts",
     "./timeline/projection": "./src/timeline/projection.ts",
     "./timeline/detail": "./src/timeline/detail.ts",
     "./timeline/row": "./src/timeline/session-timeline-row.tsx",

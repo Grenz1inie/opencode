@@ -1,5 +1,6 @@
 import type { SessionMessageAssistant, SessionMessageAssistantTool, SessionMessageUser } from "@opencode/client/promise"
-import { Match, Show, Switch, type ComponentProps } from "solid-js"
+import { submissionText } from "./submission"
+import { createMemo, Match, Show, Switch, type ComponentProps } from "solid-js"
 import { useData } from "../context/data"
 import type { SessionUserActions, SessionUserAttachmentReference, SessionUserComment } from "../actions"
 import { AssistantReasoningContent, AssistantTextContent, CurrentUserMessageDisplay } from "./message-content"
@@ -47,13 +48,15 @@ export function SessionUserMessage(props: {
   inlineQuotes?: boolean
 }) {
   const data = useData()
+  const submission = createMemo(() => submissionText(props.message.metadata?.actionInteraction))
 
   return (
-    <Show when={props.message.metadata?.actionInteraction} fallback={
+    <Show when={props.message.metadata?.actionInteraction && !submission()} fallback={
     <CurrentUserMessageDisplay
       sessionID={props.sessionID}
       message={props.message}
-      text={props.displayText ?? props.message.text}
+      text={submission() ?? props.displayText ?? props.message.text}
+      copyText={submission()}
       comments={props.comments}
       references={props.references}
       voice={props.voice}
