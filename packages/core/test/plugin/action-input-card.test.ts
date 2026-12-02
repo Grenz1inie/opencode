@@ -73,7 +73,7 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?
                 target: "schedule",
                 description: "Look up the requested schedule.",
                 inputs: {
-                  reference: { type: "lightning__textType", is_required: true },
+                  reference: { type: "lightning__textType", is_required: true, title: "Request number" },
                   internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
                   date: { type: "lightning__dateType", is_required: true, is_user_input: true },
                   ...(boundDate && { handover: { type: "lightning__dateType", is_required: true, is_user_input: true } }),
@@ -280,7 +280,8 @@ it.live("accepts only the missing field on a card with a host-bound input", () =
     expect(message).toMatchObject({
       type: "user",
       metadata: { actionInteraction: {
-        known: { reference: "EX-17" }, submitted: { date: "2027-03-12" }, details: ["date: 2027-03-12"],
+        known: { reference: "EX-17" }, knownLabels: { reference: "Request number" },
+        submitted: { date: "2027-03-12" }, details: ["2027-03-12"],
       } },
     })
     expect(JSON.stringify(message)).not.toContain(boundDate)
@@ -342,7 +343,7 @@ it.live("keeps deliberate submissions separate and lets a fork submit its copied
     })
     expect(yield* sessions.message({ sessionID: child.id, messageID: third.submissionID })).toMatchObject({
       type: "user",
-      metadata: { actionInteraction: { source: third.card, known: { reference: "EX-17" }, details: ["date: 2027-03-14"] } },
+      metadata: { actionInteraction: { source: third.card, known: { reference: "EX-17" }, details: ["2027-03-14"] } },
     })
     expect(yield* sessions.messages({ sessionID: parentID, order: "asc" })).toEqual(parentHistory)
   }),

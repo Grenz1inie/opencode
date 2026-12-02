@@ -21,6 +21,22 @@ describe("extractPromptFromMessage", () => {
     expect(draft).toMatchObject([{ type: "text", content: "补填借展日期 · EX-17 · 借展日期: 2026-12-18" }])
   })
 
+  test.each([
+    ["reference", "申请编号", "EX-17", "借展日期: 2026-12-18"],
+    ["locker", "取件柜", "A-08", "领取日: 2026-12-19"],
+  ])("uses the declared %s label in a submitted card's message", (field, title, value, detail) => {
+    const draft = extractPromptFromMessage({
+      id: "msg_submit",
+      text: "Continue the original request using internal_tool. Inputs: {}",
+      metadata: { actionInteraction: {
+        kind: "submit", source: { sessionID: "ses_parent", messageID: "msg_card", callID: "tool_date" },
+        revision: "v1", attemptID: "attempt", label: "Choose a date",
+        known: { [field]: value, templateHint: "internal formatting" }, knownLabels: { [field]: title }, details: [detail],
+      } },
+    })
+    expect(draft).toMatchObject([{ type: "text", content: `${title}: ${value} · ${detail}` }])
+  })
+
   test("restores a renamed session and preserves file offsets when resubmitted", () => {
     const id = "ses_0123456789abcdefghijklmnop"
     const text = `@session:${id} @a.ts`
