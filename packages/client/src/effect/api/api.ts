@@ -929,6 +929,7 @@ export type ExperimentalSessionLogOutput =
                 | undefined
               readonly form?: Form.Info | undefined
               readonly known?: { readonly [x: string]: Schema.Json } | undefined
+              readonly knownLabels?: { readonly [x: string]: string } | undefined
               readonly submitted?: { readonly [x: string]: Schema.Json } | undefined
               readonly answer?: Form.Answer | undefined
               readonly label?: string | undefined

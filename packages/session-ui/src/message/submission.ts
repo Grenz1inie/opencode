@@ -13,6 +13,19 @@ export function submissionText(metadata: SessionMessageUser["metadata"]) {
 
   if (info?.kind !== "submit" || info.form) return
 
+  if (info.knownLabels) {
+    const fields = Object.entries(info.knownLabels).flatMap(([key, title]) => {
+      const value = info.known?.[key]
+
+      if (value === undefined) return []
+      const text = isText(value) ? value : JSON.stringify(value)
+
+      return title ? `${title}: ${text}` : text
+    })
+
+    return [...fields, ...(info.details ?? [])].filter(Boolean).join(" · ") || info.label
+  }
+
   return [
     info.label,
     ...Object.values(info.known ?? {}).map((value) => isText(value) ? value : JSON.stringify(value)),

@@ -34,6 +34,7 @@ describe("extractPromptFromMessage", () => {
         known: { [field]: value, templateHint: "internal formatting" }, knownLabels: { [field]: title }, details: [detail],
       } },
     })
+
     expect(draft).toMatchObject([{ type: "text", content: `${title}: ${value} · ${detail}` }])
   })
 

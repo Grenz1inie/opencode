@@ -31,7 +31,7 @@
     {
       "id": "submitLabel",
       "component": "Text",
-      "text": "提交给模型"
+      "text": "查询借展"
     },
     {
       "id": "submit",
