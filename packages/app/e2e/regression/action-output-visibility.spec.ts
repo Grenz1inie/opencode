@@ -411,6 +411,7 @@ for (const recorded of [false, true]) {
     const items = "UNSELECTED-ITEMS"
     const outputs = { loan: { fee, items } }
     const resultId = "result_fee"
+
     const history = {
       type: "system" as const, id: "msg_loan_history", text: "", time: { created: 1700000001100 },
       metadata: {
@@ -420,6 +421,7 @@ for (const recorded of [false, true]) {
         },
       },
     }
+
     await setupTimeline(page, {
       flags: { action_ui: true },
       sessionMessages: [
@@ -448,6 +450,7 @@ for (const recorded of [false, true]) {
     })
     const card = page.getByRole("region", { name: "Loan fees", exact: true })
     const details = page.locator('[data-timeline-part-id="prt_loan_fee"]')
+
     if (recorded) await expect(page.getByRole("region", { name: "Saved loan", exact: true })).toBeVisible()
     await expect(card).toHaveText(fee)
     await details.getByText("Output details", { exact: true }).click()
