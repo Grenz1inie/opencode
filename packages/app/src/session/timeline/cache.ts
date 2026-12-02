@@ -139,6 +139,9 @@ export function createTimelineCache(
                 get actionFollowup() {
                   return actionFollowup()
                 },
+                get submitInputCard() {
+                  return active() ? data.submitInputCard : undefined
+                },
                 get renderActionForm() {
                   return renderActionForm()
                 },

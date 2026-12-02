@@ -3,10 +3,13 @@ import { MessageProcessor } from "@a2ui/web_core"
 import { basicCatalog } from "@a2ui/web_core/catalogs/basic/v1"
 import type { ActionOutput } from "@opencode/action-ui"
 import { ActionFollowup } from "@opencode/schema/action-followup"
-import { Schema } from "effect"
-import { createEffect, createMemo, createUniqueId, onCleanup } from "solid-js"
+import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { useI18n } from "@opencode/ui/context/i18n"
+import { Option, Schema } from "effect"
+import { createEffect, createMemo, createUniqueId, onCleanup, Show } from "solid-js"
 import type { WidgetFollowup } from "./action-widget"
 import { cardChangeTimeout } from "./card-change"
+import { createInputCardSubmission, type SubmitInputCard } from "./action-input-submit"
 
 export type AgentFunctionMessage = Omit<ActionFollowup.FunctionRun, "card" | "revision">
 
@@ -20,6 +23,8 @@ const readAgentFunction = Schema.decodeUnknownSync(Schema.Struct({
   callAgentFunction: ActionFollowup.FunctionRun.fields.callAgentFunction,
 }))
 
+const readInputAction = Schema.decodeUnknownOption(ActionInputCard.Action)
+
 const catalog = basicCatalog.derive<LitComponentApi>({
   catalogId: basicCatalog.id,
   components: ["Button", "Column", "DateTimeInput", "Row", "Text"],
@@ -31,9 +36,15 @@ export default function ActionA2uiWidget(props: {
   attributes: Schema.JsonObject
   recordID?: string
   followup?: A2uiFollowup
+  inputCard?: Pick<ActionInputCard.Submit, "card" | "revision"> & {
+    event: ActionOutput.InputCard["event"]
+    submit: SubmitInputCard
+  }
 }) {
+  const i18n = useI18n()
   const template = props.template
   const surfaceId = createUniqueId()
+  const submission = createInputCardSubmission(() => i18n.t("ui.actionOutput.followupUnavailable"))
 
   const processor = new MessageProcessor([catalog], undefined, {
     defaultTimeoutMs: cardChangeTimeout,
@@ -70,12 +81,15 @@ export default function ActionA2uiWidget(props: {
 
   const buttons = template.body.filter((component) => component.component === "Button")
 
+  const isSubmit = (name: string, component: string) =>
+    props.inputCard?.event.name === name && props.inputCard.event.component === component
+
   // Basic Catalog uses checks to disable its native button.
   const checked = createMemo(() => buttons.map((button) => {
     const action = button.action
 
     const enabled = "event" in action
-      ? allowed(action.event.name)
+      ? (isSubmit(action.event.name, button.id) ? submission.enabled() : allowed(action.event.name))
       : allowed(action.functionCall.args.operation, props.recordID)
 
     return {
@@ -109,8 +123,23 @@ export default function ActionA2uiWidget(props: {
 
   if (!surface) throw new Error("A2UI did not create a Surface")
 
-  const actions = surface.onAction.subscribe(({ surfaceId: source, sourceComponentId, name }) => {
-    if (source !== surfaceId || !allowed(name)) return
+  const actions = surface.onAction.subscribe((message) => {
+    if (message.surfaceId !== surfaceId) return
+    const { sourceComponentId, name } = message
+    const input = props.inputCard
+
+    if (input && isSubmit(name, sourceComponentId)) {
+      const context = Object.fromEntries(Object.entries(message.context ?? {}).filter(([, value]) => value !== undefined))
+      const action = Option.getOrUndefined(readInputAction({ ...message, context }))
+
+      if (action) {
+        submission.send({ card: input.card, revision: input.revision, version: template.version, action }, input.submit)
+      }
+
+      return
+    }
+
+    if (!allowed(name)) return
 
     if (!buttons.some(({ id, action }) => id === sourceComponentId && "event" in action && action.event.name === name))
       return
@@ -139,6 +168,9 @@ export default function ActionA2uiWidget(props: {
       class="min-w-0 rounded-md border border-border-weak-base p-3 [--a2ui-text-color-text:var(--text-base)] [--a2ui-line-height-body:var(--line-height-base)]"
     >
       {element}
+      <Show when={submission.error()}>
+        {(error) => <p role="alert" class="mt-2 text-13-regular">{error()}</p>}
+      </Show>
     </section>
   )
 }

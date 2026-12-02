@@ -1,6 +1,7 @@
 import { ActionOutput, type Widget } from "@opencode/action-ui"
 import { FlightAction } from "@opencode/flight-action"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
@@ -15,6 +16,10 @@ import { FlightFailure, FlightWidget } from "./flight-widget"
 import type { ToolProps } from "./tool-renderer"
 
 const presentation = Schema.decodeUnknownOption(ActionOutput.Presentation)
+
+const readInputCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
+
+const readInputCardSource = Schema.decodeUnknownOption(ActionInputCard.Submit.fields.card)
 
 const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 
@@ -64,6 +69,17 @@ export function ActionResult(
     const { messageID, callID } = selection()?.origin ?? props
 
     if (sessionID && messageID && callID) return { sessionID, messageID, callID }
+  })
+
+  const inputCard = createMemo(() => {
+    const submit = data.submitInputCard
+
+    if (props.readOnly || props.frozenRevision || props.status !== "completed" || !submit) return
+
+    const saved = Option.getOrUndefined(readInputCard(props.metadata.actionInputCard))
+    const card = Option.getOrUndefined(readInputCardSource(source()))
+
+    if (saved && card) return { card, revision: saved.revision, event: saved.event, submit }
   })
 
   const legacy = createMemo(() =>
@@ -330,7 +346,7 @@ export function ActionResult(
             </Match>
             <Match when={widget()?.a2ui} keyed>
               {(a2ui) => (
-                <A2uiCard template={a2ui.template} attributes={a2ui.attributes} followup={controls()} />
+                <A2uiCard template={a2ui.template} attributes={a2ui.attributes} followup={controls()} inputCard={inputCard()} />
               )}
             </Match>
             <Match when={widget()?.tree}>

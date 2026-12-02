@@ -11,6 +11,7 @@ import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
 import { createMemo, Show, type JSX } from "solid-js"
 import type { WidgetActionHost } from "../tools/widget-action-host"
 import type { CardChangeHost } from "../tools/card-change"
+import type { SubmitInputCard } from "../tools/action-input-submit"
 
 export type SessionSummary = Pick<SessionInfo, "id" | "parentID" | "title" | "time">
 
@@ -93,6 +94,7 @@ export const {
     shellOutput?: (input: ShellOutputInput) => Promise<ShellOutputOutput>
     turnDiff?: TurnDiffSource
     actionFollowup?: ActionFollowupHost
+    submitInputCard?: SubmitInputCard
     actionHistory?: {
       render: (messageID: string) => JSX.Element
       hasResult: (card: ActionFollowup.Card) => boolean
@@ -133,6 +135,9 @@ export const {
       shellOutput: props.shellOutput,
       get actionFollowup() {
         return props.actionFollowup
+      },
+      get submitInputCard() {
+        return props.submitInputCard
       },
       get actionHistory() {
         return props.actionHistory
