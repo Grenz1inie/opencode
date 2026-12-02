@@ -24,3 +24,9 @@ bun run express-authoring/serve.ts ../loan-input-card/uiWidgets/loanDate ../loan
 只编辑日期会更新卡片草稿。只填草稿的快捷提问按钮把文字放入聊天输入框，等用户发送。「提交给模型」点击即发送新消息。声明为 `action.functionCall` 直接办理的按钮执行原先配置的操作，并沿用该操作的确认要求。
 
 ![在讨论 EX-99 后回到 EX-17 日期卡提交，时间线保留所选日期和查询回复](native-date-submission.png)
+
+提交完成后，可以在原卡点击「重新填写」，改日期再按「提交给模型」。聊天会保留各次提交的日期和对应结果。
+
+也可以点「从这张卡分叉」。新会话包含原卡和它之前的聊天，可以在那里提交另一个日期。
+
+![原生聊天中从同一张 EX-17 旧卡提交两个日期并保留各自的查询结果](native-date-history.png)
