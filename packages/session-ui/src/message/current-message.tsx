@@ -48,7 +48,7 @@ export function SessionUserMessage(props: {
   inlineQuotes?: boolean
 }) {
   const data = useData()
-  const submission = createMemo(() => submissionText(props.message.metadata?.actionInteraction))
+  const submission = createMemo(() => submissionText(props.message.metadata))
 
   return (
     <Show when={props.message.metadata?.actionInteraction && !submission()} fallback={

@@ -79,7 +79,7 @@ export function extractPromptFromMessage(
   opts?: { directory?: string; attachmentName?: string; sessionTitle?: (id: string) => string | undefined },
 ): Prompt {
   const presentation = readPromptPresentation(message.metadata)
-  const text = submissionText(message.metadata?.actionInteraction) ?? presentation?.displayText ?? message.text
+  const text = submissionText(message.metadata) ?? presentation?.displayText ?? message.text
   const directory = opts?.directory
   const attachmentName = opts?.attachmentName ?? "attachment"
 
