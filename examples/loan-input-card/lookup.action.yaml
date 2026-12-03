@@ -27,3 +27,4 @@ presentations:
     output: loan
     widget: loanItems
     bindings: { reference: loan.reference, date: loan.date, value: loan.names }
+defaultPresentations: [fees, items]
