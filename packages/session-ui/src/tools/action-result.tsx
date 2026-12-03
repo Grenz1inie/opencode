@@ -305,6 +305,8 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
   const output = createMemo(() => visible().length ? JSON.stringify(Object.fromEntries(visible()), null, 2) : undefined)
 
   const details = createMemo(() => {
+    if (result()?.presentations) return
+
     const selected = props.selection
 
     if (!selected || !(widget()?.a2ui || widget()?.tree)) return output()
@@ -319,6 +321,8 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
   })
 
   const empty = createMemo(() => {
+    if (result()?.presentations) return false
+
     const batch = collection()
 
     if (batch) return batch.records.size === 0
@@ -368,6 +372,34 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
               <span role="status">{i18n.t("ui.actionOutput.completed")}</span>
             </Show>
           }>
+            <Match when={result()?.presentations}>
+              {(named) => (
+                <div class="flex flex-col gap-2">
+                  <For each={named()}>
+                    {(item) => {
+                      const view = renderActionWidget(undefined, result()!.outputs, undefined, undefined, item.view)
+
+                      if (view.a2ui) {
+                        const a2ui = view.a2ui
+
+                        return a2ui.template.records ? (
+                          <For each={a2ui.template.records}>
+                            {(record) => <A2uiCard template={a2ui.template} attributes={record.attributes}
+                              recordID={record.id} followup={controls()} draftPrompt={draftPrompt()} />}
+                          </For>
+                        ) : <A2uiCard template={a2ui.template} attributes={a2ui.attributes}
+                          followup={controls()} draftPrompt={draftPrompt()} />
+                      }
+
+                      if (view.tree) return <ActionWidget tree={view.tree} showInactiveActions followup={controls()}
+                        label={view.title ?? item.name} />
+
+                      return <p role="status">{i18n.t("ui.actionOutput.invalid", { path: view.diagnostic ?? item.name })}</p>
+                    }}
+                  </For>
+                </div>
+              )}
+            </Match>
             <Match when={collection()}>
               {(batch) => (
                 <div class="flex flex-col gap-2">

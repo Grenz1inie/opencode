@@ -5,6 +5,47 @@ import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
 import { assistantMessage, chooseUserMessageAction, directory, inboxDelivered, inboxEnqueued, openUserMessageMenu, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, userText, type EventPayload } from "../utils/timeline"
 
+test("restores ordered presentations from a saved direct Action result", async ({ page }) => {
+  const source = { sessionID, messageID: "msg_input_card", callID: "lookup" }
+
+  const card = (name: string, label: string, value: string) => ({
+    name,
+    resultId: "result_" + name,
+    view: {
+      id: name,
+      label,
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      attributes: { value },
+      body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+    },
+  })
+
+  const result: SessionMessageInfo = {
+    id: "msg_saved_presentations",
+    type: "system",
+    text: "",
+    time: { created: 1700000001000 },
+    metadata: { actionInteraction: {
+      kind: "result", source, revision: "lookup", attemptID: "submitted", status: "completed",
+      output: { outputs: {}, presentations: [card("items", "Loan items", "Ceramics"), card("fees", "Loan fees", "480 CNY")] },
+    } },
+  }
+
+  await setupTimeline(page, { sessionMessages: [userMessage(), result], flags: { action_ui: true } })
+  const row = page.locator("#message-msg_saved_presentations")
+  const cards = row.getByRole("region", { name: /Loan (items|fees)/ })
+
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toContainText("Ceramics")
+  await expect(cards.last()).toContainText("480 CNY")
+  await page.reload()
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toContainText("Ceramics")
+  await expect(cards.last()).toContainText("480 CNY")
+})
+
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
   const trip = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }
