@@ -63,7 +63,7 @@ const issuedCard = Effect.fnUntraced(function* (
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
   remote?: true,
-  presentationPlan?: { defaults: readonly string[]; requested?: readonly string[]; broken?: boolean },
+  presentationPlan?: { defaults?: readonly string[]; requested?: readonly string[]; broken?: boolean; analyzeResult?: true },
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
@@ -136,7 +136,8 @@ const issuedCard = Effect.fnUntraced(function* (
         },
         ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
         ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
-        ...(presentationPlan && {
+        ...(presentationPlan && !presentationPlan.defaults && { renderer: "fees" }),
+        ...(presentationPlan?.defaults && {
           defaultPresentations: presentationPlan.defaults,
           presentations: {
             items: { renderer: "items", description: "Show items" },
@@ -181,7 +182,10 @@ const issuedCard = Effect.fnUntraced(function* (
     permissions: [name, "museum_lookup"].map((action) => ({ action, resource: "*", effect: "allow" })),
   })
   const promptID = SessionMessage.ID.create()
-  yield* sessions.prompt({ sessionID, id: promptID, text: "Show fees for EX-17", resume: false })
+  yield* sessions.prompt({
+    sessionID, id: promptID, resume: false,
+    text: presentationPlan?.analyzeResult ? "Show fees for EX-17 and explain the amount." : "Show fees for EX-17",
+  })
   yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: promptID })
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
@@ -190,6 +194,7 @@ const issuedCard = Effect.fnUntraced(function* (
     reference: "EX-17", internal: "saved-private-value",
     ...(boundDate && { handover: boundDate }),
     ...(presentationPlan?.requested && { presentationNames: presentationPlan.requested }),
+    ...(presentationPlan?.analyzeResult && { analyzeResult: true }),
   }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
@@ -471,6 +476,86 @@ it.live("recovers only the failed presentation using the stored output", () =>
     expect(yield* client.recover({ ...failed, resultId: fees.resultId }).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
     expect(yield* sessions.messages({ sessionID })).toEqual(history)
     expect(targetCalls).toHaveLength(1)
+  }),
+)
+
+it.live("requests analysis once after a direct input card supplies the missing date", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], analyzeResult: true },
+    )
+    const sessionID = submit.card.sessionID
+    expect(yield* sessions.inbox(sessionID)).toEqual([])
+
+    const client = host.rpc(ActionInputCard.Definition)
+    yield* client.submit(submit)
+    yield* client.submit(submit)
+    const revised = {
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-13" } },
+    }
+    yield* client.submit(revised)
+    yield* client.submit(revised)
+
+    const history = yield* sessions.messages({ sessionID, order: "asc" })
+    const read = Schema.decodeUnknownSync(ActionInteraction.Info)
+    const results = history.filter(({ type }) => type === "system").map((row) => read(row.metadata?.actionInteraction))
+    const references = results.map((result) =>
+      Schema.decodeUnknownSync(Schema.Struct({ presentations: Schema.NonEmptyArray(
+        Schema.Struct({ resultId: Schema.String }),
+      ) }))(result.output).presentations[0].resultId.split("_").slice(0, 2).join("_"),
+    )
+    const inbox = yield* sessions.inbox(sessionID)
+    expect(references).toHaveLength(2)
+    expect(new Set(references).size).toBe(2)
+    expect(inbox).toEqual(references.map((resultId) => expect.objectContaining({
+      type: "synthetic",
+      payload: expect.objectContaining({
+        text: expect.stringContaining(resultId),
+        metadata: { actionAnalysis: true },
+      }),
+    })))
+    for (const item of inbox)
+      if (item.type === "synthetic") expect(item.payload.text).toContain("Show fees for EX-17 and explain the amount.")
+    expect(targetCalls).toEqual([
+      { reference: "EX-17", date: "2027-03-12", internal: "host-only" },
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
+    ])
+    expect(history.filter((message) => message.type === "user")).toHaveLength(3)
+  }),
+)
+
+it.live("continues explicit analysis for a single renderer and leaves a fixed submission idle", () =>
+  Effect.gen(function* () {
+    for (const analyzeResult of [true, undefined] as const) {
+      const { host, sessions, submit, targetCalls } = yield* issuedCard(
+        undefined, undefined, "execute_action", undefined, undefined, { analyzeResult },
+      )
+      const sessionID = submit.card.sessionID
+      const client = host.rpc(ActionInputCard.Definition)
+      yield* client.submit(submit)
+      yield* client.submit(submit)
+
+      const row = (yield* sessions.messages({ sessionID })).find((entry) => entry.type === "system")
+      const result = Schema.decodeUnknownSync(ActionInteraction.Info)(row?.metadata?.actionInteraction)
+      expect(result.output).toMatchObject({ view: { label: "Fees", attributes: { value: "Queried" } } })
+      if (!row || !result.card) return yield* Effect.die("Expected a saved single-renderer result")
+
+      const inbox = yield* sessions.inbox(sessionID)
+      const resultId = ActionResult.referenceID({ sessionID, messageID: row.id, id: result.card.callID })
+      expect(inbox).toEqual(analyzeResult ? [expect.objectContaining({
+        type: "synthetic",
+        payload: expect.objectContaining({
+          text: expect.stringContaining(resultId),
+          metadata: { actionAnalysis: true },
+        }),
+      })] : [])
+      const [continuation] = inbox
+      if (continuation?.type === "synthetic") expect(continuation.payload.text).toContain("Show fees for EX-17 and explain the amount.")
+      expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
+    }
   }),
 )
 

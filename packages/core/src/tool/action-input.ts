@@ -252,7 +252,7 @@ export function compile(
   catalog: Catalog,
   definition: Definition,
   forms: Form.Interface,
-  presentationNames?: readonly string[],
+  hostInput?: { presentationNames?: readonly string[]; analyzeResult?: boolean },
 ): Result.Result<Compiled, Tool.Error> {
   const entries: Entry[] = []
   const bindings: Array<Entry & { readonly read: NonNullable<InputField["bind"]> }> = []
@@ -307,8 +307,9 @@ export function compile(
       required && !collection ? codec : Schema.optionalKey(codec),
     ]),
   )
-  if (presentationNames)
-    fields.presentationNames = Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(presentationNames)))
+  if (hostInput?.presentationNames)
+    fields.presentationNames = Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(hostInput.presentationNames)))
+  if (hostInput?.analyzeResult) fields.analyzeResult = Schema.optionalKey(Schema.Boolean)
 
   const advertised = Schema.Struct(fields)
   const publicKeys = new Set(entries.map(({ name }) => name))

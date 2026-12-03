@@ -34,6 +34,7 @@ import { Permission } from "@opencode/core/permission"
 import { EventTable } from "@opencode/core/event/sql"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { Rpc } from "@opencode/core/rpc"
 import { Form } from "@opencode/core/form"
 import { Job } from "@opencode/core/job"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -533,6 +534,7 @@ const layer = Layer.unwrap(
         SessionInbox.node,
         Agent.node,
         Model.node,
+        Rpc.node,
         Tool.node,
         PluginHooks.node,
         Job.node,
@@ -1672,7 +1674,10 @@ describe("SessionRunnerLLM", () => {
     yield* tools.transform((editor) => editor.add({
       name: "read_quotes",
       description: "Read current quotes",
-      input: Schema.Struct({ diagnostic: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({
+        diagnostic: Schema.optionalKey(Schema.Boolean),
+        analyzeResult: Schema.optionalKey(Schema.Boolean),
+      }),
       options: { action: true, codemode: false },
       execute: (input, context) => gate.pipe(Effect.as({
         content: "MODEL-QUOTE",
@@ -1680,6 +1685,7 @@ describe("SessionRunnerLLM", () => {
           actionHistory: true,
           actionResult: { id: ActionResult.referenceID(context), types: { quotes: "list" }, automatic: true },
           actionOutput: { outputs: { quotes: ["USER-QUOTE"] } },
+          ...(input.analyzeResult && { actionAnalysis: true }),
           ...(input.diagnostic && { actionDiagnostic: { stage: "renderer", path: "widgets.quotes.bindings.label" } }),
         },
       })),
@@ -1728,6 +1734,75 @@ describe("SessionRunnerLLM", () => {
     for (const marker of ["USER-QUOTE", "USER-REVISED", "USER-ONLY-SELECTION", "private-card-id", "private-revision", "private-attempt"]) {
       expect(request).not.toContain(marker)
     }
+  })
+
+  scenario("continues for requested analysis of an automatic Action result", function* (s) {
+    yield* registerQuoteAction()
+    yield* s.llm.push(
+      TestLLM.toolCall("call-quotes-for-analysis", "read_quotes", { analyzeResult: true }),
+      TestLLM.text("A recommendation based on the saved quotes.", "analysis"),
+    )
+
+    yield* s.runPrompt("Read the quotes and tell me which one to pick.")
+
+    expect(s.requests).toHaveLength(2)
+    const request = JSON.stringify(s.requests[1]?.messages)
+    expect(request).toContain("MODEL-QUOTE")
+    expect(request).not.toContain("USER-QUOTE")
+    expect(s.requests[1]?.tools.every(({ name }) => name === "show_action_result")).toBe(true)
+  })
+
+  scenario("rejects a new business query sent by the model during saved-result analysis", function* (s) {
+    let calls = 0
+    yield* registerQuoteAction(Effect.sync(() => { calls++ }))
+    yield* s.llm.push(
+      TestLLM.toolCall("first-query", "read_quotes", { analyzeResult: true }),
+      TestLLM.toolCall("unexpected-query", "read_quotes", {}),
+      TestLLM.text("I compared the saved quotes.", "analysis"),
+    )
+
+    yield* s.runPrompt("Read the quotes and recommend one.")
+
+    expect(calls).toBe(1)
+    const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    expect(parts).toContainEqual(expect.objectContaining({
+      id: "unexpected-query",
+      state: expect.objectContaining({ status: "error" }),
+    }))
+  })
+
+  scenario("keeps saved-result analysis restricted when a background report arrives", function* (s) {
+    yield* s.session.synthetic({
+      sessionID, text: "Compare saved results.", metadata: { actionAnalysis: true }, resume: false,
+    })
+    yield* s.session.synthetic({
+      sessionID, text: "Background work completed.", metadata: { source: "subagent" }, resume: false,
+    })
+    let calls = 0
+    yield* registerQuoteAction(Effect.sync(() => { calls++ }))
+    yield* s.llm.push(
+      TestLLM.toolCall("unexpected-query", "read_quotes", {}),
+      TestLLM.text("I compared the saved results.", "analysis"),
+    )
+
+    yield* s.resume
+    expect(JSON.stringify(s.requests[0]?.messages)).toContain("Background work completed.")
+    expect(calls).toBe(0)
+    const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    expect(parts).toContainEqual(expect.objectContaining({
+      id: "unexpected-query",
+      state: expect.objectContaining({ status: "error" }),
+    }))
+
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    const before = s.requests.length
+    yield* s.llm.push(TestLLM.text("I received the report.", "report"))
+    yield* s.session.synthetic({
+      sessionID, text: "A later background report.", metadata: { source: "subagent" }, resume: false,
+    })
+    yield* s.resume
+    expect(s.requests.length).toBeGreaterThan(before)
+    expect(s.requests[before]?.tools).toContainEqual(expect.objectContaining({ name: "read_quotes" }))
   })
 
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
@@ -1816,11 +1891,13 @@ describe("SessionRunnerLLM", () => {
   scenario("selects only a completed displayable Action result from the current session", function* (s) {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
+    const rpc = yield* Rpc.Service
     const session = yield* s.session.get(sessionID)
     const pluginHost = host()
     yield* ActionResult.Plugin.effect({
       ...pluginHost,
       location: new Location.Info({ ...pluginHost.location, ...session.location }),
+      rpc: Object.assign(rpc.client, { register: rpc.register }),
       tool: { ...pluginHost.tool, transform: tools.transform },
     }).pipe(Effect.provide(permissionLayer({ assertNotDenied: () => Effect.void })))
     const ids: string[] = []

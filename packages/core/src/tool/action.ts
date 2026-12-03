@@ -202,12 +202,24 @@ const compile = Effect.fnUntraced(function* (
     return yield* new Tool.Error({ message: `Action "${definition.name}" reserves inputs.presentationNames for display selection` })
 
   const readNames = selectable && Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.Literals(selectable)))
-  const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms, selectable))
-  const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
-    captureAction(host.owner, definition),
-    inputJsonSchema(input.schema),
-    typeof target === "function" ? target.toString() : target,
-  ])) : undefined
+  const analysis = !!(selectable || (definition.renderer &&
+      (inputCard?.submit === "execute_action" || catalog.renderers?.[definition.renderer]?.collection)))
+    && !Object.hasOwn(definition.inputs, "analyzeResult")
+  const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms, {
+    ...(selectable && { presentationNames: selectable }),
+    analyzeResult: analysis,
+  }))
+  const inputCardDefinition = inputCard?.submit === "execute_action" ? (() => {
+    const schema = structuredClone(inputJsonSchema(input.schema))
+    // Analysis is an optional model instruction. The submitted fields keep their existing fingerprint.
+    if (analysis && isRecord(schema) && isRecord(schema.properties)) delete schema.properties.analyzeResult
+
+    return Hash.sha256(JSON.stringify([
+      captureAction(host.owner, definition),
+      schema,
+      typeof target === "function" ? target.toString() : target,
+    ]))
+  })() : undefined
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -326,11 +338,14 @@ const compile = Effect.fnUntraced(function* (
         return yield* new Tool.Error({ message: "Choose declared presentationNames in display order. Clarify ambiguous requests before running the Action." })
       const selected = replay?.dispatch.presentationNames ?? requested?.success ?? defaultPresentations
       const chosen = selectable && selected ? [...new Set(selected)] : undefined
+      const analyzeResult = analysis && (replay?.dispatch.analyzeResult === true || arguments_.analyzeResult === true)
       const ruleResult = context.actionSource === "rule" && chosen
         ? { ...context, messageID: SessionMessage.ID.create() }
         : undefined
-      const rawInput = requested
-        ? Object.fromEntries(Object.entries(arguments_).filter(([key]) => key !== "presentationNames"))
+      const rawInput = requested || (analysis && Object.hasOwn(arguments_, "analyzeResult"))
+        ? Object.fromEntries(Object.entries(arguments_).filter(([key]) =>
+            !(requested && key === "presentationNames") && !(analysis && key === "analyzeResult"),
+          ))
         : arguments_
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } :
         direct && replay ? {
@@ -433,6 +448,7 @@ const compile = Effect.fnUntraced(function* (
           known: yield* input.encode(publicValues),
           bindings: subagent?.bindings ?? {},
           ...(chosen && { presentationNames: chosen }),
+          ...(analyzeResult && { analyzeResult: true }),
         })
         return {
           content: "An input card was shown. The user can supply the missing inputs in the card.",
@@ -568,6 +584,7 @@ const compile = Effect.fnUntraced(function* (
               ...(displayed && {
                 actionOutput: { ...result.metadata.actionOutput, presentations: displayed },
               }),
+              ...(analyzeResult && { actionAnalysis: true }),
               actionResult: {
                 id,
                 types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
@@ -586,7 +603,7 @@ const compile = Effect.fnUntraced(function* (
         const boundView = bindView(presentation, projections.user)
         const result = ActionOutput.result(projections, boundView.view, boundView.diagnostic)
         const automatic = presentation.collection !== undefined
-        if (!deferredResult && !automatic) return { ...result, output: projections.model }
+        if (!deferredResult && !automatic && !analyzeResult) return { ...result, output: projections.model }
 
         const id = ActionResult.referenceID(context)
         return {
@@ -594,6 +611,7 @@ const compile = Effect.fnUntraced(function* (
           output: projections.model,
           metadata: {
             ...result.metadata,
+            ...(analyzeResult && { actionAnalysis: true }),
             actionResult: {
               id,
               types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
@@ -672,6 +690,8 @@ const compile = Effect.fnUntraced(function* (
       : definition.description) + (selectable
         ? "\nFor an explicit presentation preference, pass presentationNames in the user's order. Omit it for default displays. Clarify ambiguous preferences before calling. Names: " +
           selectable.map((name) => `${name}: ${definition.presentations?.[name]?.description}`).join("; ")
+        : "") + (analysis
+        ? "\nSet analyzeResult to true only when the user explicitly asks to compare, recommend, or explain after seeing this result. Otherwise omit it."
         : ""),
     options: {
       codemode: false,
