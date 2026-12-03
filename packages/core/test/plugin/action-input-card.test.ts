@@ -3,13 +3,16 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
+import { Mcp } from "@opencode/core/mcp/index"
 import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Session } from "@opencode/core/session"
 import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
+import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
 import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
+import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Model } from "@opencode/schema/model"
@@ -18,13 +21,28 @@ import { Provider } from "@opencode/schema/provider"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
 import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { emptyMcp } from "../fixture/mcp"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer } from "./fixture"
+
+const mcpCalls: Array<Parameters<Mcp.Interface["callTool"]>[0]> = []
+const mcp = Layer.succeed(Mcp.Service, Mcp.Service.of({
+  ...emptyMcp,
+  callTool: (input) => Effect.gen(function* () {
+    mcpCalls.push(input)
+    return yield* new Mcp.ToolCallError({
+      server: Mcp.ServerName.make(input.server),
+      tool: input.name,
+      message: "The connection closed before an outcome was received.",
+    })
+  }),
+}))
 
 const it = testEffect(
   makePluginTestLayer(undefined, undefined, [
     SessionExecution.node.replace(SessionExecution.noopLayer),
     Permission.node.replace(Permission.node),
+    Mcp.node.replace(mcp),
   ]).pipe(
     Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")),
   ),
@@ -35,11 +53,16 @@ const issuedCard = Effect.fnUntraced(function* (
   laterResult?: string,
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
+  remote?: true,
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
   yield* ActionInputCardRuntime.Plugin.effect(runtime)
+  if (remote) {
+    const followup = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
+    yield* ActionFollowupRuntime.Plugin.effect(followup)
+  }
   const sessions = yield* Session.Service
   const forms = yield* Form.Service
   const tools = yield* Tool.Service
@@ -96,12 +119,13 @@ const issuedCard = Effect.fnUntraced(function* (
                   bindings: { reference: "reference" },
                 },
                 ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
+                ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
                 outputs: { receipt: { type: "text", is_displayable: true } },
               },
             ],
             types: { text: Schema.String },
             targets: {
-              schedule: (input) =>
+              schedule: remote ? { kind: "mcp", server: "museum", tool: "lookup" } : (input) =>
                 Effect.sync(() => {
                   targetCalls.push(input)
                   return { receipt: "Queried" }
@@ -114,7 +138,10 @@ const issuedCard = Effect.fnUntraced(function* (
   ])
 
   const sessionID = (yield* host.session.create()).id
-  yield* sessions.setPermissions({ sessionID, permissions: [{ action: name, resource: "*", effect: "allow" }] })
+  yield* sessions.setPermissions({
+    sessionID,
+    permissions: [name, "museum_lookup"].map((action) => ({ action, resource: "*", effect: "allow" })),
+  })
   const promptID = SessionMessage.ID.create()
   yield* sessions.prompt({ sessionID, id: promptID, text: "Show fees for EX-17", resume: false })
   yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: promptID })
@@ -280,6 +307,29 @@ it.live("executes the saved Action once using the original inputs and current ho
         output: { outputs: { receipt: "Queried" } },
       }) },
     }))
+  }),
+)
+
+it.live("keeps an unconfirmed direct MCP submission out of the retry path", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit } = yield* issuedCard(undefined, undefined, "execute_action", undefined, true)
+    const sessionID = submit.card.sessionID
+    const rpc = host.rpc(ActionInputCard.Definition)
+    yield* rpc.submit(submit).pipe(Effect.flip)
+    expect(yield* rpc.submit(submit)).toEqual({ messageID: submit.submissionID })
+    const latest = (yield* sessions.messages({ sessionID }))[0]
+    expect(latest).toMatchObject({
+      type: "system",
+      metadata: { actionInteraction: { kind: "result", status: "unconfirmed", attemptID: submit.submissionID } },
+    })
+    const followup = host.rpc(ActionFollowup.Definition)
+    const card = { sessionID, messageID: latest!.id, callID: submit.submissionID }
+    expect(yield* followup.get(card)).toMatchObject({ status: "unconfirmed", operations: [] })
+    expect(yield* followup.run({ card, revision: submit.submissionID, operation: "retry" }).pipe(Effect.flip))
+      .toMatchObject({ type: "InvalidOperation" })
+    expect(mcpCalls.filter((input) => input.sessionID === sessionID)).toMatchObject([
+      { args: { reference: "EX-17", date: "2027-03-12", internal: "host-only" } },
+    ])
   }),
 )
 
