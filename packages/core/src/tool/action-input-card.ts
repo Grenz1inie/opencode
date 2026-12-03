@@ -45,6 +45,7 @@ export const save = (storage: KV.Interface, id: string, snapshot: typeof Snapsho
 
 const readCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
 const readView = Schema.decodeUnknownOption(ActionOutput.Presentation)
+const readResult = Schema.decodeUnknownOption(ActionOutput.Reference)
 const readValues = Schema.decodeUnknownOption(Schema.JsonObject)
 
 const sameLocation = (source: Location.Ref, current: Location.Ref) =>
@@ -230,14 +231,19 @@ export const Plugin: {
 
                 // A lost browser connection must not cancel an accepted Action or cause it to be sent again.
                 const execution = yield* tools.executeRegistered(tool, values, context).pipe(
-                  Effect.tap((result) => result.metadata?.actionAnalysis === true
-                    ? sessions.synthetic({
-                        sessionID,
-                        text: `Continue the requested analysis of the saved Action result. Use only the model-visible data and explain if it is insufficient. Do not query again or place an order.\n\nOriginal user request:\n${original.text}`,
-                        description: "Analyze the saved Action result",
-                        metadata: { actionAnalysis: true },
-                      }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
-                    : Effect.void),
+                  Effect.tap((result) => {
+                    if (result.metadata?.actionAnalysis !== true) return Effect.void
+
+                    const reference = Option.getOrUndefined(readResult(result.metadata.actionResult))
+                    if (!reference) return Effect.void
+
+                    return sessions.synthetic({
+                      sessionID,
+                      text: `Continue the requested analysis using saved Action result ${reference.id}. Use only its model-visible data and explain if it is insufficient. Do not query again or place an order.\n\nOriginal user request:\n${original.text}`,
+                      description: "Analyze the saved Action result",
+                      metadata: { actionAnalysis: true },
+                    }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
+                  }),
                   Effect.asVoid,
                   Effect.tapError((error) => Effect.gen(function* () {
                     // Checks can also fail before Action execution reaches its outcome recorder.

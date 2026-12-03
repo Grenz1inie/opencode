@@ -181,7 +181,10 @@ const issuedCard = Effect.fnUntraced(function* (
     permissions: [name, "museum_lookup"].map((action) => ({ action, resource: "*", effect: "allow" })),
   })
   const promptID = SessionMessage.ID.create()
-  yield* sessions.prompt({ sessionID, id: promptID, text: "Show fees for EX-17", resume: false })
+  yield* sessions.prompt({
+    sessionID, id: promptID, resume: false,
+    text: presentationPlan?.analyzeResult ? "Show fees for EX-17 and explain the amount." : "Show fees for EX-17",
+  })
   yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: promptID })
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
@@ -487,10 +490,39 @@ it.live("requests analysis once after a direct input card supplies the missing d
     const client = host.rpc(ActionInputCard.Definition)
     yield* client.submit(submit)
     yield* client.submit(submit)
+    const revised = {
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-13" } },
+    }
+    yield* client.submit(revised)
+    yield* client.submit(revised)
+
+    const history = yield* sessions.messages({ sessionID, order: "asc" })
+    const read = Schema.decodeUnknownSync(ActionInteraction.Info)
+    const results = history.filter(({ type }) => type === "system").map((row) => read(row.metadata?.actionInteraction))
+    const references = results.map((result) =>
+      Schema.decodeUnknownSync(Schema.Struct({ presentations: Schema.NonEmptyArray(
+        Schema.Struct({ resultId: Schema.String }),
+      ) }))(result.output).presentations[0].resultId.split("_").slice(0, 2).join("_"),
+    )
     const inbox = yield* sessions.inbox(sessionID)
-    expect(inbox).toMatchObject([{ type: "synthetic", payload: { metadata: { actionAnalysis: true } } }])
-    expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
-    expect((yield* sessions.messages({ sessionID })).filter((message) => message.type === "user")).toHaveLength(2)
+    expect(references).toHaveLength(2)
+    expect(new Set(references).size).toBe(2)
+    expect(inbox).toEqual(references.map((resultId) => expect.objectContaining({
+      type: "synthetic",
+      payload: expect.objectContaining({
+        text: expect.stringContaining(resultId),
+        metadata: { actionAnalysis: true },
+      }),
+    })))
+    for (const item of inbox)
+      if (item.type === "synthetic") expect(item.payload.text).toContain("Show fees for EX-17 and explain the amount.")
+    expect(targetCalls).toEqual([
+      { reference: "EX-17", date: "2027-03-12", internal: "host-only" },
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
+    ])
+    expect(history.filter((message) => message.type === "user")).toHaveLength(3)
   }),
 )
 

@@ -1750,6 +1750,25 @@ describe("SessionRunnerLLM", () => {
     expect(s.requests[1]?.tools.every(({ name }) => name === "show_action_result")).toBe(true)
   })
 
+  scenario("rejects a new business query sent by the model during saved-result analysis", function* (s) {
+    let calls = 0
+    yield* registerQuoteAction(Effect.sync(() => { calls++ }))
+    yield* s.llm.push(
+      TestLLM.toolCall("first-query", "read_quotes", { analyzeResult: true }),
+      TestLLM.toolCall("unexpected-query", "read_quotes", {}),
+      TestLLM.text("I compared the saved quotes.", "analysis"),
+    )
+
+    yield* s.runPrompt("Read the quotes and recommend one.")
+
+    expect(calls).toBe(1)
+    const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    expect(parts).toContainEqual(expect.objectContaining({
+      id: "unexpected-query",
+      state: expect.objectContaining({ status: "error" }),
+    }))
+  })
+
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
     scenario(`continues after parallel ordinary and automatic Action calls when ${first} finishes first`, function* (s) {
       const quotes = yield* Deferred.make<void>()
