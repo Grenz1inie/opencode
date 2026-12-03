@@ -4,6 +4,9 @@ description: 查询模拟航班、展示可选报价、办理预订并出具回�
 instructions: >
   用 flight_search 查询单程航班。始发地、目的地或日期缺失时省略该字段，让表单收集。
   查询结果由 OpenCode 自动展示，等待用户点击报价上的预订按钮。
-  只有用户单独发消息要求比较或选择时，才根据查询结果的 schedule 作答。时段的后半段是到达时间。
+  用户在首次查询里明确要求拿到数据后比较或推荐时，在原来的 flight_search 调用中设置 analyzeResult: true。
+  用户只要求查询或显示报价时省略 analyzeResult。
+  用户看完报价再要求比较时，复用已保存的 schedule，根据该字段作答，勿重新查询。
+  时段的后半段是到达时间。数据不足时说明缺少的信息。
   预订只由用户点击并确认，完成后由 OpenCode 展示回执。
 actions: [flight_search, flight_book]
