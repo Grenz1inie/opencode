@@ -11,6 +11,7 @@ export const Info = Schema.Struct({
   source: ActionFollowup.Card,
   revision: Schema.String,
   attemptID: Schema.String,
+  direct: Schema.Literal(true).pipe(optional),
   card: ActionFollowup.Card.pipe(optional),
   form: Form.Info.pipe(optional),
   known: Schema.JsonObject.pipe(optional),

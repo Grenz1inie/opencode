@@ -33,6 +33,48 @@ bun run express-authoring/serve.ts ../loan-input-card/uiWidgets/loanDate ../loan
 
 ![原生聊天中从同一张 EX-17 旧卡提交两个日期并保留各自的查询结果](native-date-history.png)
 
+## 选择日期卡的提交方式
+
+现有示例省略 `inputCard.submit`，默认等同于 `resume_agent`。提交会带着原申请、所填日期和原展示要求开启一轮智能体处理。已经保存的旧卡也沿用这个默认值。这个模式可以把日期卡按钮标成「提交给智能体」。
+
+要让按钮「查询借展」直接调用 `museum.search`，在同一份 `lookup.action.yaml` 中保留现有的 `inputCard` 字段并添加 `submit: execute_action`。把示例的 `presentations` 区块换成下面的单一结果视图，沿用原来的日期和费用模板。
+
+```yaml
+inputCard:
+  widget: loanDate
+  fields: [date]
+  bindings: { reference: reference }
+  event: submitDate
+  submit: execute_action
+renderer:
+  output: loan
+  widget: loanFees
+  bindings: { reference: loan.reference, date: loan.date, value: loan.fees }
+```
+
+使用插件注册时，复用同一份日期模板和费用模板。在现有 Action 声明上写入相同字段，`catalog.renderers.fees` 使用同样的 `output`、`widget` 和 `bindings`，再声明 `type` 为 `loan` 输出的类型。把两份模板分别注册为 `catalog.widgets.loanDate` 和 `catalog.widgets.loanFees`。
+
+```ts
+const { presentations: _presentations, ...lookup } = lookupAction
+
+yield* context.experimental.action.register({
+  ...catalog,
+  actions: [{
+    ...lookup,
+    renderer: "fees",
+    inputCard: {
+      widget: "loanDate",
+      fields: ["date"],
+      bindings: { reference: "reference" },
+      event: "submitDate",
+      submit: "execute_action",
+    },
+  }],
+})
+```
+
+两种接法都沿用 `action_ui`。直接提交会保存一条用户操作，以原卡的申请编号和本次日期执行查询，并自动展示单一费用视图。改期会保存新的提交和结果。配置了 `confirmation` 的 Action 会先在聊天中展示确认，确认后才调用目标。使用 `resume_agent` 的命名展示时，`fees` 和 `items` 是声明名，`resultId` 在每次查询成功后由宿主生成。
+
 ## 在现有项目启用模拟查询
 
 `museum.search` 把收到的申请编号和日期写入每次成功回包的 `loan.reference` 和 `loan.date`。Action 将这两个字段绑定到两张结果卡的 `reference` 和 `date`。费用摘要的 `value` 取 `loan.fees`，可借清单的 `value` 取 `loan.names`。所有有效日期返回相同的金额和藏品，按卡上显示的日期即可区分各次查询。[模拟 MCP](museum-mcp.ts) · [费用摘要模板](uiWidgets/loanFees/loanFees.json) · [可借清单模板](uiWidgets/loanItems/loanItems.json)

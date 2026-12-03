@@ -3,6 +3,7 @@ import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
 import { Form } from "@opencode/core/form"
+import { Permission } from "@opencode/core/permission"
 import { Plugin } from "@opencode/core/plugin"
 import { PluginHost } from "@opencode/core/plugin/host"
 import { Session } from "@opencode/core/session"
@@ -10,22 +11,31 @@ import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
 import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { ActionConfirmation } from "@opencode/schema/form"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
 import { Provider } from "@opencode/schema/provider"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Schema, Stream } from "effect"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer } from "./fixture"
 
 const it = testEffect(
-  makePluginTestLayer(undefined, undefined, [SessionExecution.node.replace(SessionExecution.noopLayer)]).pipe(
+  makePluginTestLayer(undefined, undefined, [
+    SessionExecution.node.replace(SessionExecution.noopLayer),
+    Permission.node.replace(Permission.node),
+  ]).pipe(
     Layer.provide(Layer.succeed(Flag.Overrides, "action_ui")),
   ),
 )
 
-const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?: string) {
+const issuedCard = Effect.fnUntraced(function* (
+  boundDate?: string,
+  laterResult?: string,
+  submitMode?: "execute_action" | "resume_agent",
+  confirmation?: true,
+) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
@@ -81,10 +91,12 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?
                 inputCard: {
                   widget: "date-card",
                   event: "submit",
+                  ...(submitMode && { submit: submitMode }),
                   fields: boundDate ? ["date", "handover"] : ["date"],
                   bindings: { reference: "reference" },
                 },
-                outputs: { receipt: { type: "text" } },
+                ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
+                outputs: { receipt: { type: "text", is_displayable: true } },
               },
             ],
             types: { text: Schema.String },
@@ -102,6 +114,7 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?
   ])
 
   const sessionID = (yield* host.session.create()).id
+  yield* sessions.setPermissions({ sessionID, permissions: [{ action: name, resource: "*", effect: "allow" }] })
   const promptID = SessionMessage.ID.create()
   yield* sessions.prompt({ sessionID, id: promptID, text: "Show fees for EX-17", resume: false })
   yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: promptID })
@@ -191,7 +204,7 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?
       context: { date: "2027-03-12" },
     },
   } satisfies ActionInputCard.Submit
-  return { bus, host, sessions, submit, targetCalls, cardMetadata: result.metadata?.actionInputCard }
+  return { bus, forms, host, sessions, submit, targetCalls, cardMetadata: result.metadata?.actionInputCard }
 })
 
 it.live("completes the tool with a registered input card instead of opening a form", () =>
@@ -199,6 +212,14 @@ it.live("completes the tool with a registered input card instead of opening a fo
     expect(cardMetadata?.fields).toEqual(["date"])
   })), Effect.asVoid),
 )
+
+for (const mode of ["execute_action", "resume_agent"] as const) {
+  it.live(`saves the registered ${mode} mode on the issued card`, () =>
+    issuedCard(undefined, undefined, mode).pipe(Effect.tap(({ cardMetadata }) => Effect.sync(() => {
+      expect(cardMetadata?.submit).toBe(mode)
+    })), Effect.asVoid),
+  )
+}
 
 it.live("admits one user prompt from the old card across concurrent and delivered retries", () =>
   Effect.gen(function* () {
@@ -230,6 +251,68 @@ it.live("admits one user prompt from the old card across concurrent and delivere
     expect(message.text).not.toContain("EX-99")
     expect(message.text).not.toContain("saved-private-value")
     expect(targetCalls).toEqual([])
+  }),
+)
+
+it.live("executes the saved Action once using the original inputs and current host bindings", () =>
+  Effect.gen(function* () {
+    const { bus, host, sessions, submit, targetCalls } = yield* issuedCard(undefined, undefined, "execute_action")
+    const sessionID = submit.card.sessionID
+    const otherPrompt = SessionMessage.ID.create()
+    yield* sessions.prompt({ sessionID, id: otherPrompt, text: "Talk about EX-99", resume: false })
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: otherPrompt })
+    const client = host.rpc(ActionInputCard.Definition)
+    const accepted = { messageID: submit.submissionID }
+    expect(yield* Effect.all([client.submit(submit), client.submit(submit)], { concurrency: 2 })).toEqual([
+      accepted, accepted,
+    ])
+    expect(yield* client.submit(submit)).toEqual(accepted)
+    expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
+    expect(yield* sessions.inbox(sessionID)).toEqual([])
+    expect(yield* sessions.message({ sessionID, messageID: submit.submissionID })).toMatchObject({
+      type: "user",
+      metadata: { actionInteraction: { kind: "submit", source: submit.card, submitted: { date: "2027-03-12" } } },
+    })
+    expect((yield* sessions.messages({ sessionID }))).toContainEqual(expect.objectContaining({
+      type: "system",
+      metadata: { actionInteraction: expect.objectContaining({
+        kind: "result", status: "completed", attemptID: submit.submissionID, source: submit.card,
+        output: { outputs: { receipt: "Queried" } },
+      }) },
+    }))
+  }),
+)
+
+it.live("rechecks permission after confirming a direct submission", () =>
+  Effect.gen(function* () {
+    const { bus, forms, host, sessions, submit, targetCalls } = yield* issuedCard(undefined, undefined, "execute_action", true)
+    const sessionID = submit.card.sessionID
+    const submission = host.rpc(ActionInputCard.Definition).submit(submit)
+    const created = bus.subscribe(Form.Event.Created).pipe(
+      Stream.filter((event) => event.data.form.sessionID === sessionID),
+      Stream.take(1),
+      Stream.runCollect,
+    )
+    const waiting = yield* created.pipe(Effect.forkChild({ startImmediately: true }))
+    const completion = yield* submission.pipe(Effect.result, Effect.forkChild({ startImmediately: true }))
+    const [event] = yield* Fiber.join(waiting)
+    const form = event!.data.form
+    expect(form.metadata?.message).toContain("EX-17")
+    expect(form.metadata?.message).toContain("2027-03-12")
+    expect(targetCalls).toEqual([])
+    yield* sessions.setPermissions({
+      sessionID,
+      permissions: [{ action: "find_schedule", resource: "*", effect: "deny" }],
+    })
+    expect((yield* sessions.get(sessionID)).permissions).toEqual([{ action: "find_schedule", resource: "*", effect: "deny" }])
+    yield* forms.reply({ id: form.id, answer: { [ActionConfirmation.field]: true } })
+    const result = yield* Fiber.join(completion)
+    expect(targetCalls).toEqual([])
+    expect(result).toMatchObject({ _tag: "Failure" })
+    expect((yield* sessions.messages({ sessionID })).find((message) => message.metadata?.actionInteraction &&
+      typeof message.metadata.actionInteraction === "object" && "status" in message.metadata.actionInteraction)).toMatchObject({
+      type: "system", metadata: { actionInteraction: { kind: "result", status: "failed", attemptID: submit.submissionID } },
+    })
   }),
 )
 

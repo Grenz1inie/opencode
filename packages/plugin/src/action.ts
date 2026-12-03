@@ -1,3 +1,4 @@
+import { ActionInputCard } from "@opencode/schema/action-input-card"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import type { ConfigAgent } from "@opencode/schema/config/agent"
 import type { Form } from "@opencode/schema/form"
@@ -66,6 +67,8 @@ export const InputCard = Schema.Struct({
   widget: Schema.NonEmptyString,
   event: Schema.NonEmptyString,
   fields: Schema.NonEmptyArray(Schema.NonEmptyString),
+  /** Defaults to resuming the agent with the submitted inputs. */
+  submit: Schema.optionalKey(ActionInputCard.SubmitMode),
   bindings: Schema.optionalKey(Schema.Record(Schema.String, Schema.NonEmptyString)),
 })
 export type InputCard = typeof InputCard.Type

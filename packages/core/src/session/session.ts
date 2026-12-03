@@ -168,6 +168,7 @@ export const make = Effect.fn("Session.make")(function* () {
               type: "user",
               delivery: input.delivery ?? "steer",
             })
+            if (SessionInbox.directInteraction(existing)) return yield* new SessionInbox.LifecycleConflict({ id: messageID })
             if (existing) return existing
             // Preparation, the staged revert commit and admission share one acquisition of the session's location
             // services, so projections see its config whoever called prompt.

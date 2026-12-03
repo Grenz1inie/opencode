@@ -235,6 +235,12 @@ export interface Interface {
     /** Server-validated origin of a user action admitted through the normal inbox. */
     interaction?: ActionInteraction.Info,
   ) => ReturnType<Session.Handle["prompt"]>
+  /** Records a server-owned operation through the inbox without waking the model. */
+  readonly admitAction: (input: {
+    sessionID: SessionSchema.ID
+    id: SessionMessage.ID
+    interaction: ActionInteraction.Info
+  }) => Effect.Effect<boolean, NotFoundError | PromptConflictError | FileSystem.DirectoryNotFoundError>
   /** Generates text from current Session context without admitting input or mutating history. Its usage counts toward the Session's totals. */
   readonly generate: (
     input: Omit<SessionGenerate.Input, "session"> & { sessionID: SessionSchema.ID },
@@ -292,6 +298,7 @@ const layer = Layer.effect(
     const app = yield* App.Service
     const database = yield* Database.Service
     const db = database.db
+    const admission = yield* SessionInbox.Service
     const bus = yield* Bus.Service
     const storage = yield* KV.Service
     const projects = yield* Project.Service
@@ -535,6 +542,15 @@ const layer = Layer.effect(
           ),
         ),
       prompt: (input, onAccepted, interaction) => sessions.forSession(input.sessionID).prompt(input, onAccepted, interaction),
+      admitAction: (input) => Effect.gen(function* () {
+        const session = yield* sessions.forSession(input.sessionID).get()
+        return yield* admission.admitAction(input).pipe(
+          instances.provide(session),
+          Effect.catchTag("SessionInbox.LifecycleConflict", () => new PromptConflictError({
+            sessionID: input.sessionID, messageID: input.id,
+          })),
+        )
+      }),
       generate: Effect.fn("Session.generate")(function* (input) {
         const session = yield* result.get(input.sessionID)
         const { sessionID: _, ...rest } = input
