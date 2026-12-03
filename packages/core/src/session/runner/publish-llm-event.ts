@@ -593,7 +593,7 @@ export const createLLMEventPublisher = (bus: Pick<Bus.Interface, "publish">, inp
     if (tool.settled) return yield* Effect.die(new Error(`Duplicate tool execution: ${id}`))
     tool.settled = true
     if (
-      (result.action && ActionOutput.automaticallyDisplayed(result.metadata)) ||
+      (result.action && ActionOutput.automaticallyDisplayed(result.metadata) && result.metadata?.actionAnalysis !== true) ||
       (name === "show_action_result" && Array.isArray(result.metadata?.actionResultSelections) && result.metadata.actionResultSelections.length > 0)
     ) tool.automaticallyDisplayed = true
     LiveToolMetadata.clear(assistantMessageID, id)

@@ -1672,7 +1672,10 @@ describe("SessionRunnerLLM", () => {
     yield* tools.transform((editor) => editor.add({
       name: "read_quotes",
       description: "Read current quotes",
-      input: Schema.Struct({ diagnostic: Schema.optionalKey(Schema.Boolean) }),
+      input: Schema.Struct({
+        diagnostic: Schema.optionalKey(Schema.Boolean),
+        analyzeResult: Schema.optionalKey(Schema.Boolean),
+      }),
       options: { action: true, codemode: false },
       execute: (input, context) => gate.pipe(Effect.as({
         content: "MODEL-QUOTE",
@@ -1680,6 +1683,7 @@ describe("SessionRunnerLLM", () => {
           actionHistory: true,
           actionResult: { id: ActionResult.referenceID(context), types: { quotes: "list" }, automatic: true },
           actionOutput: { outputs: { quotes: ["USER-QUOTE"] } },
+          ...(input.analyzeResult && { actionAnalysis: true }),
           ...(input.diagnostic && { actionDiagnostic: { stage: "renderer", path: "widgets.quotes.bindings.label" } }),
         },
       })),
@@ -1728,6 +1732,21 @@ describe("SessionRunnerLLM", () => {
     for (const marker of ["USER-QUOTE", "USER-REVISED", "USER-ONLY-SELECTION", "private-card-id", "private-revision", "private-attempt"]) {
       expect(request).not.toContain(marker)
     }
+  })
+
+  scenario("continues for requested analysis of an automatic Action result", function* (s) {
+    yield* registerQuoteAction()
+    yield* s.llm.push(
+      TestLLM.toolCall("call-quotes-for-analysis", "read_quotes", { analyzeResult: true }),
+      TestLLM.text("A recommendation based on the saved quotes.", "analysis"),
+    )
+
+    yield* s.runPrompt("Read the quotes and tell me which one to pick.")
+
+    expect(s.requests).toHaveLength(2)
+    const request = JSON.stringify(s.requests[1]?.messages)
+    expect(request).toContain("MODEL-QUOTE")
+    expect(request).not.toContain("USER-QUOTE")
   })
 
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
