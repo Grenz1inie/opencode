@@ -25,7 +25,11 @@ const it = testEffect(
   ),
 )
 
-const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?: string) {
+const issuedCard = Effect.fnUntraced(function* (
+  boundDate?: string,
+  laterResult?: string,
+  submitMode?: "execute_action" | "resume_agent",
+) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
@@ -81,6 +85,7 @@ const issuedCard = Effect.fnUntraced(function* (boundDate?: string, laterResult?
                 inputCard: {
                   widget: "date-card",
                   event: "submit",
+                  ...(submitMode && { submit: submitMode }),
                   fields: boundDate ? ["date", "handover"] : ["date"],
                   bindings: { reference: "reference" },
                 },
@@ -199,6 +204,14 @@ it.live("completes the tool with a registered input card instead of opening a fo
     expect(cardMetadata?.fields).toEqual(["date"])
   })), Effect.asVoid),
 )
+
+for (const mode of ["execute_action", "resume_agent"] as const) {
+  it.live(`saves the registered ${mode} mode on the issued card`, () =>
+    issuedCard(undefined, undefined, mode).pipe(Effect.tap(({ cardMetadata }) => Effect.sync(() => {
+      expect(cardMetadata?.submit).toBe(mode)
+    })), Effect.asVoid),
+  )
+}
 
 it.live("admits one user prompt from the old card across concurrent and delivered retries", () =>
   Effect.gen(function* () {

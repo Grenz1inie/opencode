@@ -1,6 +1,7 @@
 export * as ActionOutput from "./action-output.js"
 
 import { Schema } from "effect"
+import { ActionInputCard } from "@opencode/schema/action-input-card"
 import { Agent } from "@opencode/schema/agent"
 import { Location } from "@opencode/schema/location"
 import { SessionMessage } from "@opencode/schema/session-message"
@@ -51,6 +52,7 @@ export const InputCard = Schema.Struct({
   provider: Schema.NonEmptyString,
   location: Location.Ref,
   promptID: SessionMessage.ID,
+  submit: Schema.optionalKey(ActionInputCard.SubmitMode),
   subagent: Schema.optionalKey(Schema.Struct({
     name: Agent.BusinessSubagentSelection.fields.name,
     version: Agent.BusinessSubagentSelection.fields.version,

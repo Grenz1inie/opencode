@@ -5,6 +5,8 @@ import { Rpc } from "./rpc.js"
 import { SessionID } from "./session-id.js"
 import { SessionMessage } from "./session-message.js"
 
+export const SubmitMode = Schema.Literals(["resume_agent", "execute_action"])
+
 const Card = Schema.Struct({
   sessionID: SessionID,
   messageID: SessionMessage.ID,
