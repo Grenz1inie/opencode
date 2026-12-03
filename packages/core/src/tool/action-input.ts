@@ -252,6 +252,7 @@ export function compile(
   catalog: Catalog,
   definition: Definition,
   forms: Form.Interface,
+  presentationNames?: readonly string[],
 ): Result.Result<Compiled, Tool.Error> {
   const entries: Entry[] = []
   const bindings: Array<Entry & { readonly read: NonNullable<InputField["bind"]> }> = []
@@ -300,14 +301,16 @@ export function compile(
         return Object.fromEntries(values.filter((entry) => entry !== undefined))
       })
     : undefined
-  const advertised = Schema.Struct(
-    Object.fromEntries(
-      entries.map(({ name, codec, required, collection }) => [
-        name,
-        required && !collection ? codec : Schema.optionalKey(codec),
-      ]),
-    ),
+  const fields = Object.fromEntries(
+    entries.map(({ name, codec, required, collection }) => [
+      name,
+      required && !collection ? codec : Schema.optionalKey(codec),
+    ]),
   )
+  if (presentationNames)
+    fields.presentationNames = Schema.optionalKey(Schema.NonEmptyArray(Schema.Literals(presentationNames)))
+
+  const advertised = Schema.Struct(fields)
   const publicKeys = new Set(entries.map(({ name }) => name))
   const encode = (input: Schema.JsonObject) =>
     Schema.encodeEffect(advertised)(Object.fromEntries(Object.entries(input).filter(([name]) => publicKeys.has(name)))).pipe(

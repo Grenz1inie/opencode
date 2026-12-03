@@ -31,7 +31,11 @@ const registrations = new WeakMap<Tool.Info["execute"], Registration>()
 export const attach = (execute: Tool.Info["execute"], registration: Registration) =>
   registrations.set(execute, registration)
 
-const Snapshot = Schema.Struct({ known: Schema.JsonObject, bindings: Schema.JsonObject })
+const Snapshot = Schema.Struct({
+  known: Schema.JsonObject,
+  bindings: Schema.JsonObject,
+  presentationNames: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+})
 const readSnapshot = Schema.decodeUnknownOption(Snapshot)
 const readInteraction = Schema.decodeUnknownOption(ActionInteraction.Info)
 const address = (id: string) => "opencode.action-input-card:" + id
@@ -211,7 +215,11 @@ export const Plugin: {
               const confirmation = [...Object.entries(view.attributes ?? {}).map(([name, value]) =>
                 `${registration.knownLabels[name] || name}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
               ), ...details]
-              ActionInteractionHistory.link(context, link, { check, confirmation })
+              ActionInteractionHistory.link(context, link, {
+                check,
+                confirmation,
+                ...(snapshot?.presentationNames && { presentationNames: snapshot.presentationNames }),
+              })
               yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
                 const admitted = yield* sessions.admitAction({
                   sessionID, id: input.submissionID, interaction: { ...interaction, direct: true },

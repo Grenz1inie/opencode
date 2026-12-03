@@ -61,7 +61,7 @@ const issuedCard = Effect.fnUntraced(function* (
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
   remote?: true,
-  defaultPresentations?: readonly string[],
+  presentationPlan?: { defaults: readonly string[]; requested?: readonly string[] },
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
@@ -130,8 +130,8 @@ const issuedCard = Effect.fnUntraced(function* (
         },
         ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
         ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
-        ...(defaultPresentations && {
-          defaultPresentations,
+        ...(presentationPlan && {
+          defaultPresentations: presentationPlan.defaults,
           presentations: {
             items: { renderer: "items", description: "Show items" },
             fees: { renderer: "fees", description: "Show fees" },
@@ -169,7 +169,11 @@ const issuedCard = Effect.fnUntraced(function* (
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
   const callID = "schedule-date-card"
-  const input = { reference: "EX-17", internal: "saved-private-value", ...(boundDate && { handover: boundDate }) }
+  const input = {
+    reference: "EX-17", internal: "saved-private-value",
+    ...(boundDate && { handover: boundDate }),
+    ...(presentationPlan?.requested && { presentationNames: presentationPlan.requested }),
+  }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
     ...event,
@@ -337,7 +341,7 @@ it.live("executes the saved Action once using the original inputs and current ho
 it.live("displays the default presentations in order after submitting a saved card", () =>
   Effect.gen(function* () {
     const { host, sessions, submit, targetCalls } = yield* issuedCard(
-      undefined, undefined, "execute_action", undefined, undefined, ["fees", "items", "fees"],
+      undefined, undefined, "execute_action", undefined, undefined, { defaults: ["fees", "items", "fees"] },
     )
 
     yield* host.rpc(ActionInputCard.Definition).submit(submit)
@@ -354,6 +358,45 @@ it.live("displays the default presentations in order after submitting a saved ca
       ] },
     } })
     expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
+  }),
+)
+
+it.live("keeps the first presentation order when changing the date on the original card", () =>
+  Effect.gen(function* () {
+    const { bus, host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], requested: ["items", "fees", "items"] },
+    )
+    const sessionID = submit.card.sessionID
+    const client = host.rpc(ActionInputCard.Definition)
+    yield* client.submit(submit)
+
+    const later = SessionMessage.ID.create()
+    yield* sessions.prompt({ sessionID, id: later, text: "Talk about EX-99", resume: false })
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: later })
+    yield* client.submit({
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-13" } },
+    })
+
+    const results = (yield* sessions.messages({ sessionID, order: "asc" }))
+      .filter((message) => message.type === "system")
+      .map((message) => Schema.decodeUnknownSync(ActionInteraction.Info)(message.metadata?.actionInteraction))
+    const read = Schema.decodeUnknownSync(Schema.Struct({ presentations: Schema.Array(
+      Schema.Struct({ name: Schema.String, resultId: Schema.String }),
+    ) }))
+    const first = read(results[0]?.output).presentations
+    const updated = read(results[1]?.output).presentations
+
+    expect(results.map(({ source }) => source)).toEqual([submit.card, submit.card])
+    expect(first.map(({ name }) => name)).toEqual(["items", "fees"])
+    expect(updated.map(({ name }) => name)).toEqual(["items", "fees"])
+    expect(updated[0]?.resultId).not.toBe(first[0]?.resultId)
+    expect(targetCalls).toEqual([
+      { reference: "EX-17", date: "2027-03-12", internal: "host-only" },
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
+    ])
   }),
 )
 
