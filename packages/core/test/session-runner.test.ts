@@ -1771,6 +1771,40 @@ describe("SessionRunnerLLM", () => {
     }))
   })
 
+  scenario("keeps saved-result analysis restricted when a background report arrives", function* (s) {
+    yield* s.session.synthetic({
+      sessionID, text: "Compare saved results.", metadata: { actionAnalysis: true }, resume: false,
+    })
+    yield* s.session.synthetic({
+      sessionID, text: "Background work completed.", metadata: { source: "subagent" }, resume: false,
+    })
+    let calls = 0
+    yield* registerQuoteAction(Effect.sync(() => { calls++ }))
+    yield* s.llm.push(
+      TestLLM.toolCall("unexpected-query", "read_quotes", {}),
+      TestLLM.text("I compared the saved results.", "analysis"),
+    )
+
+    yield* s.resume
+    expect(JSON.stringify(s.requests[0]?.messages)).toContain("Background work completed.")
+    expect(calls).toBe(0)
+    const parts = (yield* s.messages).flatMap((message) => message.type === "assistant" ? message.content : [])
+    expect(parts).toContainEqual(expect.objectContaining({
+      id: "unexpected-query",
+      state: expect.objectContaining({ status: "error" }),
+    }))
+
+    yield* s.bus.publish(SessionEvent.Execution.Succeeded, { sessionID })
+    const before = s.requests.length
+    yield* s.llm.push(TestLLM.text("I received the report.", "report"))
+    yield* s.session.synthetic({
+      sessionID, text: "A later background report.", metadata: { source: "subagent" }, resume: false,
+    })
+    yield* s.resume
+    expect(s.requests.length).toBeGreaterThan(before)
+    expect(s.requests[before]?.tools).toContainEqual(expect.objectContaining({ name: "read_quotes" }))
+  })
+
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {
     scenario(`continues after parallel ordinary and automatic Action calls when ${first} finishes first`, function* (s) {
       const quotes = yield* Deferred.make<void>()

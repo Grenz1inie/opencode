@@ -272,7 +272,10 @@ const layer = Layer.effect(
         model.ref,
       )
       const messages = history.entries.map((entry) => entry.message)
-      const boundary = messages.findLastIndex((message) => message.type === "user" || message.type === "synthetic")
+      const boundary = messages.findLastIndex((message) =>
+        message.type === "user" || message.type === "idle" ||
+        (message.type === "synthetic" && message.metadata?.source !== "subagent"),
+      )
       const latest = messages[boundary]
       const analysis = (latest?.type === "synthetic" && latest.metadata?.actionAnalysis === true) ||
         messages.slice(boundary + 1).some((message) =>
