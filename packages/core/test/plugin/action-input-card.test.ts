@@ -309,6 +309,10 @@ it.live("rechecks permission after confirming a direct submission", () =>
     const result = yield* Fiber.join(completion)
     expect(targetCalls).toEqual([])
     expect(result).toMatchObject({ _tag: "Failure" })
+    expect((yield* sessions.messages({ sessionID })).find((message) => message.metadata?.actionInteraction &&
+      typeof message.metadata.actionInteraction === "object" && "status" in message.metadata.actionInteraction)).toMatchObject({
+      type: "system", metadata: { actionInteraction: { kind: "result", status: "failed", attemptID: submit.submissionID } },
+    })
   }),
 )
 

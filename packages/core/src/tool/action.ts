@@ -293,7 +293,7 @@ const compile = Effect.fnUntraced(function* (
           messageID: SessionMessage.ID.make(replay.origin.source.messageID),
           id: Tool.CallID.make(replay.origin.source.callID),
         } : context
-      const card = { sessionID: context.sessionID, messageID: context.messageID, callID: context.id }
+      const card = followup?.card ?? { sessionID: context.sessionID, messageID: context.messageID, callID: context.id }
       const origin = replay?.origin ?? {
         source: card,
         revision: followup?.revision ?? context.id,
@@ -548,7 +548,7 @@ const compile = Effect.fnUntraced(function* (
         const messageID = replay ? context.messageID : SessionMessage.ID.create()
         const model = result?.output
         return yield* ActionInteractionHistory.append(host.bus, {
-          ...origin, kind: "result", status, card: followup?.card ?? card,
+          ...origin, kind: "result", status, card,
           ...(output && { output: Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))(output) }),
         }, messageID, () => Effect.gen(function* () {
           yield* commit
