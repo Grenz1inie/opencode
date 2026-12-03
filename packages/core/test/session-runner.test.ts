@@ -1747,6 +1747,7 @@ describe("SessionRunnerLLM", () => {
     const request = JSON.stringify(s.requests[1]?.messages)
     expect(request).toContain("MODEL-QUOTE")
     expect(request).not.toContain("USER-QUOTE")
+    expect(s.requests[1]?.tools.every(({ name }) => name === "show_action_result")).toBe(true)
   })
 
   for (const [first, last] of [["echo", "quotes"], ["quotes", "echo"]] as const) {

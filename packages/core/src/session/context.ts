@@ -51,6 +51,7 @@ export interface Selection {
   readonly agent: Agent.Selection & { readonly info: Agent.Info }
   readonly instructions: Instructions.List
   readonly tools: Tool.Snapshot
+  readonly analysisTools: () => Effect.Effect<Tool.Snapshot>
   readonly routing?: SessionBusinessRouting.Routes & {
     readonly snapshot: (
       allowed: readonly string[],
@@ -257,6 +258,7 @@ const layer = Layer.effect(
           AgentInstructions.make(agent.info),
         ]),
         tools,
+        analysisTools: () => snapshot([], undefined, true),
         ...(routing && { routing: { ...routing, snapshot } }),
       }
     })
@@ -270,6 +272,26 @@ const layer = Layer.effect(
         model.ref,
       )
       const messages = history.entries.map((entry) => entry.message)
+      const boundary = messages.findLastIndex((message) => message.type === "user" || message.type === "synthetic")
+      const latest = messages[boundary]
+      const analysis = (latest?.type === "synthetic" && latest.metadata?.actionAnalysis === true) ||
+        messages.slice(boundary + 1).some((message) =>
+          message.type === "assistant" && message.content.some((part) =>
+            part.type === "tool" && part.state.status === "completed" && part.state.metadata?.actionAnalysis === true,
+          ),
+        )
+      if (analysis) {
+        const tools = yield* selection.analysisTools()
+        return {
+          session: selection.session, agent: selection.agent, model, initial: history.initial, messages,
+          tools: { definitions: tools.definitions.filter(({ name }) => name === "show_action_result"), execute: tools.execute },
+          businessInstructions: [
+            "Answer the requested comparison or recommendation using only the model-visible saved Action result.",
+            "Explain any missing data. Do not query again or perform a business operation.",
+            "If the user explicitly requested cards, give the answer and call show_action_result once with the saved result IDs in display order.",
+          ].join(" "),
+        }
+      }
       const userMessage = selection.routing
         ? yield* SessionHistory.latestUserMessageID(db, selection.session.id)
         : undefined
