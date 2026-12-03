@@ -35,6 +35,7 @@ const Snapshot = Schema.Struct({
   known: Schema.JsonObject,
   bindings: Schema.JsonObject,
   presentationNames: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  analyzeResult: Schema.optionalKey(Schema.Literal(true)),
 })
 const readSnapshot = Schema.decodeUnknownOption(Snapshot)
 const readInteraction = Schema.decodeUnknownOption(ActionInteraction.Info)
@@ -219,6 +220,7 @@ export const Plugin: {
                 check,
                 confirmation,
                 ...(snapshot?.presentationNames && { presentationNames: snapshot.presentationNames }),
+                ...(snapshot?.analyzeResult && { analyzeResult: true }),
               })
               yield* Effect.uninterruptibleMask((restore) => Effect.gen(function* () {
                 const admitted = yield* sessions.admitAction({
@@ -228,6 +230,14 @@ export const Plugin: {
 
                 // A lost browser connection must not cancel an accepted Action or cause it to be sent again.
                 const execution = yield* tools.executeRegistered(tool, values, context).pipe(
+                  Effect.tap((result) => result.metadata?.actionAnalysis === true
+                    ? sessions.synthetic({
+                        sessionID,
+                        text: `Continue the requested analysis of the saved Action result. Use only the model-visible data and explain if it is insufficient. Do not query again or place an order.\n\nOriginal user request:\n${original.text}`,
+                        description: "Analyze the saved Action result",
+                        metadata: { actionAnalysis: true },
+                      }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
+                    : Effect.void),
                   Effect.asVoid,
                   Effect.tapError((error) => Effect.gen(function* () {
                     // Checks can also fail before Action execution reaches its outcome recorder.

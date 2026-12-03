@@ -63,7 +63,7 @@ const issuedCard = Effect.fnUntraced(function* (
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
   remote?: true,
-  presentationPlan?: { defaults: readonly string[]; requested?: readonly string[]; broken?: boolean },
+  presentationPlan?: { defaults: readonly string[]; requested?: readonly string[]; broken?: boolean; analyzeResult?: true },
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
@@ -190,6 +190,7 @@ const issuedCard = Effect.fnUntraced(function* (
     reference: "EX-17", internal: "saved-private-value",
     ...(boundDate && { handover: boundDate }),
     ...(presentationPlan?.requested && { presentationNames: presentationPlan.requested }),
+    ...(presentationPlan?.analyzeResult && { analyzeResult: true }),
   }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
@@ -471,6 +472,25 @@ it.live("recovers only the failed presentation using the stored output", () =>
     expect(yield* client.recover({ ...failed, resultId: fees.resultId }).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
     expect(yield* sessions.messages({ sessionID })).toEqual(history)
     expect(targetCalls).toHaveLength(1)
+  }),
+)
+
+it.live("requests analysis once after a direct input card supplies the missing date", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], analyzeResult: true },
+    )
+    const sessionID = submit.card.sessionID
+    expect(yield* sessions.inbox(sessionID)).toEqual([])
+
+    const client = host.rpc(ActionInputCard.Definition)
+    yield* client.submit(submit)
+    yield* client.submit(submit)
+    const inbox = yield* sessions.inbox(sessionID)
+    expect(inbox).toMatchObject([{ type: "synthetic", payload: { metadata: { actionAnalysis: true } } }])
+    expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
+    expect((yield* sessions.messages({ sessionID })).filter((message) => message.type === "user")).toHaveLength(2)
   }),
 )
 
