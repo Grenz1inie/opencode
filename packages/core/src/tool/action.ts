@@ -125,7 +125,7 @@ export const register = Effect.fn("ActionTool.register")(function* (
       const current = matches(copy) ? live.get(name) : undefined
       const hooks = catalog.actionHooks && Object.hasOwn(catalog.actionHooks, name) ? catalog.actionHooks[name] : undefined
       const definition = yield* Effect.fromResult(restoreAction(copy, current, hooks))
-      const tool = yield* compile(catalog, definition, host, resources, active)
+      const tool = yield* compile(catalog, definition, host, resources, active, live.get(name))
       restored.set(copy, tool)
       return tool
     }),
@@ -140,6 +140,7 @@ const compile = Effect.fnUntraced(function* (
   host: Host,
   resources: ResourceCatalog,
   active?: () => boolean,
+  recoveryDefinition = definition,
 ) {
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
@@ -294,10 +295,10 @@ const compile = Effect.fnUntraced(function* (
       ),
     )
 
-  const bindPresentation = (name: string, outputs: Schema.JsonObject) => {
-    const declared = definition.presentations
+  const bindPresentation = (name: string, outputs: Schema.JsonObject, source = definition) => {
+    const declared = source.presentations
     const choice = declared && Object.hasOwn(declared, name) ? declared[name] : undefined
-    return choice ? bindView(resolveView(catalog, definition, host.resources, resources, choice.renderer), outputs) : {}
+    return choice ? bindView(resolveView(catalog, source, host.resources, resources, choice.renderer), outputs) : {}
   }
 
   const execute = (arguments_: Schema.JsonObject, context: Tool.Context) =>
@@ -641,7 +642,11 @@ const compile = Effect.fnUntraced(function* (
     })
 
   if (registration) ActionFollowupRuntime.attach(execute, registration)
-  if (selectable) ActionResult.attachRecovery(execute, { provider: host.owner, bind: (name, outputs) => bindPresentation(name, outputs).view })
+  if (selectable) ActionResult.attachRecovery(execute, {
+    provider: host.owner,
+    // Repair presentation with the publisher's current binding while the Action keeps its adopted definition.
+    bind: (name, outputs) => bindPresentation(name, outputs, recoveryDefinition).view,
+  })
   if (inputCard && input.normalizeSubmission) {
     ActionInputCardRuntime.attach(execute, {
       owner: host.owner,
