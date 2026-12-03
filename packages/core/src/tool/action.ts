@@ -177,13 +177,29 @@ const compile = Effect.fnUntraced(function* (
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
   if (definition.presentations && (definition.renderer !== undefined || definition.widget !== undefined))
     return yield* new Tool.Error({ message: `Action "${definition.name}" cannot combine presentations with a default renderer or Widget` })
+
   const presentationNames = Object.keys(definition.presentations ?? {})
   const fixedPresentations = inputCard
     ? inputCard.submit === "execute_action"
-    : definition.defaultPresentations !== undefined
+    : definition.defaultPresentations !== undefined || definition.invocation === "rule"
+  const configured = definition.defaultPresentations
+  if (configured !== undefined) {
+    if (!Array.isArray(configured) || !configured.length)
+      return yield* new Tool.Error({ message: `Action "${definition.name}" requires a nonempty list at defaultPresentations` })
+
+    const invalid = configured.findIndex((name) => !presentationNames.includes(name))
+    if (invalid !== -1)
+      return yield* new Tool.Error({ message: `Action "${definition.name}" has an undeclared name at defaultPresentations[${invalid}]` })
+  }
+  if (fixedPresentations && presentationNames.length > 1 && !configured)
+    return yield* new Tool.Error({ message: `Action "${definition.name}" requires defaultPresentations for multiple automatic presentations` })
+
   const defaultPresentations = definition.defaultPresentations ??
     (fixedPresentations && presentationNames.length === 1 ? presentationNames : undefined)
   const selectable = fixedPresentations && presentationNames.length > 0 ? presentationNames : undefined
+  if (selectable && Object.hasOwn(definition.inputs, "presentationNames"))
+    return yield* new Tool.Error({ message: `Action "${definition.name}" reserves inputs.presentationNames for display selection` })
+
   const readNames = selectable && Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.Literals(selectable)))
   const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms, selectable))
   const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
