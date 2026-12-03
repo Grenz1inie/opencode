@@ -3,6 +3,7 @@ import type { JsonValue, SessionMessageInfo } from "@opencode/client/promise"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { expect, test } from "@playwright/test"
 import { Schema } from "effect"
+import publishedOffer from "../../../../examples/flight-booking/extension/uiWidgets/flightOffer/flightOffer.json" with { type: "json" }
 import publishedReceipt from "../../../../examples/flight-booking/extension/uiWidgets/flightReceipt/flightReceipt.json" with { type: "json" }
 import receipt from "../../../../examples/flight-booking/receipt-preview/receipt.json" with { type: "json" }
 import { receiptEvidence, receiptSha256 } from "../utils/receipt-evidence"
@@ -912,6 +913,80 @@ test("keeps a failed date change until the user retries the quote", async ({ pag
     { input: { card: source, revision: source.callID, operation: "change-date" } },
     { input: { card: source, revision: "changed-date", operation: "retry" } },
   ])
+})
+
+test("restores the revised flight quote collection before a booking", async ({ page }) => {
+  const source = { sessionID, messageID: "msg_revised_source", callID: "call_revised_search" }
+  const revision = "attempt_revised_date"
+  const order = ["FB312", "FB101", "FB205"]
+  const template = Schema.decodeUnknownSync(Schema.JsonObject)(publishedOffer)
+
+  const quote = (date: string, flights: string[]): JsonValue => ({
+    outputs: { offers: { date } },
+    view: {
+      ...template,
+      id: "flightOffer",
+      label: "Flight quote",
+      records: flights.map((flight) => ({
+        id: flight,
+        attributes: { route: "杭州 → 成都", date, offerId: flight, flight, times: "15:30–17:55", fare: 920 },
+      })),
+    },
+  })
+
+  const original = quote("2027-03-12", ["FB101", "FB205", "FB312"])
+  const revised = quote("2027-03-14", order)
+
+  const saved = (id: string, attemptID: string, output: JsonValue, created: number): SessionMessageInfo => ({
+    id,
+    type: "system",
+    text: "",
+    time: { created },
+    metadata: {
+      actionInteraction: { kind: "result", source, card: source, revision: source.callID, attemptID, status: "completed", output },
+    },
+  })
+
+  const writes: unknown[] = []
+  await setupTimeline(page, {
+    flags: { action_ui: true },
+    sessionMessages: [
+      userMessage(),
+      saved("msg_old_quote", source.callID, original, 1700000001000),
+      saved("msg_revised_quote", revision, revised, 1700000002000),
+    ],
+    actionFollowup(method, input): Schema.Json {
+      if (method !== "get") writes.push(input)
+
+      return {
+        revision,
+        status: "completed",
+        output: revised,
+        operations: [
+          { id: "edit", label: "Change departure date" },
+          { id: "book", label: "Reserve", recordIDs: order },
+        ],
+      }
+    },
+    onPrompt(input) { writes.push(input) },
+  })
+
+  await expect(page.locator("#message-msg_revised_quote")).toBeVisible()
+  await page.reload()
+  const active = page.locator("#message-msg_revised_quote")
+  await expect(active.getByRole("button", { name: "Change departure date" })).toBeEnabled()
+  const activeQuotes = active.getByRole("region", { name: "Flight quote", exact: true })
+  await expect(activeQuotes).toHaveCount(3)
+
+  for (const [index, flight] of order.entries()) {
+    await expect(activeQuotes.nth(index).getByRole("button", { name: `预订 ${flight}`, exact: true })).toBeEnabled()
+    await expect(activeQuotes.nth(index)).toContainText("2027-03-14")
+  }
+
+  const previous = page.locator("#message-msg_old_quote")
+  await expect(previous.getByRole("region", { name: "Flight quote", exact: true })).toHaveCount(3)
+  await expect(previous.getByRole("button", { name: "预订 FB205", exact: true })).toBeDisabled()
+  expect(writes).toEqual([])
 })
 
 test("replays a receipt alongside an unchanged A2UI offer", async ({ page }) => {

@@ -63,8 +63,8 @@ export const runMcpTarget = Effect.fnUntraced(function* (
     ...(prontoInvocable && { prontoInvocable }),
   }).pipe(Effect.mapError((error) => {
     const failure = mcpActionFailure("call", source)
-    if (!confirmed || error._tag !== "MCP.ToolCallError") return failure
-    // The transport supplied no business response for the confirmed operation.
+    if (error._tag !== "MCP.ToolCallError" || (!confirmed && context.actionSource !== "input-card")) return failure
+    // A dispatched user operation has no verified business response after a transport failure.
     return new ToolFailure({ message: failure.message, metadata: { ...failure.metadata, actionOutcome: "unconfirmed" } })
   }))
   return yield* structuredOutput(result.outputSchema, result, prontoInvocable, source)

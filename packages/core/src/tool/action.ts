@@ -213,6 +213,7 @@ const compile = Effect.fnUntraced(function* (
     ? {
         tool: action,
         owner: host.owner,
+        ...(inputCardDefinition && { inputCardDefinition }),
         authorize: Effect.fnUntraced(function* (request: Tool.RequestContext, effective: Tool.Info) {
           yield* requireScope(request)
           yield* requireAvailable(request)

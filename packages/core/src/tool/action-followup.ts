@@ -30,6 +30,7 @@ const Saved = Schema.Struct({
 })
 type Saved = typeof Saved.Type
 const readSaved = Schema.decodeUnknownOption(Saved)
+const readInputCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
 const encodeOutput = Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))
 const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
 const readSessionID = Schema.decodeUnknownOption(SessionID)
@@ -40,6 +41,7 @@ type Registration = {
   readonly owner: string
   readonly authorize: (request: ActionContext, tool: Tool.Info) => Effect.Effect<void, Tool.Error>
   readonly source: string
+  readonly inputCardDefinition?: string
   readonly permissions: readonly string[]
   readonly operations: Readonly<Record<string, ActionFollowup.Operation>>
   readonly conditions: ReadonlyMap<string, FollowupCondition>
@@ -270,8 +272,20 @@ export const Plugin = {
       const agent = message?.type === "assistant" ? message.agent : saved.agent
       const name = part?.type === "tool" ? part.name : saved.tool
       if (!agent || !name) return
+      // A standalone input-card outcome links to the frozen declaration on its original tool part.
+      const originalID = standalone && result.source.sessionID === card.sessionID && result.source.messageID !== messageID
+        ? Option.getOrUndefined(readMessageID(result.source.messageID))
+        : undefined
+      const original = originalID && (yield* sessions.message({ sessionID, messageID: originalID, before: session.revert?.messageID }))
+      const origin = original && original.type === "assistant"
+        ? original.content.find((part) => part.type === "tool" && part.id === result?.source.callID)
+        : undefined
+      const inputCard = origin?.type === "tool" && origin.state.status === "completed"
+        ? Option.getOrUndefined(readInputCard(origin.state.metadata?.actionInputCard))
+        : undefined
       return {
         saved,
+        inputCardDefinition: inputCard?.dispatch?.definition,
         previous,
         currentAgent: session.agent ?? agent,
         name,
@@ -292,7 +306,8 @@ export const Plugin = {
       const tool = yield* tools.findAction(source.name, source.request)
       const installed = tool && registrations.get(tool.execute)
 
-      if (!tool || !installed || installed.source !== source.saved.source) return
+      if (!tool || !installed || installed.source !== source.saved.source ||
+          (source.inputCardDefinition && source.inputCardDefinition !== installed.inputCardDefinition)) return
 
       return { ...source, tool, installed }
     })
@@ -435,6 +450,7 @@ export const Plugin = {
               messageID: source.messageID,
               id: Tool.CallID.make(crypto.randomUUID()),
               progress: () => Effect.void,
+              ...(operation.kind === "retry" && source.inputCardDefinition && { actionSource: "input-card" as const }),
             }
             const check = Effect.gen(function* () {
               const current = yield* resolve(yield* readCard(card))
