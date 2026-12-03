@@ -75,6 +75,17 @@ yield* context.experimental.action.register({
 
 两种接法都沿用 `action_ui`。直接提交会保存一条用户操作，以原卡的申请编号和本次日期执行查询，并自动展示单一费用视图。改期会保存新的提交和结果。配置了 `confirmation` 的 Action 会先在聊天中展示确认，确认后才调用目标。使用 `resume_agent` 的命名展示时，`fees` 和 `items` 是声明名，`resultId` 在每次查询成功后由宿主生成。
 
+### 查询失败后的操作
+
+可在同一份直接执行的 Action 声明上添加现有重试操作。
+
+```yaml
+followups:
+  retry: { kind: retry, label: 重试查询 }
+```
+
+模拟查询明确返回失败后，「重试查询」沿用原申请和日期，并保留失败及新结果。重投同一重试不会再查一次。连接在接口回包前中断时，结果显示「结果待核实」。刷新只读取已保存的提交和结果。核实是否已办理后，再决定下一步。
+
 ## 在现有项目启用模拟查询
 
 `museum.search` 把收到的申请编号和日期写入每次成功回包的 `loan.reference` 和 `loan.date`。Action 将这两个字段绑定到两张结果卡的 `reference` 和 `date`。费用摘要的 `value` 取 `loan.fees`，可借清单的 `value` 取 `loan.names`。所有有效日期返回相同的金额和藏品，按卡上显示的日期即可区分各次查询。[模拟 MCP](museum-mcp.ts) · [费用摘要模板](uiWidgets/loanFees/loanFees.json) · [可借清单模板](uiWidgets/loanItems/loanItems.json)

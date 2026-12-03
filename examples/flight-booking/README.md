@@ -66,7 +66,7 @@ followups:
 
 报价卡的 [schema.json](./extension/uiWidgets/flightOffer/schema.json) 在 `properties.attributes` 声明公开属性。旧 HXL 模板在 `contentBody.widgetBody` 中用 `{!$attrs.route}` 读属性。A2UI 模板用 `format: a2ui`、`version: "1.0"` 和 Basic Catalog 的 `catalogId` 声明格式，在 `body` 中用数据路径取值。例如，查询声明以 `offerId` 为键，将 `offers.records` 每行的整数 `fare` 绑定到该卡的 `/fare`。FB205 的接口票价为 920，模板中的 `票价 ¥${/fare}` 显示为「票价 ¥920」，改序后仍跟随 FB205。
 
-普通查询成功后，宿主按声明自动展示各行报价。需要主动展示某个已保存结果时，模型也可向 `show_action_result` 传入该结果的 `resultId`。打开确认框和取消均不调用预订接口，确认调用一次；刷新或重开会话可核对同一回执号。
+普通查询成功后，宿主按声明自动展示各行报价。需要主动展示某个已保存结果时，模型也可向 `show_action_result` 传入该结果的 `resultId`。打开确认框和取消时，预订接口调用均为 0。确认框显示所选航班、时段和票价。宿主在确认后复核授权，获准时只提交该条报价。确认请求重投、刷新或重开会话时，接口调用次数保持原值，可核对同一回执号。
 
 ## 只读回执预览
 
