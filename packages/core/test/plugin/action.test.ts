@@ -90,6 +90,7 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
   Effect.gen(function* () {
     const plugins = yield* Plugin.Service
     const tools = yield* Tool.Service
+    const sessions = yield* CoreSession.Service
     const calls: Schema.JsonObject[] = []
     const lookup = (input: Schema.JsonObject) => {
       calls.push(input)
@@ -133,6 +134,7 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
         pluginAction,
         { ...pluginAction, name: "invalid_plugin_lookup", defaultPresentations: ["missing"] },
         { ...oldPluginAction, name: "legacy_rule_lookup", invocation: "rule" },
+        { ...pluginAction, name: "fixed_rule_lookup", invocation: "rule" },
       ],
       targets: { ...yamlCatalog.targets, plugin_lookup: (input) => Effect.sync(() => lookup(input)) },
       widgets: { items: { ...widget, label: "Items" }, fees: { ...widget, label: "Fees" } },
@@ -158,6 +160,31 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
       ] })
     }
     expect(calls).toEqual(Array.from({ length: 4 }, () => ({ reference: "EX-17" })))
+
+    const host = yield* PluginHost.make(plugins, "ordered-rule-client")
+    const { id: sessionID } = yield* host.session.create()
+    const rule = {
+      sessionID, agent: Agent.defaultID, messageID: SessionMessage.ID.create(), id: Tool.CallID.make("fixed-rule"),
+      actionSource: "rule" as const, progress: () => Effect.void,
+    }
+    const active = yield* tools.findAction("fixed_rule_lookup", rule)
+    if (!active) return yield* Effect.die("Expected the registered entry rule")
+
+    yield* tools.executeRegistered(active, { reference: "EX-17", presentationNames: ["fees"] }, rule)
+    const history = yield* sessions.messages({ sessionID })
+    const saved = history.find(({ type }) => type === "system")
+    expect(saved?.metadata?.actionInteraction).toMatchObject({
+      status: "completed",
+      output: { presentations: [{ name: "fees", view: { attributes: { value: "480 CNY" } } }] },
+    })
+
+    const legacy = yield* tools.findAction("legacy_rule_lookup", rule)
+    if (!legacy) return yield* Effect.die("Expected the legacy entry rule")
+
+    const original = yield* tools.executeRegistered(legacy, { reference: "EX-17" }, rule)
+    expect(ActionOutput.automaticallyDisplayed(original.metadata)).toBe(false)
+    expect(yield* sessions.messages({ sessionID })).toEqual(history)
+    expect(calls).toEqual(Array.from({ length: 6 }, () => ({ reference: "EX-17" })))
   }),
 )
 

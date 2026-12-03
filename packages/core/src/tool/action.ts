@@ -325,6 +325,9 @@ const compile = Effect.fnUntraced(function* (
         return yield* new Tool.Error({ message: "Choose declared presentationNames in display order. Clarify ambiguous requests before running the Action." })
       const selected = replay?.dispatch.presentationNames ?? requested?.success ?? defaultPresentations
       const chosen = selectable && selected ? [...new Set(selected)] : undefined
+      const ruleResult = context.actionSource === "rule" && chosen
+        ? { ...context, messageID: SessionMessage.ID.create() }
+        : undefined
       const rawInput = requested
         ? Object.fromEntries(Object.entries(arguments_).filter(([key]) => key !== "presentationNames"))
         : arguments_
@@ -533,7 +536,7 @@ const compile = Effect.fnUntraced(function* (
         )
         const projections = ActionOutput.project(definition.outputs, value)
         if (definition.presentations) {
-          const id = ActionResult.referenceID(context)
+          const id = ActionResult.referenceID(ruleResult ?? context)
           const choices = Object.entries(definition.presentations).map(([name, { description }]) => {
             const bound = bindPresentation(name, projections.user)
             const resultId = ActionResult.presentationID(id, name)
@@ -606,19 +609,21 @@ const compile = Effect.fnUntraced(function* (
         commit = Effect.void,
       ) => Effect.gen(function* () {
         const output = result?.metadata.actionOutput
-        if (!prompted && !followup && !replay && (output?.view?.format !== "a2ui" ||
+        if (!prompted && !followup && !replay && !ruleResult && (output?.view?.format !== "a2ui" ||
           (deferredResult && !ActionOutput.automaticallyDisplayed(result?.metadata)) || !(yield* persisted))) {
           return yield* commit
         }
-        const messageID = replay ? context.messageID : SessionMessage.ID.create()
+        const messageID = ruleResult?.messageID ?? (replay ? context.messageID : SessionMessage.ID.create())
+        const resultCard = ruleResult ? { ...card, messageID } : card
         const model = result?.output
         return yield* ActionInteractionHistory.append(host.bus, {
-          ...origin, kind: "result", status, card,
+          ...origin, kind: "result", status, card: resultCard,
           ...(output && { output: Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))(output) }),
         }, messageID, () => Effect.gen(function* () {
           yield* commit
-          if (!result || (!followup && !replay)) return
-          if (replay) yield* ActionResult.saveReplay(host.storage, context, result.metadata)
+          if (!result) return
+          if (replay || ruleResult) yield* ActionResult.saveReplay(host.storage, ruleResult ?? context, result.metadata)
+          if (!followup && !replay) return
           if ((model && Object.keys(model).length) || (replay && "actionResult" in result.metadata))
             yield* ActionModelHistory.save(host.storage, context.sessionID, messageID, undefined, [
               { type: "text", text: replay ? result.content : JSON.stringify(model) },
