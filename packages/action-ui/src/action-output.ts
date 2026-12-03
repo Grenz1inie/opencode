@@ -53,6 +53,7 @@ export const InputCard = Schema.Struct({
   location: Location.Ref,
   promptID: SessionMessage.ID,
   submit: Schema.optionalKey(ActionInputCard.SubmitMode),
+  dispatch: Schema.optionalKey(Schema.Struct({ id: Schema.String, definition: Schema.String })),
   subagent: Schema.optionalKey(Schema.Struct({
     name: Agent.BusinessSubagentSelection.fields.name,
     version: Agent.BusinessSubagentSelection.fields.version,

@@ -371,13 +371,13 @@ const layer = Layer.effect(
       findAction,
       executeRegistered: Effect.fn("Tool.executeRegistered")(function* (tool, input, context) {
         // Widget confirmation authorizes the exact selection reconstructed from the saved card.
-        const widget = tool.options?.actionInvocation === "widget"
-        const event = yield* beforeExecute(tool.id, tool, widget ? structuredClone(input) : input, context)
+        const frozen = tool.options?.actionInvocation === "widget" || context.actionSource === "input-card"
+        const event = yield* beforeExecute(tool.id, tool, frozen ? structuredClone(input) : input, context)
         const current = tool.options?.action ? yield* findAction(tool.id, context) : state.get().tools.get(tool.id)
         // A local operation is pinned to the selected executor and cannot be redirected by the hook.
         if (event.tool !== tool.id || current?.execute !== tool.execute)
           return yield* new Tool.Error({ message: "The selected tool registration changed." })
-        return yield* executeTool(current, tool.id, widget ? input : event.input, context)
+        return yield* executeTool(current, tool.id, frozen ? input : event.input, context)
       }),
       codeModeTools: (paths) => Effect.sync(() => new Map(codeModeTools(state.get().tools, paths))),
       snapshot: Effect.fn("Tool.snapshot")((input, options) =>

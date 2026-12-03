@@ -31,7 +31,7 @@ import { ActionInput } from "./action-input.js"
 import { ActionInputCardRuntime } from "./action-input-card.js"
 import { McpTool } from "./mcp.js"
 import { runMcpTarget } from "./mcp-action.js"
-import { normalizedName } from "./runtime.js"
+import { inputJsonSchema, normalizedName } from "./runtime.js"
 
 type ResourceCatalog = Pick<Catalog, "widgets" | "components"> & {
   owner: string
@@ -173,6 +173,11 @@ const compile = Effect.fnUntraced(function* (
     if (!field?.is_required || !field.is_user_input || field.bind)
       return yield* new Tool.Error({ message: `Input card field "${name}" must be a required, user-editable Action input` })
   }
+  const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
+    captureAction(host.owner, definition),
+    inputJsonSchema(input.schema),
+    typeof target === "function" ? target.toString() : target,
+  ])) : undefined
   const cardFields = inputCard && new Set(inputCard.fields)
   if (definition.invocation === "widget" && !confirmation)
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
@@ -274,15 +279,21 @@ const compile = Effect.fnUntraced(function* (
         ...(context.subagent && { subagent: context.subagent }),
         ...(context.businessHost && { businessHost: context.businessHost }),
       }
+      const direct = context.actionSource === "input-card"
       const followup = ActionFollowupRuntime.attempt(context)
       const invoke = followup?.operation.kind === "invoke"
       if (definition.invocation === "widget" && !invoke)
         return yield* new Tool.Error({ message: `Action "${definition.name}" requires a saved Widget selection` })
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
-      const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } : context
       const replay = ActionInteractionHistory.original(context)
-      const card = { sessionID: context.sessionID, messageID: invoker.messageID, callID: invoker.id }
+      const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } :
+        direct && replay ? {
+          ...context,
+          messageID: SessionMessage.ID.make(replay.origin.source.messageID),
+          id: Tool.CallID.make(replay.origin.source.callID),
+        } : context
+      const card = { sessionID: context.sessionID, messageID: context.messageID, callID: context.id }
       const origin = replay?.origin ?? {
         source: card,
         revision: followup?.revision ?? context.id,
@@ -328,7 +339,9 @@ const compile = Effect.fnUntraced(function* (
           const fields = !followup && !replay && context.actionSource === undefined && !context.automation
             ? cardFields
             : undefined
-          return yield* input.prepare(rawInput, invoker, ask, fields)
+          return yield* input.prepare(rawInput, invoker, direct
+            ? () => Effect.fail(new Form.InvalidFormError({ message: "The saved input is incomplete for this Action." }))
+            : ask, fields)
         }
 
         const original = yield* input.validate(followup.input)
@@ -370,6 +383,11 @@ const compile = Effect.fnUntraced(function* (
 
         const subagent = context.subagent
         const boundFields = Object.keys(subagent?.bindings ?? {})
+        const dispatch = inputCardDefinition && { id: crypto.randomUUID(), definition: inputCardDefinition }
+        if (dispatch) yield* ActionInputCardRuntime.save(host.storage, dispatch.id, {
+          known: yield* input.encode(publicValues),
+          bindings: subagent?.bindings ?? {},
+        })
         return {
           content: "An input card was shown. The user can supply the missing inputs in the card.",
           output: null,
@@ -382,6 +400,7 @@ const compile = Effect.fnUntraced(function* (
                 ...(host.location.workspaceID !== undefined && { workspaceID: host.location.workspaceID }),
               },
               ...(inputCard.submit && { submit: inputCard.submit }),
+              ...(dispatch && { dispatch }),
               fields: prepared.fields, event: { name: inputCard.event, component: submit.id },
               ...(subagent && { subagent: { name: subagent.name, version: subagent.version } }),
               ...(boundFields.length > 0 && { boundFields }),
@@ -391,9 +410,9 @@ const compile = Effect.fnUntraced(function* (
         }
       }
       const values = prepared.values
-      if (replay && input.bind && !replay.dispatch.bound)
+      if (replay && !direct && input.bind && !replay.dispatch.bound)
         return yield* new Tool.Error({ message: "The original form's host bindings are unavailable." })
-      const bind = !replay && (!followup || invoke) ? input.bind : undefined
+      const bind = (!replay || direct) && (!followup || invoke) ? input.bind : undefined
       let bound: Schema.JsonObject | undefined = replay?.dispatch.bound
       if (input.collects || followup || confirmation) {
         const current = available || (confirmation && bind) ? yield* currentRequest(request) : request
@@ -417,7 +436,7 @@ const compile = Effect.fnUntraced(function* (
               ...(followup.confirmation ?? Object.entries(followup.input).map(([name, value]) =>
                 `${definition.inputs[name]?.title ?? name}: ${typeof value === "string" ? value : JSON.stringify(value)}`,
               )),
-            ].join("\n") : confirmation.message,
+            ].join("\n") : [confirmation.message, ...(replay?.dispatch.confirmation ?? [])].join("\n"),
           },
           fields: [{ key: ActionConfirmation.field, type: "boolean", title: confirmation.title, required: true }],
         }).pipe(Effect.mapError((error) => new Tool.Error({ message: error.message })))
@@ -435,7 +454,7 @@ const compile = Effect.fnUntraced(function* (
       yield* requireScope(request)
       if (followup) yield* followup.check
 
-      const deferredResult = context.subagent && !followup && context.actionSource !== "rule"
+      const deferredResult = context.subagent && !followup && context.actionSource === undefined
       const targetContext: Tool.Context = {
         ...context,
         // Progress can survive in failed tool parts. Publish the running state without target data.
@@ -555,6 +574,8 @@ const compile = Effect.fnUntraced(function* (
   if (inputCard && input.normalizeSubmission) {
     ActionInputCardRuntime.attach(execute, {
       owner: host.owner,
+      ...(inputCardDefinition && { definition: inputCardDefinition }),
+      authorize: (request) => requireScope(request),
       widget: inputCard.widget,
       event: inputCard.event,
       fields: Object.fromEntries(inputCard.fields.map((field) => [field, definition.inputs[field]?.title])),

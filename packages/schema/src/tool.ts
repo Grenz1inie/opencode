@@ -39,7 +39,7 @@ export interface Context {
   /** The host has resumed after a business subagent returned. */
   readonly businessHost?: true
   /** Marks calls dispatched by a host entry rule. */
-  readonly actionSource?: "rule"
+  readonly actionSource?: "rule" | "input-card"
   readonly messageID: SessionMessage.ID
   readonly id: CallID
   readonly progress: (update: Metadata) => Effect.Effect<void>

@@ -19,6 +19,7 @@ import {
   User,
   UserPayload,
 } from "@opencode/schema/session-inbox"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
 import { Database } from "../database/database.js"
 import { Bus } from "../bus.js"
 import { KeyedMutex } from "../effect/keyed-mutex.js"
@@ -55,6 +56,13 @@ export {
  * waiting (the idle boundary, where the Session picks up fresh work).
  */
 export type Promotable = "input" | "steer"
+
+const readInteraction = Schema.decodeUnknownOption(ActionInteraction.Info)
+export const directInteraction = (item: Info | undefined) => {
+  if (item?.type !== "user") return
+  const interaction = readInteraction(item.payload.metadata?.actionInteraction)
+  if (interaction._tag === "Some" && interaction.value.direct) return interaction.value
+}
 
 const decodeUser = Schema.decodeUnknownSync(UserPayload)
 const decodeMediaUser = Schema.decodeUnknownSync(MediaUserPayload)
@@ -230,6 +238,40 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     return admitted
   })
 
+  const admitAction = Effect.fn("SessionInbox.admitAction")(function* (input: PendingRef & {
+    interaction: ActionInteraction.Info
+  }) {
+    const request = { ...input, type: "user", delivery: "steer" } as const
+    const reconciled = Effect.gen(function* () {
+      const existing = yield* reconcile(request)
+      if (!existing) return
+      const prior = directInteraction(existing)
+      if (prior?.kind === "submit" &&
+          prior.source.messageID === input.interaction.source.messageID &&
+          prior.source.callID === input.interaction.source.callID &&
+          prior.revision === input.interaction.revision) return false
+      return yield* new LifecycleConflict({ id: input.id })
+    })
+    return yield* serialized(input.sessionID, Effect.gen(function* () {
+      if ((yield* reconciled) === false) return false
+      const ref = { sessionID: input.sessionID, inboxID: input.id }
+      // The recorded user operation is immediately visible. There is no pending prompt for a model to promote.
+      return yield* bus.publishAll([
+        [SessionEvent.InboxEnqueued, { ...ref, item: {
+          type: "user",
+          delivery: "steer",
+          payload: { text: "", metadata: { actionInteraction: input.interaction } },
+        } }],
+        [SessionEvent.InboxDelivered, ref],
+      ]).pipe(
+        Effect.as(true),
+        Effect.catchDefect((defect) => defect instanceof LifecycleConflict
+          ? reconciled.pipe(Effect.flatMap((prior) => prior === false ? Effect.succeed(false) : Effect.fail(defect)))
+          : Effect.die(defect)),
+      )
+    }))
+  })
+
   const admitCompaction = Effect.fn("SessionInbox.admitCompaction")(function* (input: {
     readonly id: SessionMessage.ID
     readonly sessionID: SessionSchema.ID
@@ -305,6 +347,7 @@ export const make = Effect.fn("SessionInbox.make")(function* () {
     reconcile,
     admit,
     admitCompaction,
+    admitAction,
     cancel,
     steer,
     queue,

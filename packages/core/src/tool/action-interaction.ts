@@ -14,6 +14,7 @@ import type { Schema } from "effect"
 type Link = Pick<ActionInteraction.Info, "source" | "revision" | "attemptID">
 type Dispatch = {
   readonly bound?: Schema.JsonObject | undefined
+  readonly confirmation?: readonly string[]
   readonly check: Effect.Effect<void, Tool.Error>
 }
 const links = new WeakMap<Tool.Context, { origin: Link; dispatch: Dispatch }>()
