@@ -919,10 +919,12 @@ test("restores the revised flight quote collection before a booking", async ({ p
   const source = { sessionID, messageID: "msg_revised_source", callID: "call_revised_search" }
   const revision = "attempt_revised_date"
   const order = ["FB312", "FB101", "FB205"]
+  const template = Schema.decodeUnknownSync(Schema.JsonObject)(publishedOffer)
+
   const quote = (date: string, flights: string[]): JsonValue => ({
     outputs: { offers: { date } },
     view: {
-      ...publishedOffer,
+      ...template,
       id: "flightOffer",
       label: "Flight quote",
       records: flights.map((flight) => ({
@@ -931,8 +933,10 @@ test("restores the revised flight quote collection before a booking", async ({ p
       })),
     },
   })
+
   const original = quote("2027-03-12", ["FB101", "FB205", "FB312"])
   const revised = quote("2027-03-14", order)
+
   const saved = (id: string, attemptID: string, output: JsonValue, created: number): SessionMessageInfo => ({
     id,
     type: "system",
@@ -942,6 +946,7 @@ test("restores the revised flight quote collection before a booking", async ({ p
       actionInteraction: { kind: "result", source, card: source, revision: source.callID, attemptID, status: "completed", output },
     },
   })
+
   const writes: unknown[] = []
   await setupTimeline(page, {
     flags: { action_ui: true },
@@ -950,8 +955,9 @@ test("restores the revised flight quote collection before a booking", async ({ p
       saved("msg_old_quote", source.callID, original, 1700000001000),
       saved("msg_revised_quote", revision, revised, 1700000002000),
     ],
-    actionFollowup(method, input) {
+    actionFollowup(method, input): Schema.Json {
       if (method !== "get") writes.push(input)
+
       return {
         revision,
         status: "completed",
@@ -971,10 +977,12 @@ test("restores the revised flight quote collection before a booking", async ({ p
   await expect(active.getByRole("button", { name: "Change departure date" })).toBeEnabled()
   const activeQuotes = active.getByRole("region", { name: "Flight quote", exact: true })
   await expect(activeQuotes).toHaveCount(3)
+
   for (const [index, flight] of order.entries()) {
     await expect(activeQuotes.nth(index).getByRole("button", { name: `预订 ${flight}`, exact: true })).toBeEnabled()
     await expect(activeQuotes.nth(index)).toContainText("2027-03-14")
   }
+
   const previous = page.locator("#message-msg_old_quote")
   await expect(previous.getByRole("region", { name: "Flight quote", exact: true })).toHaveCount(3)
   await expect(previous.getByRole("button", { name: "预订 FB205", exact: true })).toBeDisabled()
