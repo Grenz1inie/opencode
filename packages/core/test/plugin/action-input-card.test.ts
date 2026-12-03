@@ -1,4 +1,5 @@
 import { expect } from "bun:test"
+import type { Catalog, Definition } from "@opencode/plugin/action"
 import { Agent } from "@opencode/core/agent"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
@@ -30,6 +31,11 @@ const mcp = Layer.succeed(Mcp.Service, Mcp.Service.of({
   ...emptyMcp,
   callTool: (input) => Effect.gen(function* () {
     mcpCalls.push(input)
+    if (input.args?.date === "2027-03-13") {
+      if (mcpCalls.filter((call) => call.sessionID === input.sessionID && call.args?.date === "2027-03-13").length === 1)
+        return { isError: true, content: [] }
+      return { isError: false, structured: { receipt: "Queried" }, content: [] }
+    }
     return yield* new Mcp.ToolCallError({
       server: Mcp.ServerName.make(input.server),
       tool: input.name,
@@ -93,49 +99,43 @@ const issuedCard = Effect.fnUntraced(function* (
       { id: "send-label", component: "Text", text: "Send to model" },
     ],
   } as const
-  yield* plugins.activate([
-    {
-      id: "date-card-fixture",
-      revision: "1",
-      effect: (context) =>
-        context.experimental.action
-          .register({
-            actions: [
-              {
-                name,
-                target: "schedule",
-                description: "Look up the requested schedule.",
-                inputs: {
-                  reference: { type: "lightning__textType", is_required: true, title: "Request number" },
-                  internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
-                  date: { type: "lightning__dateType", is_required: true, is_user_input: true },
-                  ...(boundDate && { handover: { type: "lightning__dateType", is_required: true, is_user_input: true } }),
-                },
-                inputCard: {
-                  widget: "date-card",
-                  event: "submit",
-                  ...(submitMode && { submit: submitMode }),
-                  fields: boundDate ? ["date", "handover"] : ["date"],
-                  bindings: { reference: "reference" },
-                },
-                ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
-                ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
-                outputs: { receipt: { type: "text", is_displayable: true } },
-              },
-            ],
-            types: { text: Schema.String },
-            targets: {
-              schedule: remote ? { kind: "mcp", server: "museum", tool: "lookup" } : (input) =>
-                Effect.sync(() => {
-                  targetCalls.push(input)
-                  return { receipt: "Queried" }
-                }),
-            },
-            widgets: { "date-card": template },
-          })
-          .pipe(Effect.asVoid),
+  const catalog = {
+    actions: [
+      {
+        name,
+        target: "schedule",
+        description: "Look up the requested schedule.",
+        inputs: {
+          reference: { type: "lightning__textType", is_required: true, title: "Request number" },
+          internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
+          date: { type: "lightning__dateType", is_required: true, is_user_input: true },
+          ...(boundDate && { handover: { type: "lightning__dateType", is_required: true, is_user_input: true } }),
+        },
+        inputCard: {
+          widget: "date-card",
+          event: "submit",
+          ...(submitMode && { submit: submitMode }),
+          fields: boundDate ? ["date", "handover"] : ["date"],
+          bindings: { reference: "reference" },
+        },
+        ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
+        ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
+        outputs: { receipt: { type: "text", is_displayable: true } },
+      },
+    ],
+    types: { text: Schema.String },
+    targets: {
+      schedule: remote ? { kind: "mcp", server: "museum", tool: "lookup" } : (input) =>
+        Effect.sync(() => {
+          targetCalls.push(input)
+          return { receipt: "Queried" }
+        }),
     },
-  ])
+    widgets: { "date-card": template },
+  } satisfies Catalog
+  const register = (definition: Definition = catalog.actions[0]!) =>
+    host.experimental.action.register({ ...catalog, actions: [definition] })
+  yield* register()
 
   const sessionID = (yield* host.session.create()).id
   yield* sessions.setPermissions({
@@ -231,7 +231,7 @@ const issuedCard = Effect.fnUntraced(function* (
       context: { date: "2027-03-12" },
     },
   } satisfies ActionInputCard.Submit
-  return { bus, forms, host, sessions, submit, targetCalls, cardMetadata: result.metadata?.actionInputCard }
+  return { bus, forms, host, sessions, submit, targetCalls, register, definition: catalog.actions[0]!, cardMetadata: result.metadata?.actionInputCard }
 })
 
 it.live("completes the tool with a registered input card instead of opening a form", () =>
@@ -329,6 +329,40 @@ it.live("keeps an unconfirmed direct MCP submission out of the retry path", () =
       .toMatchObject({ type: "InvalidOperation" })
     expect(mcpCalls.filter((input) => input.sessionID === sessionID)).toMatchObject([
       { args: { reference: "EX-17", date: "2027-03-12", internal: "host-only" } },
+    ])
+  }),
+)
+
+it.live("rejects retrying a known failure under an incompatible same-name Action", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, register, definition } = yield* issuedCard(undefined, undefined, "execute_action", undefined, true)
+    const rpc = host.rpc(ActionInputCard.Definition)
+    const sessionID = submit.card.sessionID
+    const action = { ...submit.action, context: { date: "2027-03-13" } }
+    yield* rpc.submit({ ...submit, action }).pipe(Effect.flip)
+    const latest = (yield* sessions.messages({ sessionID }))[0]
+    expect(latest).toMatchObject({
+      type: "system",
+      metadata: { actionInteraction: { kind: "result", status: "failed", attemptID: submit.submissionID } },
+    })
+    const followup = host.rpc(ActionFollowup.Definition)
+    const card = { sessionID, messageID: latest!.id, callID: submit.submissionID }
+    expect(yield* followup.get(card)).toMatchObject({ status: "failed", operations: [{ id: "retry" }] })
+
+    const change = yield* register({ ...definition, inputCard: { ...definition.inputCard!, submit: "resume_agent" } })
+    expect(yield* rpc.submit({ ...submit, action, submissionID: SessionMessage.ID.create() }).pipe(Effect.flip))
+      .toMatchObject({ type: "Unavailable" })
+    expect(yield* followup.get(card)).toMatchObject({ status: "failed", operations: [] })
+    const retry = { card, revision: submit.submissionID, operation: "retry" }
+    expect(yield* followup.run(retry).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
+    expect(mcpCalls.filter((input) => input.sessionID === sessionID)).toHaveLength(1)
+
+    yield* change.dispose
+    expect(yield* followup.run(retry)).toMatchObject({ status: "completed", output: { outputs: { receipt: "Queried" } } })
+    expect(yield* followup.run(retry).pipe(Effect.flip)).toMatchObject({ type: "Conflict" })
+    expect(mcpCalls.filter((input) => input.sessionID === sessionID).map((input) => input.args)).toEqual([
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
     ])
   }),
 )
