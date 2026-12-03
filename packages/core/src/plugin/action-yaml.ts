@@ -93,6 +93,7 @@ const Declaration = Schema.Struct({
     Schema.NonEmptyString,
     Schema.Struct({ ...rendererFields, description: Schema.NonEmptyString }),
   )),
+  defaultPresentations: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
   inputCard: Schema.optionalKey(InputCard),
   inputs: Schema.Record(
     Schema.NonEmptyString,

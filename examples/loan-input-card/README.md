@@ -37,7 +37,7 @@ bun run express-authoring/serve.ts ../loan-input-card/uiWidgets/loanDate ../loan
 
 现有示例省略 `inputCard.submit`，默认等同于 `resume_agent`。提交会带着原申请、所填日期和原展示要求开启一轮智能体处理。已经保存的旧卡也沿用这个默认值。这个模式可以把日期卡按钮标成「提交给智能体」。
 
-要让按钮「查询借展」直接调用 `museum.search`，在同一份 `lookup.action.yaml` 中保留现有的 `inputCard` 字段并添加 `submit: execute_action`。把示例的 `presentations` 区块换成下面的单一结果视图，沿用原来的日期和费用模板。
+要让按钮「查询借展」直接调用 `museum.search`，在同一份 `lookup.action.yaml` 的 `inputCard` 下添加 `submit: execute_action`，保留现有 `presentations` 和 `defaultPresentations`。示例默认先展示费用摘要，再展示可借清单。
 
 ```yaml
 inputCard:
@@ -46,22 +46,21 @@ inputCard:
   bindings: { reference: reference }
   event: submitDate
   submit: execute_action
-renderer:
-  output: loan
-  widget: loanFees
-  bindings: { reference: loan.reference, date: loan.date, value: loan.fees }
+defaultPresentations: [fees, items]
 ```
 
-使用插件注册时，复用同一份日期模板和费用模板。在现有 Action 声明上写入相同字段，`catalog.renderers.fees` 使用同样的 `output`、`widget` 和 `bindings`，再声明 `type` 为 `loan` 输出的类型。把两份模板分别注册为 `catalog.widgets.loanDate` 和 `catalog.widgets.loanFees`。
+使用插件注册时，沿用同样的输入卡和两个展示。为 `catalog.renderers.fees` 和 `catalog.renderers.items` 分别声明 `type`、`output`、`widget` 和 `bindings`，并注册三个发布模板。
 
 ```ts
-const { presentations: _presentations, ...lookup } = lookupAction
-
 yield* context.experimental.action.register({
   ...catalog,
   actions: [{
-    ...lookup,
-    renderer: "fees",
+    ...lookupAction,
+    presentations: {
+      fees: { renderer: "fees", description: "费用摘要" },
+      items: { renderer: "items", description: "可借清单" },
+    },
+    defaultPresentations: ["fees", "items"],
     inputCard: {
       widget: "loanDate",
       fields: ["date"],
@@ -73,7 +72,13 @@ yield* context.experimental.action.register({
 })
 ```
 
-两种接法都沿用 `action_ui`。直接提交会保存一条用户操作，以原卡的申请编号和本次日期执行查询，并自动展示单一费用视图。改期会保存新的提交和结果。配置了 `confirmation` 的 Action 会先在聊天中展示确认，确认后才调用目标。使用 `resume_agent` 的命名展示时，`fees` 和 `items` 是声明名，`resultId` 在每次查询成功后由宿主生成。
+两种接法都沿用 `action_ui`。多项自动展示需要在同一 Action 中配置 `defaultPresentations`，只有一项时默认选中。单一 `renderer` 和按条展示继续使用原有绑定。
+
+首次请求说「只看费用」，原有 Action 工具调用使用 `presentationNames: ["fees"]`。说「先看清单，再看费用」时使用 `["items", "fees"]`。未指定时省略该字段，宿主沿用默认顺序。仅接受已声明的名称，按首次出现去重。意图有歧义时先询问。已有入口规则可把确定的名称列表经 `run.inputs` 绑定到 `presentationNames`。
+
+日期卡保存名称和顺序，MCP 只收到申请编号和日期。首次提供完整参数时直接查询。查询返回后生成本次 `resultId`，绑定对应的 Widget。回旧卡改期会沿用原申请和展示顺序，新的查询生成新的结果引用。配置了 `confirmation` 时，经用户确认后才调用目标。
+
+如果一项展示绑定失败，界面会指出该项并保留已出卡。修正扩展绑定后，点击「重试展示」从保存的结果恢复该项。刷新可回看恢复后的展示。[原生聊天中的清单绑定失败和重试展示按钮](native-presentation-recovery.png)
 
 ### 查询失败后的操作
 

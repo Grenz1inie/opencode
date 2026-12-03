@@ -75,6 +75,7 @@ export interface MockServerConfig {
   onFileWrite?: (input: { path: string; directory: string; body: string }) => void
   flags?: Record<string, boolean>
   actionFollowup?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
+  actionPresentation?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
   onInputCardSubmit?: (input: ActionInputCard.Submit) => Promise<{ messageID: string }>
   actionFormHistory?: (method: string, body: Schema.Json) => Schema.Json | Promise<Schema.Json>
   configEntries?: unknown[]
@@ -1320,6 +1321,11 @@ function mockHandlers(
 
           if (ctx.params.rpcID === "opencode.action-followup" && actionFollowup)
             return Effect.promise(async () => ({ output: await actionFollowup(ctx.params.method, readRpcPayload(ctx.payload)) }))
+
+          const presentation = config.actionPresentation
+
+          if (ctx.params.rpcID === "opencode.action-presentation" && presentation)
+            return Effect.promise(async () => ({ output: await presentation(ctx.params.method, readRpcPayload(ctx.payload)) }))
 
           return Effect.fail(new MockUnsupported({ message: `The mock server has no ${ctx.params.rpcID}.${ctx.params.method} RPC` }))
         },

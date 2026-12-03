@@ -5,6 +5,77 @@ import { Schema } from "effect"
 import loanDate from "../../../../examples/loan-input-card/uiWidgets/loanDate/loanDate.json" with { type: "json" }
 import { assistantMessage, chooseUserMessageAction, directory, inboxDelivered, inboxEnqueued, openUserMessageMenu, partUpdated, sessionID, setupTimeline, toolPart, userID, userMessage, userText, type EventPayload } from "../utils/timeline"
 
+test("recovers a failed presentation in place and restores it on reload", async ({ page }) => {
+  const source = { sessionID, messageID: "msg_input_card", callID: "lookup" }
+
+  const card = (name: string, label: string, value: string) => ({
+    name,
+    resultId: "result_" + name,
+    view: {
+      id: name,
+      label,
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      attributes: { value },
+      body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+    },
+  })
+
+  const items = card("items", "Loan items", "Ceramics")
+  const fees = card("fees", "Loan fees", "480 CNY")
+
+  const result: SessionMessageInfo = {
+    id: "msg_saved_presentations",
+    type: "system",
+    text: "",
+    time: { created: 1700000001000 },
+    metadata: { actionInteraction: {
+      kind: "result", source, card: { ...source, messageID: "msg_saved_presentations", callID: "submitted" },
+      revision: "lookup", attemptID: "submitted", status: "completed",
+      output: { outputs: {}, presentations: [
+        { name: items.name, resultId: items.resultId, diagnostic: { stage: "renderer", path: "widgets.items.bindings.value" } },
+        fees,
+      ] },
+    } },
+  }
+
+  let restored = false
+  const recoveries: Schema.Json[] = []
+
+  await setupTimeline(page, {
+    sessionMessages: [userMessage(), result],
+    flags: { action_ui: true },
+    actionPresentation(method, body) {
+      if (method === "recover") {
+        recoveries.push(body)
+        restored = true
+      }
+
+      return restored ? items.view : null
+    },
+    actionFollowup: () => ({ revision: "submitted", status: "completed", operations: [] }),
+  })
+  const row = page.locator("#message-msg_saved_presentations")
+  const cards = row.getByRole("region", { name: /Loan (items|fees)/ })
+
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText("480 CNY")
+  await expect(row.getByRole("status")).toContainText("items · widgets.items.bindings.value")
+  await row.getByRole("button", { name: "Retry display" }).click()
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toContainText("Ceramics")
+  await expect(cards.last()).toContainText("480 CNY")
+  await page.reload()
+  await expect(cards).toHaveCount(2)
+  await expect(cards.first()).toContainText("Ceramics")
+  await expect(cards.last()).toContainText("480 CNY")
+  expect(recoveries).toEqual([{ input: {
+    card: { sessionID, messageID: "msg_saved_presentations", callID: "submitted" },
+    resultId: items.resultId,
+  } }])
+})
+
 test("limits Action details, invalid Widget fallback, and replay to the user projection", async ({ page }) => {
   const name = FlightAction.definition.name
   const trip = { originCity: "杭州", destinationCity: "成都", dateOfTravel: "2026-12-05" }

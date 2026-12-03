@@ -125,7 +125,7 @@ export const register = Effect.fn("ActionTool.register")(function* (
       const current = matches(copy) ? live.get(name) : undefined
       const hooks = catalog.actionHooks && Object.hasOwn(catalog.actionHooks, name) ? catalog.actionHooks[name] : undefined
       const definition = yield* Effect.fromResult(restoreAction(copy, current, hooks))
-      const tool = yield* compile(catalog, definition, host, resources, active)
+      const tool = yield* compile(catalog, definition, host, resources, active, live.get(name))
       restored.set(copy, tool)
       return tool
     }),
@@ -140,6 +140,7 @@ const compile = Effect.fnUntraced(function* (
   host: Host,
   resources: ResourceCatalog,
   active?: () => boolean,
+  recoveryDefinition = definition,
 ) {
   const declared = Object.hasOwn(catalog.targets, definition.target) ? catalog.targets[definition.target] : undefined
   const target = typeof declared === "function" ? declared : Option.getOrUndefined(readMcpTarget(declared))
@@ -162,7 +163,6 @@ const compile = Effect.fnUntraced(function* (
         Effect.mapError((error) => new Tool.Error({ message: `Invalid confirmation for "${definition.name}": ${error.message}` })),
       )
 
-  const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms))
   const inputCard = definition.inputCard === undefined
     ? undefined
     : yield* Schema.decodeUnknownEffect(InputCard)(definition.inputCard).pipe(
@@ -173,16 +173,41 @@ const compile = Effect.fnUntraced(function* (
     if (!field?.is_required || !field.is_user_input || field.bind)
       return yield* new Tool.Error({ message: `Input card field "${name}" must be a required, user-editable Action input` })
   }
-  const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
-    captureAction(host.owner, definition),
-    inputJsonSchema(input.schema),
-    typeof target === "function" ? target.toString() : target,
-  ])) : undefined
   const cardFields = inputCard && new Set(inputCard.fields)
   if (definition.invocation === "widget" && !confirmation)
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
   if (definition.presentations && (definition.renderer !== undefined || definition.widget !== undefined))
     return yield* new Tool.Error({ message: `Action "${definition.name}" cannot combine presentations with a default renderer or Widget` })
+
+  const presentationNames = Object.keys(definition.presentations ?? {})
+  const fixedPresentations = inputCard
+    ? inputCard.submit === "execute_action"
+    : definition.defaultPresentations !== undefined
+  const configured = definition.defaultPresentations
+  if (configured !== undefined) {
+    if (!Array.isArray(configured) || !configured.length)
+      return yield* new Tool.Error({ message: `Action "${definition.name}" requires a nonempty list at defaultPresentations` })
+
+    const invalid = configured.findIndex((name) => !presentationNames.includes(name))
+    if (invalid !== -1)
+      return yield* new Tool.Error({ message: `Action "${definition.name}" has an undeclared name at defaultPresentations[${invalid}]` })
+  }
+  if (fixedPresentations && presentationNames.length > 1 && !configured)
+    return yield* new Tool.Error({ message: `Action "${definition.name}" requires defaultPresentations for multiple automatic presentations` })
+
+  const defaultPresentations = definition.defaultPresentations ??
+    (fixedPresentations && presentationNames.length === 1 ? presentationNames : undefined)
+  const selectable = fixedPresentations && presentationNames.length > 0 ? presentationNames : undefined
+  if (selectable && Object.hasOwn(definition.inputs, "presentationNames"))
+    return yield* new Tool.Error({ message: `Action "${definition.name}" reserves inputs.presentationNames for display selection` })
+
+  const readNames = selectable && Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.Literals(selectable)))
+  const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms, selectable))
+  const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
+    captureAction(host.owner, definition),
+    inputJsonSchema(input.schema),
+    typeof target === "function" ? target.toString() : target,
+  ])) : undefined
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -270,7 +295,13 @@ const compile = Effect.fnUntraced(function* (
       ),
     )
 
-  const execute = (rawInput: Schema.JsonObject, context: Tool.Context) =>
+  const bindPresentation = (name: string, outputs: Schema.JsonObject, source = definition) => {
+    const declared = source.presentations
+    const choice = declared && Object.hasOwn(declared, name) ? declared[name] : undefined
+    return choice ? bindView(resolveView(catalog, source, host.resources, resources, choice.renderer), outputs) : {}
+  }
+
+  const execute = (arguments_: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
       if (definition.invocation === "rule" && context.actionSource !== "rule")
         return yield* new Tool.Error({ message: `Action "${definition.name}" can only run from a host entry rule` })
@@ -288,6 +319,19 @@ const compile = Effect.fnUntraced(function* (
       if (requiresMount) yield* requireScope(request)
       if (available) yield* currentRequest(request).pipe(Effect.flatMap(requireAvailable))
       const replay = ActionInteractionHistory.original(context)
+      const requested = readNames && Object.hasOwn(arguments_, "presentationNames")
+        ? readNames(arguments_.presentationNames)
+        : undefined
+      if (requested && Result.isFailure(requested))
+        return yield* new Tool.Error({ message: "Choose declared presentationNames in display order. Clarify ambiguous requests before running the Action." })
+      const selected = replay?.dispatch.presentationNames ?? requested?.success ?? defaultPresentations
+      const chosen = selectable && selected ? [...new Set(selected)] : undefined
+      const ruleResult = context.actionSource === "rule" && chosen
+        ? { ...context, messageID: SessionMessage.ID.create() }
+        : undefined
+      const rawInput = requested
+        ? Object.fromEntries(Object.entries(arguments_).filter(([key]) => key !== "presentationNames"))
+        : arguments_
       const invoker = followup ? { ...context, id: Tool.CallID.make(followup.card.callID) } :
         direct && replay ? {
           ...context,
@@ -388,6 +432,7 @@ const compile = Effect.fnUntraced(function* (
         if (dispatch) yield* ActionInputCardRuntime.save(host.storage, dispatch.id, {
           known: yield* input.encode(publicValues),
           bindings: subagent?.bindings ?? {},
+          ...(chosen && { presentationNames: chosen }),
         })
         return {
           content: "An input card was shown. The user can supply the missing inputs in the card.",
@@ -492,25 +537,48 @@ const compile = Effect.fnUntraced(function* (
         )
         const projections = ActionOutput.project(definition.outputs, value)
         if (definition.presentations) {
-          const id = ActionResult.referenceID(context)
-          const choices = Object.entries(definition.presentations).flatMap(([name, { description, renderer }]) => {
-            const bound = bindView(resolveView(catalog, definition, host.resources, resources, renderer), projections.user)
-            if (!bound.view || !bound.renderer || bound.collection) return []
+          const id = ActionResult.referenceID(ruleResult ?? context)
+          const choices = Object.entries(definition.presentations).map(([name, { description }]) => {
+            const bound = bindPresentation(name, projections.user)
             const resultId = ActionResult.presentationID(id, name)
-            return [{ resultId, description, view: bound.view, renderer: bound.renderer }]
+            return { name, resultId, description, bound }
           })
+          const available = choices.flatMap(({ resultId, description, bound }) =>
+            bound.view && bound.renderer ? [{ resultId, description, view: bound.view, renderer: bound.renderer }] : [],
+          )
+          const displayed = chosen
+            ? chosen.flatMap<ActionOutput.NamedPresentation>((name) => {
+                const choice = choices.find((choice) => choice.name === name)
+                if (!choice) return []
+                const { resultId, bound } = choice
+                if (bound.view && bound.renderer) return [{ name, resultId, view: bound.view }]
+                const diagnostic: ActionOutput.Diagnostic = bound.diagnostic ?? { stage: "renderer", path: `presentations.${name}` }
+                return [{ name, resultId, diagnostic }]
+              })
+            : undefined
+          const result = ActionOutput.result(projections)
           return {
             content: JSON.stringify({
               outputs: projections.model,
-              presentations: choices.map(({ resultId, description }) => ({ resultId, description })),
+              presentations: available.map(({ resultId, description }) => ({ resultId, description })),
             }),
             output: projections.model,
             metadata: {
-              ...ActionOutput.result(projections).metadata,
+              ...result.metadata,
+              ...(displayed && {
+                actionOutput: { ...result.metadata.actionOutput, presentations: displayed },
+              }),
               actionResult: {
                 id,
                 types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
-                presentations: Object.fromEntries(choices.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
+                presentations: Object.fromEntries(available.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
+                ...(displayed && { automatic: true as const }),
+                ...(displayed?.some((item) => "diagnostic" in item) && {
+                  recovery: {
+                    action: definition.name, provider: host.owner, agent: context.agent,
+                    ...(context.subagent && { subagent: { name: context.subagent.name, version: context.subagent.version } }),
+                  },
+                }),
               },
             },
           }
@@ -542,19 +610,21 @@ const compile = Effect.fnUntraced(function* (
         commit = Effect.void,
       ) => Effect.gen(function* () {
         const output = result?.metadata.actionOutput
-        if (!prompted && !followup && !replay && (output?.view?.format !== "a2ui" ||
+        if (!prompted && !followup && !replay && !ruleResult && (output?.view?.format !== "a2ui" ||
           (deferredResult && !ActionOutput.automaticallyDisplayed(result?.metadata)) || !(yield* persisted))) {
           return yield* commit
         }
-        const messageID = replay ? context.messageID : SessionMessage.ID.create()
+        const messageID = ruleResult?.messageID ?? (replay ? context.messageID : SessionMessage.ID.create())
+        const resultCard = ruleResult ? { ...card, messageID } : card
         const model = result?.output
         return yield* ActionInteractionHistory.append(host.bus, {
-          ...origin, kind: "result", status, card,
+          ...origin, kind: "result", status, card: resultCard,
           ...(output && { output: Schema.encodeSync(Schema.toCodecJson(ActionOutput.Presentation))(output) }),
         }, messageID, () => Effect.gen(function* () {
           yield* commit
-          if (!result || (!followup && !replay)) return
-          if (replay) yield* ActionResult.saveReplay(host.storage, context, result.metadata)
+          if (!result) return
+          if (replay || ruleResult) yield* ActionResult.saveReplay(host.storage, ruleResult ?? context, result.metadata)
+          if (!followup && !replay) return
           if ((model && Object.keys(model).length) || (replay && "actionResult" in result.metadata))
             yield* ActionModelHistory.save(host.storage, context.sessionID, messageID, undefined, [
               { type: "text", text: replay ? result.content : JSON.stringify(model) },
@@ -572,6 +642,11 @@ const compile = Effect.fnUntraced(function* (
     })
 
   if (registration) ActionFollowupRuntime.attach(execute, registration)
+  if (selectable) ActionResult.attachRecovery(execute, {
+    provider: host.owner,
+    // Repair presentation with the publisher's current binding while the Action keeps its adopted definition.
+    bind: (name, outputs) => bindPresentation(name, outputs, recoveryDefinition).view,
+  })
   if (inputCard && input.normalizeSubmission) {
     ActionInputCardRuntime.attach(execute, {
       owner: host.owner,
@@ -590,11 +665,14 @@ const compile = Effect.fnUntraced(function* (
   return {
     name: definition.name,
     ...(discover && { available: discover }),
-    description: input.collects
+    description: (input.collects
       ? definition.description + (inputCard
         ? "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in an input card."
         : "\nPass only known values. Omit unknown inputs so OpenCode can collect eligible required values in a form.")
-      : definition.description,
+      : definition.description) + (selectable
+        ? "\nFor an explicit presentation preference, pass presentationNames in the user's order. Omit it for default displays. Clarify ambiguous preferences before calling. Names: " +
+          selectable.map((name) => `${name}: ${definition.presentations?.[name]?.description}`).join("; ")
+        : ""),
     options: {
       codemode: false,
       action: true as const,

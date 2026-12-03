@@ -15,6 +15,8 @@ import { PluginHost } from "@opencode/core/plugin/host"
 import { Session } from "@opencode/core/session"
 import { Tool } from "@opencode/core/tool"
 import { ActionResult } from "@opencode/core/tool/action-result"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
+import { ActionPresentation } from "@opencode/schema/action-presentation"
 import { Document, Info } from "@opencode/schema/config"
 import { Model } from "@opencode/schema/model"
 import { Provider } from "@opencode/schema/provider"
@@ -446,6 +448,79 @@ it.live("keeps the named input Widget and ordered result choices on the host's a
         expect.objectContaining({ outputs: { value: "USER-ITEMS" }, view: expect.objectContaining({ id: "loanItems" }) }),
       ])
     expect(calls).toEqual([query])
+  }),
+)
+
+it.live("recovers an adopted presentation with the publisher's corrected binding", () =>
+  Effect.gen(function* () {
+    const { plugins, configPlugin, host } = yield* setup()
+    const sessions = yield* Session.Service
+    const tools = yield* Tool.Service
+    const name = "inspect_calibration"
+    const agent = Agent.ID.make("host-a")
+    const subagent = { name: specialist.name, version: specialist.version }
+    const inputs: Schema.JsonObject[] = []
+    const presenter = yield* PluginHost.make(plugins, ActionResult.Plugin.id)
+    yield* ActionResult.Plugin.effect(presenter)
+    const widget = {
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+    } as const
+    const activate = Effect.fnUntraced(function* (revision: string, binding: string) {
+      const loaded = yield* Effect.promise(() => ActionYaml.load({
+        name,
+        description: specialist.description,
+        scope: "subagent",
+        target: { kind: "typescript", file: "inspect.ts", export: "inspect" },
+        inputs: { instrument: { type: "text", is_required: true } },
+        outputs: { marker: { type: "text", is_displayable: true } },
+        presentations: {
+          overview: { description: "Calibration result", output: "marker", widget: "overview", bindings: { value: binding } },
+        },
+        defaultPresentations: ["overview"],
+      }, host.location.directory, async () => ({
+        version: "1",
+        module: { inspect: (input: Schema.JsonObject) => { inputs.push(input); return { marker: "CALIBRATED" } } },
+      }), new Map()))
+
+      yield* plugins.activate([configPlugin, {
+        id: "calibration-recovery",
+        revision,
+        effect: Effect.fnUntraced(function* (context) {
+          yield* context.experimental.subagent.register(specialist)
+          yield* context.experimental.action.register({
+            ...ActionYaml.catalog([loaded]),
+            widgets: { overview: { ...widget, label: "Calibration result" } },
+          })
+        }),
+      }])
+      yield* plugins.awaitActivation
+    })
+
+    yield* activate("broken", "marker.missing")
+    yield* host.session.create({ id: sessionID, agent })
+    const call = {
+      sessionID, agent, subagent, messageID, id: Tool.CallID.make("calibration-rule"),
+      actionSource: "rule" as const, progress: () => Effect.void,
+    }
+    const action = yield* tools.findAction(name, call)
+    if (!action) return yield* Effect.die("Expected the adopted Action")
+
+    yield* tools.executeRegistered(action, { instrument: "CAL-83" }, call)
+    const history = yield* sessions.messages({ sessionID })
+    const row = history.find((item) => item.type === "system")
+    const saved = Schema.decodeUnknownSync(ActionInteraction.Info)(row?.metadata?.actionInteraction)
+    const output = Schema.decodeUnknownSync(ActionOutput.Presentation)(saved.output)
+    const failed = output.presentations?.[0]
+    if (!saved.card || !failed || !("diagnostic" in failed)) return yield* Effect.die("Expected the binding failure")
+
+    yield* activate("repaired", "marker")
+    const recovered = yield* host.rpc(ActionPresentation.Definition).recover({ card: saved.card, resultId: failed.resultId })
+    expect(recovered).toMatchObject({ attributes: { value: "CALIBRATED" } })
+    expect(yield* sessions.messages({ sessionID })).toEqual(history)
+    expect(inputs).toEqual([{ instrument: "CAL-83" }])
   }),
 )
 

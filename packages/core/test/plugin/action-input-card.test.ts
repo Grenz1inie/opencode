@@ -13,8 +13,11 @@ import { SessionExecution } from "@opencode/core/session/execution"
 import { Tool } from "@opencode/core/tool"
 import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
 import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
+import { ActionResult } from "@opencode/core/tool/action-result"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
+import { ActionPresentation } from "@opencode/schema/action-presentation"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
@@ -60,11 +63,16 @@ const issuedCard = Effect.fnUntraced(function* (
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
   remote?: true,
+  presentationPlan?: { defaults: readonly string[]; requested?: readonly string[]; broken?: boolean },
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
   const runtime = yield* PluginHost.make(plugins, ActionInputCardRuntime.Plugin.id)
   yield* ActionInputCardRuntime.Plugin.effect(runtime)
+  if (presentationPlan?.broken) {
+    const results = yield* PluginHost.make(plugins, ActionResult.Plugin.id)
+    yield* ActionResult.Plugin.effect(results)
+  }
   if (remote) {
     const followup = yield* PluginHost.make(plugins, ActionFollowupRuntime.Plugin.id)
     yield* ActionFollowupRuntime.Plugin.effect(followup)
@@ -100,6 +108,12 @@ const issuedCard = Effect.fnUntraced(function* (
       { id: "send-label", component: "Text", text: "Send to model" },
     ],
   } as const
+  const receipt = {
+    format: template.format,
+    version: template.version,
+    catalogId: template.catalogId,
+    body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+  } as const
   const catalog = {
     actions: [
       {
@@ -122,6 +136,13 @@ const issuedCard = Effect.fnUntraced(function* (
         },
         ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
         ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
+        ...(presentationPlan && {
+          defaultPresentations: presentationPlan.defaults,
+          presentations: {
+            items: { renderer: "items", description: "Show items" },
+            fees: { renderer: "fees", description: "Show fees" },
+          },
+        }),
         outputs: { receipt: { type: "text", is_displayable: true } },
       },
     ],
@@ -133,10 +154,25 @@ const issuedCard = Effect.fnUntraced(function* (
           return { receipt: "Queried" }
         }),
     },
-    widgets: { "date-card": template },
+    widgets: { "date-card": template, items: { ...receipt, label: "Items" }, fees: { ...receipt, label: "Fees" } },
+    renderers: {
+      items: {
+        type: "text", output: "receipt", widget: "items",
+        bindings: { value: presentationPlan?.broken ? "receipt.missing" : "receipt" },
+      },
+      fees: { type: "text", output: "receipt", widget: "fees", bindings: { value: "receipt" } },
+    },
   } satisfies Catalog
-  const register = (definition: Definition = catalog.actions[0]!, schedule = catalog.targets.schedule) =>
-    host.experimental.action.register({ ...catalog, actions: [definition], targets: { schedule } })
+  const register = (definition: Definition = catalog.actions[0]!, schedule = catalog.targets.schedule,
+    repaired = false) => host.experimental.action.register({
+      ...catalog,
+      actions: [definition],
+      targets: { schedule },
+      renderers: repaired ? {
+        ...catalog.renderers,
+        items: { ...catalog.renderers.items, bindings: { value: "receipt" } },
+      } : catalog.renderers,
+    })
   const active = yield* register()
 
   const sessionID = (yield* host.session.create()).id
@@ -150,7 +186,11 @@ const issuedCard = Effect.fnUntraced(function* (
   const agent = Agent.defaultID
   const messageID = SessionMessage.ID.create()
   const callID = "schedule-date-card"
-  const input = { reference: "EX-17", internal: "saved-private-value", ...(boundDate && { handover: boundDate }) }
+  const input = {
+    reference: "EX-17", internal: "saved-private-value",
+    ...(boundDate && { handover: boundDate }),
+    ...(presentationPlan?.requested && { presentationNames: presentationPlan.requested }),
+  }
   const event = { sessionID, assistantMessageID: messageID }
   yield* bus.publish(SessionEvent.Step.Started, {
     ...event,
@@ -312,6 +352,125 @@ it.live("executes the saved Action once using the original inputs and current ho
         output: { outputs: { receipt: "Queried" } },
       }) },
     }))
+  }),
+)
+
+it.live("displays the default presentations in order after submitting a saved card", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined, { defaults: ["fees", "items", "fees"] },
+    )
+
+    yield* host.rpc(ActionInputCard.Definition).submit(submit)
+    const messages = yield* sessions.messages({ sessionID: submit.card.sessionID })
+    const read = Schema.decodeUnknownResult(ActionInteraction.Info)
+    const result = messages.map((message) => read(message.metadata?.actionInteraction))
+      .find((entry) => entry._tag === "Success" && entry.success.kind === "result")
+
+    expect(result).toMatchObject({ success: {
+      attemptID: submit.submissionID, source: submit.card, status: "completed",
+      output: { presentations: [
+        { name: "fees", resultId: expect.any(String), view: { label: "Fees", attributes: { value: "Queried" } } },
+        { name: "items", resultId: expect.any(String), view: { label: "Items", attributes: { value: "Queried" } } },
+      ] },
+    } })
+    expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
+  }),
+)
+
+it.live("keeps the first presentation order when changing the date on the original card", () =>
+  Effect.gen(function* () {
+    const { bus, host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], requested: ["items", "fees", "items"] },
+    )
+    const sessionID = submit.card.sessionID
+    const client = host.rpc(ActionInputCard.Definition)
+    yield* client.submit(submit)
+
+    const later = SessionMessage.ID.create()
+    yield* sessions.prompt({ sessionID, id: later, text: "Talk about EX-99", resume: false })
+    yield* bus.publish(SessionEvent.InboxDelivered, { sessionID, inboxID: later })
+    yield* client.submit({
+      ...submit,
+      submissionID: SessionMessage.ID.create(),
+      action: { ...submit.action, context: { date: "2027-03-13" } },
+    })
+
+    const results = (yield* sessions.messages({ sessionID, order: "asc" }))
+      .filter((message) => message.type === "system")
+      .map((message) => Schema.decodeUnknownSync(ActionInteraction.Info)(message.metadata?.actionInteraction))
+    const read = Schema.decodeUnknownSync(Schema.Struct({ presentations: Schema.Array(
+      Schema.Struct({ name: Schema.String, resultId: Schema.String }),
+    ) }))
+    const first = read(results[0]?.output).presentations
+    const updated = read(results[1]?.output).presentations
+
+    expect(results.map(({ source }) => source)).toEqual([submit.card, submit.card])
+    expect(first.map(({ name }) => name)).toEqual(["items", "fees"])
+    expect(updated.map(({ name }) => name)).toEqual(["items", "fees"])
+    expect(updated[0]?.resultId).not.toBe(first[0]?.resultId)
+    expect(targetCalls).toEqual([
+      { reference: "EX-17", date: "2027-03-12", internal: "host-only" },
+      { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
+    ])
+  }),
+)
+
+it.live("keeps the successful card and records which selected presentation failed to bind", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], broken: true },
+    )
+
+    yield* host.rpc(ActionInputCard.Definition).submit(submit)
+    const messages = yield* sessions.messages({ sessionID: submit.card.sessionID })
+    const result = messages.find((message) => message.type === "system")
+
+    expect(result?.metadata?.actionInteraction).toMatchObject({
+      status: "completed",
+      output: { presentations: [
+        { name: "fees", view: { label: "Fees", attributes: { value: "Queried" } } },
+        { name: "items", resultId: expect.any(String), diagnostic: { path: "widgets.items.bindings.value" } },
+      ] },
+    })
+    expect(targetCalls).toHaveLength(1)
+  }),
+)
+
+it.live("recovers only the failed presentation using the stored output", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls, register } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined,
+      { defaults: ["fees", "items"], broken: true },
+    )
+    const sessionID = submit.card.sessionID
+
+    yield* host.rpc(ActionInputCard.Definition).submit(submit)
+    const history = yield* sessions.messages({ sessionID })
+    const row = history.find((entry) => entry.type === "system")
+    const result = Schema.decodeUnknownSync(ActionInteraction.Info)(row?.metadata?.actionInteraction)
+    const output = Schema.decodeUnknownSync(Schema.Struct({ presentations: Schema.Array(
+      Schema.Struct({ name: Schema.String, resultId: Schema.String }),
+    ) }))(result.output)
+    const [fees, items] = output.presentations
+    if (!result.card || !fees || !items) return yield* Effect.die("Expected both saved presentations")
+
+    const client = host.rpc(ActionPresentation.Definition)
+    const failed = { card: result.card, resultId: items.resultId }
+    expect(yield* client.get(failed)).toBeNull()
+    expect(yield* client.recover(failed)).toBeNull()
+
+    yield* register(undefined, undefined, true)
+    const recovered = yield* client.recover(failed)
+
+    expect(recovered).toMatchObject({ label: "Items", attributes: { value: "Queried" } })
+    expect(yield* client.get(failed)).toEqual(recovered)
+    expect(yield* client.recover(failed)).toEqual(recovered)
+    expect(yield* client.recover({ ...failed, resultId: fees.resultId }).pipe(Effect.flip)).toMatchObject({ type: "Unavailable" })
+    expect(yield* sessions.messages({ sessionID })).toEqual(history)
+    expect(targetCalls).toHaveLength(1)
   }),
 )
 

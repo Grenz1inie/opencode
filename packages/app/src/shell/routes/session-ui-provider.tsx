@@ -7,6 +7,7 @@ import {
 } from "@opencode/session-ui/context"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { ActionPresentation } from "@opencode/schema/action-presentation"
 import type { OpenCodeEvent } from "@opencode/client/promise"
 import { Option, Schema } from "effect"
 import { MarkdownProvider, type ReadMarkdownImage } from "@opencode/session-ui/context/markdown"
@@ -300,6 +301,12 @@ function SessionUIContent(props: SessionUIProviderProps) {
       serverSDK.api.rpc(ActionFollowup.Definition).run(input, { location: cardLocation(input.card), signal }),
     callAgentFunction: (input, signal) =>
       serverSDK.api.rpc(ActionFollowup.Definition).callAgentFunction(input, { location: cardLocation(input.card), signal }),
+    presentation: (input, recover, signal) => {
+      const client = serverSDK.api.rpc(ActionPresentation.Definition)
+      const options = { location: cardLocation(input.card), signal }
+
+      return recover ? client.recover(input, options) : client.get(input, options)
+    },
     listen: (card, receive, refresh) =>
       serverSDK.event.listen((event) => {
         if (cardPolicyChanged(card, event)) return refresh()

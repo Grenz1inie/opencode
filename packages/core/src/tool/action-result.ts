@@ -3,8 +3,10 @@ export * as ActionResult from "./action-result.js"
 import { ActionOutput, Widget } from "@opencode/action-ui"
 import type { Context } from "@opencode/plugin/effect/plugin"
 import { ActionInteraction } from "@opencode/schema/action-interaction"
+import { ActionPresentation } from "@opencode/schema/action-presentation"
+import { SessionID } from "@opencode/schema/session-id"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Tool } from "@opencode/schema/tool"
+import type { RequestContext } from "@opencode/schema/tool"
 import { Hash } from "@opencode/util/hash"
 import { Effect, Option, Schema } from "effect"
 import { z } from "zod"
@@ -12,6 +14,8 @@ import { KV } from "../kv.js"
 import { Permission } from "../permission.js"
 import { Session } from "../session.js"
 import type { SessionSchema } from "../session/schema.js"
+import { Tool } from "../tool.js"
+import { normalizedName } from "./runtime.js"
 
 const prefix = "result_"
 const shortReference = /^result_[0-9a-f]{16}$/
@@ -28,6 +32,16 @@ const decodeReplay = Schema.decodeUnknownOption(ReplayReference)
 const encodeReplay = Schema.encodeSync(Schema.toCodecJson(ReplayReference))
 const decodeInteraction = Schema.decodeUnknownOption(ActionInteraction.Info)
 const replayKey = (sessionID: string, id: string) => "opencode.action-result:" + JSON.stringify([sessionID, id])
+const recoveredKey = (sessionID: string, id: string) => "opencode.action-presentation:" + JSON.stringify([sessionID, id])
+const readRecovered = Schema.decodeUnknownOption(Schema.JsonObject)
+const encodeView = Schema.encodeSync(Schema.toCodecJson(ActionOutput.View))
+const recovery = new WeakMap<Tool.Info["execute"], {
+  provider: string
+  bind: (name: string, outputs: Schema.JsonObject) => ActionOutput.View | undefined
+}>()
+
+export const attachRecovery = (execute: Tool.Info["execute"], binding: NonNullable<ReturnType<typeof recovery.get>>) =>
+  recovery.set(execute, binding)
 
 // A direct resubmission creates a system result and has no assistant tool part.
 export function saveReplay(storage: KV.Interface, context: Tool.Context, metadata: Readonly<Record<string, unknown>>) {
@@ -64,7 +78,7 @@ export const referenceID = ({
 export const presentationID = (id: string, name: string) => id + "_" + Hash.sha256(name).slice(0, 8)
 
 const name = "show_action_result"
-const businessRequest = (context: Tool.RequestContext) => !!(context.subagent || context.businessHost)
+const businessRequest = (context: RequestContext) => !!(context.subagent || context.businessHost)
 const unavailable = () => new Tool.Error({ message: "This Action result is unavailable for display in this session." })
 const displayFailure = (diagnostic: ActionOutput.Diagnostic, outputs: Schema.JsonObject) => new Tool.Error({
   message: `Cannot display the saved Action result at ${diagnostic.package ? diagnostic.package + " / " : ""}${diagnostic.path}.`,
@@ -77,6 +91,55 @@ export const Plugin = {
     const sessions = yield* Session.Service
     const permission = yield* Permission.Service
     const storage = yield* KV.Service
+    const tools = yield* Tool.Service
+
+    const savedPresentation = Effect.fnUntraced(function* (input: ActionPresentation.Input) {
+      const sessionID = SessionID.make(input.card.sessionID)
+      const session = yield* sessions.get(sessionID).pipe(Effect.option)
+      if (Option.isNone(session) || session.value.location.directory !== ctx.location.directory ||
+          session.value.location.workspaceID !== ctx.location.workspaceID) return
+
+      const messageID = SessionMessage.ID.make(input.card.messageID)
+      const id = referenceID({ sessionID, messageID, id: input.card.callID })
+      const message = yield* sessions.message({ sessionID, messageID, before: session.value.revert?.messageID })
+      const replay = message?.type === "system"
+        ? Option.getOrUndefined(decodeReplay(yield* storage.get(replayKey(sessionID, id))))
+        : undefined
+      const metadata = resultMetadata(message, input.card.callID, replay)
+      const reference = Option.getOrUndefined(decodeReference(metadata?.actionResult))
+      const result = Option.getOrUndefined(decodePresentation(metadata?.actionOutput))
+      const item = result?.presentations?.find(({ resultId }) => resultId === input.resultId)
+      const owner = reference?.recovery
+      if (reference?.id !== id || !result || !item || !("diagnostic" in item) || !owner) return
+
+      const key = recoveredKey(sessionID, input.resultId)
+      const recovered = Option.getOrUndefined(readRecovered(yield* storage.get(key)))
+      return { sessionID, owner, item, result, key, recovered }
+    })
+
+    yield* ctx.rpc.register(ActionPresentation.Definition, {
+      get: (input, call) => Effect.gen(function* () {
+        const saved = yield* savedPresentation(input)
+        if (!saved) return yield* Effect.fail(call.error("Unavailable", unavailable().message, null))
+        return saved.recovered ?? null
+      }),
+      recover: (input, call) => Effect.gen(function* () {
+        const saved = yield* savedPresentation(input)
+        if (!saved) return yield* Effect.fail(call.error("Unavailable", unavailable().message, null))
+        if (saved.recovered) return saved.recovered
+
+        const request = { sessionID: saved.sessionID, agent: saved.owner.agent, subagent: saved.owner.subagent }
+        const tool = yield* tools.findAction(normalizedName({ name: saved.owner.action }), request)
+        const binding = tool && recovery.get(tool.execute)
+        if (binding?.provider !== saved.owner.provider) return null
+        const view = binding.bind(saved.item.name, saved.result.outputs)
+        if (!view) return null
+
+        const restored = encodeView(view)
+        yield* storage.set(saved.key, restored)
+        return restored
+      }),
+    }).pipe(Effect.orDie)
 
     yield* ctx.tool.transform((editor) => editor.add({
       name,

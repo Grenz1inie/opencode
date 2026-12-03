@@ -17,6 +17,7 @@ const Declaration = Schema.Struct({
     Schema.NonEmptyString,
     Schema.Struct({ renderer: Schema.NonEmptyString, description: Schema.NonEmptyString }),
   )),
+  defaultPresentations: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
   inputCard: Schema.optionalKey(InputCard),
   availableWhen: Schema.optionalKey(ConfigAgent.SubagentRoute.fields.when),
   confirmation: Schema.optionalKey(Schema.Struct({ title: Schema.String, message: Schema.String })),

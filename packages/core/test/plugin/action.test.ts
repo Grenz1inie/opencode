@@ -7,6 +7,7 @@ import { Instructions } from "@opencode/core/instructions/index"
 import { SessionHistory } from "@opencode/core/session/history"
 import { ActionFormRuntime } from "@opencode/core/tool/action-form-history"
 import { ActionFormSource } from "@opencode/core/tool/action-form-source"
+import { ActionYaml } from "@opencode/core/plugin/action-yaml"
 import { ActionFormHistory } from "@opencode/schema/action-form-history"
 import { Bus } from "@opencode/core/bus"
 import { Flag } from "@opencode/core/flag"
@@ -84,6 +85,108 @@ const execute = (tools: Tool.Snapshot, input: unknown, name = definition.name) =
     messageID: SessionMessage.ID.make("msg_action"),
     call: { type: "tool-call", id: "call_action", name, input },
   })
+
+it.live("rejects invalid defaults and uses the same ready-input presentation order for YAML and plugin Actions", () =>
+  Effect.gen(function* () {
+    const plugins = yield* Plugin.Service
+    const tools = yield* Tool.Service
+    const sessions = yield* CoreSession.Service
+    const calls: Schema.JsonObject[] = []
+    const lookup = (input: Schema.JsonObject) => {
+      calls.push(input)
+      return { receipt: { fee: "480 CNY", item: "Ceramics" } }
+    }
+    const target = { kind: "typescript", file: "lookup.ts", export: "lookup" }
+    const yaml = {
+      name: "yaml_lookup",
+      description: "Look up a loan.",
+      inputs: { reference: { type: "text", is_required: true } },
+      outputs: { receipt: { type: { fee: "text", item: "text" }, is_displayable: true } },
+      presentations: {
+        fees: { description: "Show fees", output: "receipt", widget: "fees", bindings: { value: "receipt.fee" } },
+        items: { description: "Show items", output: "receipt", widget: "items", bindings: { value: "receipt.item" } },
+      },
+    }
+    const load = (name: string, defaultPresentations: readonly string[]) =>
+      Effect.promise(() => ActionYaml.load({ ...yaml, name, target, defaultPresentations }, process.cwd(),
+        async () => ({ module: { lookup }, version: "1" }), new Map()))
+
+    const yamlCatalog = ActionYaml.catalog([
+      yield* load("yaml_lookup", ["items", "fees"]),
+      yield* load("invalid_yaml_lookup", ["missing"]),
+    ])
+    const [declaration] = yamlCatalog.actions
+    if (!declaration) return yield* Effect.die("Expected the YAML Action")
+
+    const pluginAction = { ...declaration, name: "plugin_lookup", target: "plugin_lookup" }
+    const { defaultPresentations: _defaults, ...oldPluginAction } = pluginAction
+    const widget = {
+      format: "a2ui",
+      version: "1.0",
+      catalogId: "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+    } as const
+
+    yield* plugins.activate([extension("ordered-presentations", {
+      ...yamlCatalog,
+      actions: [
+        ...yamlCatalog.actions,
+        pluginAction,
+        { ...pluginAction, name: "invalid_plugin_lookup", defaultPresentations: ["missing"] },
+        { ...oldPluginAction, name: "legacy_rule_lookup", invocation: "rule" },
+        { ...pluginAction, name: "fixed_rule_lookup", invocation: "rule" },
+      ],
+      targets: { ...yamlCatalog.targets, plugin_lookup: (input) => Effect.sync(() => lookup(input)) },
+      widgets: { items: { ...widget, label: "Items" }, fees: { ...widget, label: "Fees" } },
+    })])
+    const snapshot = yield* tools.snapshot()
+    const names = snapshot.definitions.map(({ name }) => name)
+
+    expect(names).not.toContain("invalid_yaml_lookup")
+    expect(names).not.toContain("invalid_plugin_lookup")
+    expect((yield* tools.list()).some(({ name }) => name === "legacy_rule_lookup")).toBe(true)
+
+    for (const name of ["yaml_lookup", "plugin_lookup"]) {
+      const result = yield* execute(snapshot, { reference: "EX-17" }, name)
+      const onlyFees = yield* execute(snapshot, { reference: "EX-17", presentationNames: ["fees"] }, name)
+
+      expect(ActionOutput.automaticallyDisplayed(result.metadata)).toBe(true)
+      expect(result.metadata?.actionOutput).toMatchObject({ presentations: [
+        { name: "items", view: { attributes: { value: "Ceramics" } } },
+        { name: "fees", view: { attributes: { value: "480 CNY" } } },
+      ] })
+      expect(onlyFees.metadata?.actionOutput).toMatchObject({ presentations: [
+        { name: "fees", view: { attributes: { value: "480 CNY" } } },
+      ] })
+    }
+    expect(calls).toEqual(Array.from({ length: 4 }, () => ({ reference: "EX-17" })))
+
+    const host = yield* PluginHost.make(plugins, "ordered-rule-client")
+    const { id: sessionID } = yield* host.session.create()
+    const rule = {
+      sessionID, agent: Agent.defaultID, messageID: SessionMessage.ID.create(), id: Tool.CallID.make("fixed-rule"),
+      actionSource: "rule" as const, progress: () => Effect.void,
+    }
+    const active = yield* tools.findAction("fixed_rule_lookup", rule)
+    if (!active) return yield* Effect.die("Expected the registered entry rule")
+
+    yield* tools.executeRegistered(active, { reference: "EX-17", presentationNames: ["fees"] }, rule)
+    const history = yield* sessions.messages({ sessionID })
+    const saved = history.find(({ type }) => type === "system")
+    expect(saved?.metadata?.actionInteraction).toMatchObject({
+      status: "completed",
+      output: { presentations: [{ name: "fees", view: { attributes: { value: "480 CNY" } } }] },
+    })
+
+    const legacy = yield* tools.findAction("legacy_rule_lookup", rule)
+    if (!legacy) return yield* Effect.die("Expected the legacy entry rule")
+
+    const original = yield* tools.executeRegistered(legacy, { reference: "EX-17" }, rule)
+    expect(ActionOutput.automaticallyDisplayed(original.metadata)).toBe(false)
+    expect(yield* sessions.messages({ sessionID })).toEqual(history)
+    expect(calls).toEqual(Array.from({ length: 6 }, () => ({ reference: "EX-17" })))
+  }),
+)
 
 it.live("exposes a follow-up affordance for a failed registered target and keeps its arguments private", () =>
   Effect.gen(function* () {
