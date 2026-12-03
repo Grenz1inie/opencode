@@ -6,8 +6,10 @@ import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
-import { createMemo, ErrorBoundary, For, lazy, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
+import { createMemo, createResource, ErrorBoundary, For, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
+import { Dynamic } from "solid-js/web"
 import { useData } from "../context"
+import type ActionA2uiWidget from "./action-a2ui-widget"
 import type { AgentFunctionMessage, A2uiFollowup } from "./action-a2ui-widget"
 import { actionResultSelections } from "./action-result-state"
 import { ActionWidget, renderActionWidget } from "./action-widget"
@@ -46,8 +48,6 @@ type FollowupCard = {
   card: ActionFollowup.Card
   host: CardChangeHost<ActionFollowup.Result, FollowupOperation>
 }
-
-const ActionA2uiWidget = lazy(() => import("./action-a2ui-widget"))
 
 type ResultProps = Pick<ToolProps, "tool" | "status" | "metadata" | "sessionID" | "messageID" | "callID"> & {
   frozenRevision?: string
@@ -466,11 +466,13 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
 
 function A2uiCard(props: ComponentProps<typeof ActionA2uiWidget>) {
   const i18n = useI18n()
+  // History can replace the first card while other cards are waiting on the same import.
+  const [widget] = createResource(() => import("./action-a2ui-widget"))
 
   return (
     <ErrorBoundary fallback={<p role="status">{i18n.t("ui.actionOutput.invalid", { path: props.template.id })}</p>}>
       <Suspense fallback={<span role="status">{i18n.t("ui.actionOutput.pending")}</span>}>
-        <ActionA2uiWidget {...props} />
+        <Dynamic component={widget()?.default} {...props} />
       </Suspense>
     </ErrorBoundary>
   )
