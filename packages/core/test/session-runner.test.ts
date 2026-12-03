@@ -34,6 +34,7 @@ import { Permission } from "@opencode/core/permission"
 import { EventTable } from "@opencode/core/event/sql"
 import { Project } from "@opencode/core/project"
 import { ProjectTable } from "@opencode/core/project/sql"
+import { Rpc } from "@opencode/core/rpc"
 import { Form } from "@opencode/core/form"
 import { Job } from "@opencode/core/job"
 import { AbsolutePath } from "@opencode/core/schema"
@@ -533,6 +534,7 @@ const layer = Layer.unwrap(
         SessionInbox.node,
         Agent.node,
         Model.node,
+        Rpc.node,
         Tool.node,
         PluginHooks.node,
         Job.node,
@@ -1855,11 +1857,13 @@ describe("SessionRunnerLLM", () => {
   scenario("selects only a completed displayable Action result from the current session", function* (s) {
     const agents = yield* Agent.Service
     const tools = yield* Tool.Service
+    const rpc = yield* Rpc.Service
     const session = yield* s.session.get(sessionID)
     const pluginHost = host()
     yield* ActionResult.Plugin.effect({
       ...pluginHost,
       location: new Location.Info({ ...pluginHost.location, ...session.location }),
+      rpc: Object.assign(rpc.client, { register: rpc.register }),
       tool: { ...pluginHost.tool, transform: tools.transform },
     }).pipe(Effect.provide(permissionLayer({ assertNotDenied: () => Effect.void })))
     const ids: string[] = []
