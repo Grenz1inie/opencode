@@ -21,7 +21,7 @@ import { Money } from "@opencode/schema/money"
 import { Provider } from "@opencode/schema/provider"
 import { SessionEvent } from "@opencode/schema/session-event"
 import { SessionMessage } from "@opencode/schema/session-message"
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Ref, Schema, Stream } from "effect"
 import { emptyMcp } from "../fixture/mcp"
 import { testEffect } from "../lib/effect"
 import { makePluginTestLayer } from "./fixture"
@@ -74,6 +74,7 @@ const issuedCard = Effect.fnUntraced(function* (
   const tools = yield* Tool.Service
   const bus = yield* Bus.Service
   const targetCalls: unknown[] = []
+  const available = yield* Ref.make(true)
   const name = "find_schedule"
   const template = {
     format: "a2ui",
@@ -105,6 +106,7 @@ const issuedCard = Effect.fnUntraced(function* (
         name,
         target: "schedule",
         description: "Look up the requested schedule.",
+        available: () => Ref.get(available),
         inputs: {
           reference: { type: "lightning__textType", is_required: true, title: "Request number" },
           internal: { type: "lightning__textType", is_required: true, bind: () => Effect.succeed("host-only") },
@@ -133,9 +135,9 @@ const issuedCard = Effect.fnUntraced(function* (
     },
     widgets: { "date-card": template },
   } satisfies Catalog
-  const register = (definition: Definition = catalog.actions[0]!) =>
-    host.experimental.action.register({ ...catalog, actions: [definition] })
-  yield* register()
+  const register = (definition: Definition = catalog.actions[0]!, schedule = catalog.targets.schedule) =>
+    host.experimental.action.register({ ...catalog, actions: [definition], targets: { schedule } })
+  const active = yield* register()
 
   const sessionID = (yield* host.session.create()).id
   yield* sessions.setPermissions({
@@ -158,10 +160,13 @@ const issuedCard = Effect.fnUntraced(function* (
   })
   yield* bus.publish(SessionEvent.Tool.Input.Started, { ...event, id: callID, name })
   yield* bus.publish(SessionEvent.Tool.Called, { ...event, id: callID, input, executed: false })
-  const snapshot = yield* tools.snapshot(undefined, boundDate ? {
-    context: { sessionID, agent, subagent: { name: "loan.fixture", version: "v1", bindings: { handover: boundDate } } },
-    actions: new Set([name]),
-  } : undefined)
+  const snapshot = yield* tools.snapshot(undefined, {
+    context: {
+      sessionID, agent,
+      ...(boundDate && { subagent: { name: "loan.fixture", version: "v1", bindings: { handover: boundDate } } }),
+    },
+    ...(boundDate && { actions: new Set([name]) }),
+  })
   const result = yield* Effect.raceFirst(
     bus.subscribe(Form.Event.Created).pipe(
       Stream.filter((entry) => entry.data.form.sessionID === sessionID),
@@ -231,7 +236,7 @@ const issuedCard = Effect.fnUntraced(function* (
       context: { date: "2027-03-12" },
     },
   } satisfies ActionInputCard.Submit
-  return { bus, forms, host, sessions, submit, targetCalls, register, definition: catalog.actions[0]!, cardMetadata: result.metadata?.actionInputCard }
+  return { bus, forms, host, sessions, submit, targetCalls, register, active, available, definition: catalog.actions[0]!, cardMetadata: result.metadata?.actionInputCard }
 })
 
 it.live("completes the tool with a registered input card instead of opening a form", () =>
@@ -364,6 +369,39 @@ it.live("rejects retrying a known failure under an incompatible same-name Action
       { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
       { reference: "EX-17", date: "2027-03-13", internal: "host-only" },
     ])
+  }),
+)
+
+it.live("explains why a saved direct card cannot execute under changed availability or registration", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, register, active, available, definition } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, true,
+    )
+    const sessionID = submit.card.sessionID
+    const rpc = host.rpc(ActionInputCard.Definition)
+    const before = yield* sessions.messages({ sessionID })
+
+    yield* Ref.set(available, false)
+    expect(yield* rpc.submit(submit).pipe(Effect.flip)).toMatchObject({
+      type: "Unavailable", message: "This Action's availability condition is not satisfied.",
+    })
+    yield* Ref.set(available, true)
+
+    const field = yield* register({
+      ...definition, inputs: { ...definition.inputs, date: { ...definition.inputs.date, type: "lightning__textType" } },
+    })
+    expect(yield* rpc.submit(submit).pipe(Effect.flip)).toMatchObject({ type: "Unavailable", message: expect.stringContaining("changed") })
+    yield* field.dispose
+    const target = yield* register(definition, { kind: "mcp", server: "museum", tool: "another_lookup" })
+    expect(yield* rpc.submit(submit).pipe(Effect.flip)).toMatchObject({ type: "Unavailable", message: expect.stringContaining("changed") })
+    yield* target.dispose
+
+    yield* active.dispose
+    expect(yield* rpc.submit(submit).pipe(Effect.flip)).toMatchObject({
+      type: "Unavailable", message: "This Action has no active registration.",
+    })
+    expect(mcpCalls.filter((input) => input.sessionID === sessionID)).toEqual([])
+    expect(yield* sessions.messages({ sessionID })).toEqual(before)
   }),
 )
 

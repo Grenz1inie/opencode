@@ -58,6 +58,8 @@ export const Plugin: {
     const permission = yield* Permission.Service
     const scope = yield* Scope.Scope
     const unavailableMessage = "This input card is unavailable in this session."
+    const changedMessage = "This Action has changed. Start a new request to continue."
+    const conditionMessage = "This Action's availability condition is not satisfied."
     const findCard = Effect.fnUntraced(function* (card: ActionInputCard.Submit["card"]) {
       const session = yield* sessions.get(card.sessionID).pipe(Effect.orElseSucceed(() => undefined))
       if (!session || !sameLocation(session.location, ctx.location)) return
@@ -120,6 +122,8 @@ export const Plugin: {
               } }),
             }
             const tool = yield* tools.findAction(part.name, request)
+            if (dispatch && !tool)
+              return yield* Effect.fail(call.error("Unavailable", "This Action has no active registration.", null))
             const registration = tool && registrations.get(tool.execute)
             if (
               !tool || !registration ||
@@ -130,8 +134,9 @@ export const Plugin: {
             )
               return yield* Effect.fail(unavailable())
             if (dispatch && (registration.definition !== dispatch.definition || tool.options?.actionInvocation !== undefined))
-              return yield* Effect.fail(call.error("Unavailable", "This Action has changed. Start a new request to continue.", null))
-            if (tool.available && !(yield* tool.available(request))) return yield* Effect.fail(unavailable())
+              return yield* Effect.fail(call.error("Unavailable", changedMessage, null))
+            if (tool.available && !(yield* tool.available(request)))
+              return yield* Effect.fail(dispatch ? call.error("Unavailable", conditionMessage, null) : unavailable())
 
             const original = yield* sessions.message({ sessionID, messageID: source.promptID, before: session.revert?.messageID })
             if (original?.type !== "user") return yield* Effect.fail(unavailable())
@@ -179,8 +184,10 @@ export const Plugin: {
                   return yield* new Tool.Error({ message: unavailableMessage })
                 const current = { ...request, sessionMetadata: latest.session.metadata }
                 const effective = yield* tools.findAction(part.name, current)
-                if (effective?.execute !== tool.execute || (effective.available && !(yield* effective.available(current))))
-                  return yield* new Tool.Error({ message: unavailableMessage })
+                if (effective?.execute !== tool.execute)
+                  return yield* new Tool.Error({ message: changedMessage })
+                if (effective.available && !(yield* effective.available(current)))
+                  return yield* new Tool.Error({ message: conditionMessage })
                 yield* registration.authorize(current)
                 yield* Effect.forEach(
                   new Set([tool.options?.permission ?? tool.id, ...(tool.options?.actionPermissions ?? [])]),
