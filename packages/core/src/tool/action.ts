@@ -202,17 +202,24 @@ const compile = Effect.fnUntraced(function* (
     return yield* new Tool.Error({ message: `Action "${definition.name}" reserves inputs.presentationNames for display selection` })
 
   const readNames = selectable && Schema.decodeUnknownResult(Schema.NonEmptyArray(Schema.Literals(selectable)))
-  const analysis = !!(selectable || (definition.renderer && catalog.renderers?.[definition.renderer]?.collection))
+  const analysis = !!(selectable || (definition.renderer &&
+      (inputCard?.submit === "execute_action" || catalog.renderers?.[definition.renderer]?.collection)))
     && !Object.hasOwn(definition.inputs, "analyzeResult")
   const input = yield* Effect.fromResult(ActionInput.compile(catalog, definition, host.forms, {
     ...(selectable && { presentationNames: selectable }),
     analyzeResult: analysis,
   }))
-  const inputCardDefinition = inputCard?.submit === "execute_action" ? Hash.sha256(JSON.stringify([
-    captureAction(host.owner, definition),
-    inputJsonSchema(input.schema),
-    typeof target === "function" ? target.toString() : target,
-  ])) : undefined
+  const inputCardDefinition = inputCard?.submit === "execute_action" ? (() => {
+    const schema = structuredClone(inputJsonSchema(input.schema))
+    // Analysis is an optional model instruction. The submitted fields keep their existing fingerprint.
+    if (analysis && isRecord(schema) && isRecord(schema.properties)) delete schema.properties.analyzeResult
+
+    return Hash.sha256(JSON.stringify([
+      captureAction(host.owner, definition),
+      schema,
+      typeof target === "function" ? target.toString() : target,
+    ]))
+  })() : undefined
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -596,7 +603,7 @@ const compile = Effect.fnUntraced(function* (
         const boundView = bindView(presentation, projections.user)
         const result = ActionOutput.result(projections, boundView.view, boundView.diagnostic)
         const automatic = presentation.collection !== undefined
-        if (!deferredResult && !automatic) return { ...result, output: projections.model }
+        if (!deferredResult && !automatic && !analyzeResult) return { ...result, output: projections.model }
 
         const id = ActionResult.referenceID(context)
         return {
