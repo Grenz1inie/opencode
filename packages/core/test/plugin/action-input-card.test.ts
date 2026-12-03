@@ -15,6 +15,7 @@ import { ActionFollowupRuntime } from "@opencode/core/tool/action-followup"
 import { ActionInputCardRuntime } from "@opencode/core/tool/action-input-card"
 import { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import { ActionInteraction } from "@opencode/schema/action-interaction"
 import { ActionConfirmation } from "@opencode/schema/form"
 import { Model } from "@opencode/schema/model"
 import { Money } from "@opencode/schema/money"
@@ -60,6 +61,7 @@ const issuedCard = Effect.fnUntraced(function* (
   submitMode?: "execute_action" | "resume_agent",
   confirmation?: true,
   remote?: true,
+  defaultPresentations?: readonly string[],
 ) {
   const plugins = yield* Plugin.Service
   const host = yield* PluginHost.make(plugins, "date-card-fixture")
@@ -100,6 +102,12 @@ const issuedCard = Effect.fnUntraced(function* (
       { id: "send-label", component: "Text", text: "Send to model" },
     ],
   } as const
+  const receipt = {
+    format: template.format,
+    version: template.version,
+    catalogId: template.catalogId,
+    body: [{ id: "root", component: "Text", text: { "@path": "/value" } }],
+  } as const
   const catalog = {
     actions: [
       {
@@ -122,6 +130,13 @@ const issuedCard = Effect.fnUntraced(function* (
         },
         ...(confirmation && { confirmation: { title: "Confirm lookup", message: "Check before lookup." } }),
         ...(remote && { followups: { retry: { kind: "retry", label: "Retry lookup" } } }),
+        ...(defaultPresentations && {
+          defaultPresentations,
+          presentations: {
+            items: { renderer: "items", description: "Show items" },
+            fees: { renderer: "fees", description: "Show fees" },
+          },
+        }),
         outputs: { receipt: { type: "text", is_displayable: true } },
       },
     ],
@@ -133,7 +148,11 @@ const issuedCard = Effect.fnUntraced(function* (
           return { receipt: "Queried" }
         }),
     },
-    widgets: { "date-card": template },
+    widgets: { "date-card": template, items: { ...receipt, label: "Items" }, fees: { ...receipt, label: "Fees" } },
+    renderers: {
+      items: { type: "text", output: "receipt", widget: "items", bindings: { value: "receipt" } },
+      fees: { type: "text", output: "receipt", widget: "fees", bindings: { value: "receipt" } },
+    },
   } satisfies Catalog
   const register = (definition: Definition = catalog.actions[0]!, schedule = catalog.targets.schedule) =>
     host.experimental.action.register({ ...catalog, actions: [definition], targets: { schedule } })
@@ -312,6 +331,29 @@ it.live("executes the saved Action once using the original inputs and current ho
         output: { outputs: { receipt: "Queried" } },
       }) },
     }))
+  }),
+)
+
+it.live("displays the default presentations in order after submitting a saved card", () =>
+  Effect.gen(function* () {
+    const { host, sessions, submit, targetCalls } = yield* issuedCard(
+      undefined, undefined, "execute_action", undefined, undefined, ["fees", "items", "fees"],
+    )
+
+    yield* host.rpc(ActionInputCard.Definition).submit(submit)
+    const messages = yield* sessions.messages({ sessionID: submit.card.sessionID })
+    const read = Schema.decodeUnknownResult(ActionInteraction.Info)
+    const result = messages.map((message) => read(message.metadata?.actionInteraction))
+      .find((entry) => entry._tag === "Success" && entry.success.kind === "result")
+
+    expect(result).toMatchObject({ success: {
+      attemptID: submit.submissionID, source: submit.card, status: "completed",
+      output: { presentations: [
+        { name: "fees", resultId: expect.any(String), view: { label: "Fees", attributes: { value: "Queried" } } },
+        { name: "items", resultId: expect.any(String), view: { label: "Items", attributes: { value: "Queried" } } },
+      ] },
+    } })
+    expect(targetCalls).toEqual([{ reference: "EX-17", date: "2027-03-12", internal: "host-only" }])
   }),
 )
 

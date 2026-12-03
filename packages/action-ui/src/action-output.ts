@@ -44,6 +44,11 @@ export const Presentation = Schema.Struct({
   outputs: Schema.JsonObject,
   widget: Schema.optionalKey(Schema.String),
   view: Schema.optionalKey(View),
+  presentations: Schema.optionalKey(Schema.Array(Schema.Struct({
+    name: Schema.NonEmptyString,
+    resultId: Schema.NonEmptyString,
+    view: View,
+  }))),
 })
 export type Presentation = typeof Presentation.Type
 

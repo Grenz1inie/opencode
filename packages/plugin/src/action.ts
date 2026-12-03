@@ -84,8 +84,10 @@ export interface Definition {
   readonly widget?: string
   /** Selects a registered renderer for a displayable output type and takes precedence over the direct Widget. */
   readonly renderer?: string
-  /** Named choices for the model. Each points to a registered renderer and describes when to use it. */
+  /** Named presentation choices. Each points to a registered renderer and describes when to use it. */
   readonly presentations?: Readonly<Record<string, { readonly renderer: string; readonly description: string }>>
+  /** Ordered default names for automatic presentation. A single choice needs no explicit default. */
+  readonly defaultPresentations?: readonly string[]
   /** Opens a saved input card instead of waiting when the Widget covers the missing fields. */
   readonly inputCard?: InputCard
   /** A session metadata condition preserved when a host adopts this Action. */

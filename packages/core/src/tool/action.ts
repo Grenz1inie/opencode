@@ -183,6 +183,12 @@ const compile = Effect.fnUntraced(function* (
     return yield* new Tool.Error({ message: `Widget Action "${definition.name}" requires confirmation` })
   if (definition.presentations && (definition.renderer !== undefined || definition.widget !== undefined))
     return yield* new Tool.Error({ message: `Action "${definition.name}" cannot combine presentations with a default renderer or Widget` })
+  const presentationNames = Object.keys(definition.presentations ?? {})
+  const fixedPresentations = inputCard
+    ? inputCard.submit === "execute_action"
+    : definition.defaultPresentations !== undefined
+  const defaultPresentations = definition.defaultPresentations ??
+    (fixedPresentations && presentationNames.length === 1 ? presentationNames : undefined)
   const output = yield* outputFields(catalog, definition.outputs)
   const modelOutput = Schema.Struct(
     Object.fromEntries(Object.entries(output.fields).flatMap(([name, type]) =>
@@ -497,8 +503,15 @@ const compile = Effect.fnUntraced(function* (
             const bound = bindView(resolveView(catalog, definition, host.resources, resources, renderer), projections.user)
             if (!bound.view || !bound.renderer || bound.collection) return []
             const resultId = ActionResult.presentationID(id, name)
-            return [{ resultId, description, view: bound.view, renderer: bound.renderer }]
+            return [{ name, resultId, description, view: bound.view, renderer: bound.renderer }]
           })
+          const displayed = fixedPresentations && defaultPresentations
+            ? [...new Set(defaultPresentations)].flatMap((name) => {
+                const choice = choices.find((choice) => choice.name === name)
+                return choice ? [{ name, resultId: choice.resultId, view: choice.view }] : []
+              })
+            : undefined
+          const result = ActionOutput.result(projections)
           return {
             content: JSON.stringify({
               outputs: projections.model,
@@ -506,11 +519,15 @@ const compile = Effect.fnUntraced(function* (
             }),
             output: projections.model,
             metadata: {
-              ...ActionOutput.result(projections).metadata,
+              ...result.metadata,
+              ...(displayed && {
+                actionOutput: { ...result.metadata.actionOutput, presentations: displayed },
+              }),
               actionResult: {
                 id,
                 types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
                 presentations: Object.fromEntries(choices.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
+                ...(displayed && { automatic: true as const }),
               },
             },
           }
