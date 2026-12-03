@@ -2,11 +2,13 @@ import { ActionOutput, type Widget } from "@opencode/action-ui"
 import { FlightAction } from "@opencode/flight-action"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
 import { ActionInputCard } from "@opencode/schema/action-input-card"
+import type { ActionPresentation } from "@opencode/schema/action-presentation"
 import { Button } from "@opencode/ui/button"
 import { useI18n } from "@opencode/ui/context/i18n"
 import { Loader } from "@opencode/ui/loader"
 import { Option, Schema } from "effect"
-import { createMemo, createResource, ErrorBoundary, For, Match, Show, Suspense, Switch, type ComponentProps } from "solid-js"
+import { createMemo, createResource, createSignal, ErrorBoundary, For, Match, onCleanup, Show, Suspense, Switch,
+  type ComponentProps, type JSX } from "solid-js"
 import { Dynamic } from "solid-js/web"
 import { useData } from "../context"
 import type ActionA2uiWidget from "./action-a2ui-widget"
@@ -24,6 +26,8 @@ const readInputCard = Schema.decodeUnknownOption(ActionOutput.InputCard)
 const readInputCardSource = Schema.decodeUnknownOption(ActionInputCard.Submit.fields.card)
 
 const readDiagnostic = Schema.decodeUnknownOption(ActionOutput.Diagnostic)
+
+const readPresentationView = Schema.decodeUnknownOption(ActionOutput.View)
 
 const legacyView = Schema.decodeUnknownOption(FlightAction.View)
 
@@ -376,26 +380,30 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
               {(named) => (
                 <div class="flex flex-col gap-2">
                   <For each={named()}>
-                    {(item) => {
-                      const view = renderActionWidget(undefined, result()!.outputs, undefined, undefined, item.view)
+                    {(item) => (
+                      <PresentationSlot item={item} card={props.readOnly ? undefined : source()}>
+                        {(saved) => {
+                          const view = renderActionWidget(undefined, result()!.outputs, undefined, undefined, saved)
 
-                      if (view.a2ui) {
-                        const a2ui = view.a2ui
+                          if (view.a2ui) {
+                            const a2ui = view.a2ui
 
-                        return a2ui.template.records ? (
-                          <For each={a2ui.template.records}>
-                            {(record) => <A2uiCard template={a2ui.template} attributes={record.attributes}
-                              recordID={record.id} followup={controls()} draftPrompt={draftPrompt()} />}
-                          </For>
-                        ) : <A2uiCard template={a2ui.template} attributes={a2ui.attributes}
-                          followup={controls()} draftPrompt={draftPrompt()} />
-                      }
+                            return a2ui.template.records ? (
+                              <For each={a2ui.template.records}>
+                                {(record) => <A2uiCard template={a2ui.template} attributes={record.attributes}
+                                  recordID={record.id} followup={controls()} draftPrompt={draftPrompt()} />}
+                              </For>
+                            ) : <A2uiCard template={a2ui.template} attributes={a2ui.attributes}
+                              followup={controls()} draftPrompt={draftPrompt()} />
+                          }
 
-                      if (view.tree) return <ActionWidget tree={view.tree} showInactiveActions followup={controls()}
-                        label={view.title ?? item.name} />
+                          if (view.tree) return <ActionWidget tree={view.tree} showInactiveActions followup={controls()}
+                            label={view.title ?? item.name} />
 
-                      return <p role="status">{i18n.t("ui.actionOutput.invalid", { path: view.diagnostic ?? item.name })}</p>
-                    }}
+                          return <p role="status">{i18n.t("ui.actionOutput.invalid", { path: view.diagnostic ?? item.name })}</p>
+                        }}
+                      </PresentationSlot>
+                    )}
                   </For>
                 </div>
               )}
@@ -492,6 +500,57 @@ function ResultCard(props: ResultProps & { selection?: ActionOutput.Selection })
       </Show>
       <Show when={(!props.frozenRevision || followup.view().result) && followup.view().error}>{(message) => <p role="alert">{message()}</p>}</Show>
     </div>
+    </Show>
+  )
+}
+
+function PresentationSlot(props: {
+  item: ActionOutput.NamedPresentation
+  card?: ActionFollowup.Card
+  children: (view: ActionOutput.View) => JSX.Element
+}) {
+  const i18n = useI18n()
+  const data = useData()
+  const controller = new AbortController()
+  const [busy, setBusy] = createSignal(false)
+
+  const input = (): ActionPresentation.Input | undefined =>
+    props.card && "diagnostic" in props.item && data.actionFollowup?.presentation
+      ? { card: props.card, resultId: props.item.resultId }
+      : undefined
+
+  onCleanup(() => controller.abort())
+
+  const query = async (input: ActionPresentation.Input, recover: boolean) =>
+    data.actionFollowup?.presentation?.(input, recover, controller.signal)
+      .then((view) => Option.getOrUndefined(readPresentationView(view)), () => undefined)
+
+  const [restored, { mutate }] = createResource(input, (input) => query(input, false))
+  const view = () => "view" in props.item ? props.item.view : restored()
+
+  async function retry(input: ActionPresentation.Input) {
+    setBusy(true)
+    mutate(await query(input, true))
+    setBusy(false)
+  }
+
+  return (
+    <Show when={view()} keyed fallback={
+      <Show when={"diagnostic" in props.item ? props.item.diagnostic : undefined}>
+        {(diagnostic) => (
+          <div class="flex flex-col items-start gap-2">
+            <p role="status">{i18n.t(`ui.actionOutput.diagnostic.${diagnostic().stage}`, {
+              path: `${props.item.name} · ${diagnostic().path}`,
+            })}</p>
+            <Show when={input()}>
+              {(input) => <Button type="button" size="small" variant="outline" disabled={busy() || restored.loading}
+                onClick={() => void retry(input())}>{i18n.t("ui.actionOutput.retryDisplay")}</Button>}
+            </Show>
+          </div>
+        )}
+      </Show>
+    }>
+      {props.children}
     </Show>
   )
 }

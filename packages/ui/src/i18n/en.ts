@@ -143,6 +143,7 @@ const source = {
   "ui.actionOutput.historyFailed": "Action failed",
   "ui.actionOutput.failed": "Action failed or was cancelled",
   "ui.actionOutput.details": "Output details",
+  "ui.actionOutput.retryDisplay": "Retry display",
   "ui.actionOutput.invalid": "Widget output could not be displayed ({{path}}).",
   "ui.actionOutput.diagnostic.call": "The MCP tool call failed.",
   "ui.actionOutput.diagnostic.structured": "The MCP tool returned no structured data ({{path}}).",

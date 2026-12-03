@@ -6,6 +6,7 @@ import type {
   ShellOutputOutput,
 } from "@opencode/client/promise"
 import type { ActionFollowup } from "@opencode/schema/action-followup"
+import type { ActionPresentation } from "@opencode/schema/action-presentation"
 import type { Schema } from "effect"
 import { createSimpleContext } from "@opencode/ui/context"
 import { PreloadMultiFileDiffResult } from "@pierre/diffs/ssr"
@@ -77,6 +78,7 @@ export type ToolFileSource = {
 
 export type ActionFollowupHost = CardChangeHost<ActionFollowup.Result, ActionFollowup.Run["operation"]> & {
   callAgentFunction: (input: ActionFollowup.FunctionRun, signal: AbortSignal) => Promise<ActionFollowup.FunctionResponse>
+  presentation?: (input: ActionPresentation.Input, recover: boolean, signal?: AbortSignal) => Promise<Schema.Json>
 }
 
 export const {

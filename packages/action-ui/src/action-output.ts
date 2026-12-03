@@ -40,15 +40,18 @@ export type A2uiView = typeof A2uiView.Type
 export const View = Schema.Union([HxlView, A2uiView])
 export type View = typeof View.Type
 
+const namedPresentation = { name: Schema.NonEmptyString, resultId: Schema.NonEmptyString }
+export const NamedPresentation = Schema.Union([
+  Schema.Struct({ ...namedPresentation, view: View }),
+  Schema.Struct({ ...namedPresentation, diagnostic: Diagnostic }),
+])
+export type NamedPresentation = typeof NamedPresentation.Type
+
 export const Presentation = Schema.Struct({
   outputs: Schema.JsonObject,
   widget: Schema.optionalKey(Schema.String),
   view: Schema.optionalKey(View),
-  presentations: Schema.optionalKey(Schema.Array(Schema.Struct({
-    name: Schema.NonEmptyString,
-    resultId: Schema.NonEmptyString,
-    view: View,
-  }))),
+  presentations: Schema.optionalKey(Schema.Array(NamedPresentation)),
 })
 export type Presentation = typeof Presentation.Type
 
@@ -86,6 +89,15 @@ const referenceFields = {
 
 export const Reference = Schema.Struct({
   ...referenceFields,
+  recovery: Schema.optionalKey(Schema.Struct({
+    action: Schema.NonEmptyString,
+    provider: Schema.NonEmptyString,
+    agent: Agent.ID,
+    subagent: Schema.optionalKey(Schema.Struct({
+      name: Agent.BusinessSubagentSelection.fields.name,
+      version: Agent.BusinessSubagentSelection.fields.version,
+    })),
+  })),
   presentations: Schema.optionalKey(Schema.Record(
     Schema.NonEmptyString,
     Schema.Struct({ renderer: RendererReference, view: View }),

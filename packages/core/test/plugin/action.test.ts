@@ -118,6 +118,7 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
     if (!declaration) return yield* Effect.die("Expected the YAML Action")
 
     const pluginAction = { ...declaration, name: "plugin_lookup", target: "plugin_lookup" }
+    const { defaultPresentations: _defaults, ...oldPluginAction } = pluginAction
     const widget = {
       format: "a2ui",
       version: "1.0",
@@ -131,6 +132,7 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
         ...yamlCatalog.actions,
         pluginAction,
         { ...pluginAction, name: "invalid_plugin_lookup", defaultPresentations: ["missing"] },
+        { ...oldPluginAction, name: "legacy_rule_lookup", invocation: "rule" },
       ],
       targets: { ...yamlCatalog.targets, plugin_lookup: (input) => Effect.sync(() => lookup(input)) },
       widgets: { items: { ...widget, label: "Items" }, fees: { ...widget, label: "Fees" } },
@@ -140,6 +142,7 @@ it.live("rejects invalid defaults and uses the same ready-input presentation ord
 
     expect(names).not.toContain("invalid_yaml_lookup")
     expect(names).not.toContain("invalid_plugin_lookup")
+    expect((yield* tools.list()).some(({ name }) => name === "legacy_rule_lookup")).toBe(true)
 
     for (const name of ["yaml_lookup", "plugin_lookup"]) {
       const result = yield* execute(snapshot, { reference: "EX-17" }, name)

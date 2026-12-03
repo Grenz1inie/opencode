@@ -181,7 +181,7 @@ const compile = Effect.fnUntraced(function* (
   const presentationNames = Object.keys(definition.presentations ?? {})
   const fixedPresentations = inputCard
     ? inputCard.submit === "execute_action"
-    : definition.defaultPresentations !== undefined || definition.invocation === "rule"
+    : definition.defaultPresentations !== undefined
   const configured = definition.defaultPresentations
   if (configured !== undefined) {
     if (!Array.isArray(configured) || !configured.length)
@@ -293,6 +293,12 @@ const compile = Effect.fnUntraced(function* (
         allowed ? Effect.void : new Tool.Error({ message: `Action "${definition.name}" is outside the host's subagent scope` }),
       ),
     )
+
+  const bindPresentation = (name: string, outputs: Schema.JsonObject) => {
+    const declared = definition.presentations
+    const choice = declared && Object.hasOwn(declared, name) ? declared[name] : undefined
+    return choice ? bindView(resolveView(catalog, definition, host.resources, resources, choice.renderer), outputs) : {}
+  }
 
   const execute = (arguments_: Schema.JsonObject, context: Tool.Context) =>
     Effect.gen(function* () {
@@ -528,23 +534,29 @@ const compile = Effect.fnUntraced(function* (
         const projections = ActionOutput.project(definition.outputs, value)
         if (definition.presentations) {
           const id = ActionResult.referenceID(context)
-          const choices = Object.entries(definition.presentations).flatMap(([name, { description, renderer }]) => {
-            const bound = bindView(resolveView(catalog, definition, host.resources, resources, renderer), projections.user)
-            if (!bound.view || !bound.renderer || bound.collection) return []
+          const choices = Object.entries(definition.presentations).map(([name, { description }]) => {
+            const bound = bindPresentation(name, projections.user)
             const resultId = ActionResult.presentationID(id, name)
-            return [{ name, resultId, description, view: bound.view, renderer: bound.renderer }]
+            return { name, resultId, description, bound }
           })
+          const available = choices.flatMap(({ resultId, description, bound }) =>
+            bound.view && bound.renderer ? [{ resultId, description, view: bound.view, renderer: bound.renderer }] : [],
+          )
           const displayed = chosen
-            ? chosen.flatMap((name) => {
+            ? chosen.flatMap<ActionOutput.NamedPresentation>((name) => {
                 const choice = choices.find((choice) => choice.name === name)
-                return choice ? [{ name, resultId: choice.resultId, view: choice.view }] : []
+                if (!choice) return []
+                const { resultId, bound } = choice
+                if (bound.view && bound.renderer) return [{ name, resultId, view: bound.view }]
+                const diagnostic: ActionOutput.Diagnostic = bound.diagnostic ?? { stage: "renderer", path: `presentations.${name}` }
+                return [{ name, resultId, diagnostic }]
               })
             : undefined
           const result = ActionOutput.result(projections)
           return {
             content: JSON.stringify({
               outputs: projections.model,
-              presentations: choices.map(({ resultId, description }) => ({ resultId, description })),
+              presentations: available.map(({ resultId, description }) => ({ resultId, description })),
             }),
             output: projections.model,
             metadata: {
@@ -555,8 +567,14 @@ const compile = Effect.fnUntraced(function* (
               actionResult: {
                 id,
                 types: Object.fromEntries(Object.keys(projections.user).map((name) => [name, definition.outputs[name].type])),
-                presentations: Object.fromEntries(choices.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
+                presentations: Object.fromEntries(available.map(({ resultId, view, renderer }) => [resultId, { view, renderer }])),
                 ...(displayed && { automatic: true as const }),
+                ...(displayed?.some((item) => "diagnostic" in item) && {
+                  recovery: {
+                    action: definition.name, provider: host.owner, agent: context.agent,
+                    ...(context.subagent && { subagent: { name: context.subagent.name, version: context.subagent.version } }),
+                  },
+                }),
               },
             },
           }
@@ -618,6 +636,7 @@ const compile = Effect.fnUntraced(function* (
     })
 
   if (registration) ActionFollowupRuntime.attach(execute, registration)
+  if (selectable) ActionResult.attachRecovery(execute, { provider: host.owner, bind: (name, outputs) => bindPresentation(name, outputs).view })
   if (inputCard && input.normalizeSubmission) {
     ActionInputCardRuntime.attach(execute, {
       owner: host.owner,
